@@ -62,8 +62,9 @@ build/unpack-donor.sh ~/update_full_base.zip ~/update_full_preload_HBN-AL10_all_
 device/asteroids/vibrator/extract-firmware.sh # the haptics firmware, from Android's vendor image
 ```
 
-`unpack-donor.sh` mounts the donor's images read-only under `donor/.../mnt/`. After the build machine reboots, run
-`build/unpack-donor.sh --mount` again.
+The builds read the donor's files from the extracted trees (`donor/.../x/`); nothing is mounted and nothing needs
+sudo. Every download is checked against its sha256; `FETCH_CACHE=<dir>` makes `fetch-sources.sh` look there first
+(by file name), for files their servers no longer have.
 
 ## 3. Make your signing keys
 
@@ -112,10 +113,10 @@ To go back to Android on slot b, follow [docs/flashing.md](docs/flashing.md), se
 
 The port is rebuilt from these steps, but not every step has run on a clean machine:
 
-- `build/build-asteroids.sh` expects some files in `$HARMONY_BUILD/m2` that no script makes yet: the Turnip build
-  directory `build-tu-ohos` (Meson setup over `m2/mesa`, see [docs/gpu.md](docs/gpu.md)), the sysroots
-  (`platform/qcom/gpu/mk-sysroots.sh`), `bootpic.zip` (`donor/.../bootpic/make-bootpic.py`) and the `hmos-stage` seed.
-  The dtbo image (`src/out/images/dtbo.img`) comes from the devicetree build.
+- `build/build-asteroids.sh` makes everything it reads from the repo, the fetched sources and the donor and Android
+  images; two clean builds give the same `asteroids.img`. Run
+  `platform/qcom/android/build-android-helpers.sh` after it. The dtbo image (`src/out/images/dtbo.img`) and the merged
+  dtb still come from a devicetree build no script records.
 - Step 5.2 (writing all of super from M1 on a phone that still has Android in super) is the documented path but
   hasn't run from scratch.
 - DroiTong (Huawei's Android app front end) has to be supplied as a decrypted HAP (`common/apps/sign-droitong.sh`).
