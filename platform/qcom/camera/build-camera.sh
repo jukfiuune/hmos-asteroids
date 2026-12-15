@@ -15,7 +15,7 @@ HB=${HARMONY_BUILD:-$HOME/harmony-build}
 N=$HB/ohos/sdk/native
 O=$WORK/out-camera
 mkdir -p $O
-[ -f $WORK/bionic-link/libc.so ] || { echo "run android/build-android-helpers.sh first (bionic-link)"; exit 1; }
+[ -f $WORK/bionic-link/libc.so ] || { echo "run android/extract-bionic-link.sh first (bionic-link)"; exit 1; }
 $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld -static -s \
     $QCOM/android/logdw.c -o $O/logdw
 $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld -static -s \

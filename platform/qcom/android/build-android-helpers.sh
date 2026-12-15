@@ -20,7 +20,8 @@
 # system, system_ext, vendor and odm, as they were on slot b of super before HarmonyOS took it (copied off the phone;
 # the same files as Nothing Archive's image-logical set for that build, github.com/spike0en/nothing_archive; checked
 # against device/asteroids/android/inputs.sha256). Our preloaded libraries from
-# $WORK/out-{audio,bluetooth,vibrator}. Output: $HARMONY_BUILD/android-b/android.img (EROFS, lz4hc).
+# $WORK/out-{audio,bluetooth,vibrator,camera}: run build/build-asteroids.sh first (it builds them against
+# extract-bionic-link.sh's libraries, taken from these images). Output: $HARMONY_BUILD/android-b/android.img (EROFS, lz4hc).
 # Needs erofs-utils (build/build-erofs-utils.sh), debugfs and readelf.
 set -e
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
@@ -150,8 +151,9 @@ for r in roots + camera_roots:
     if h and os.path.isfile(h) and open(h, "rb").read(4) == b"\x7fELF":
         closure(os.path.realpath(h))
 for f in ours:
-    if os.path.exists(f):  # the camera's are built against this image's bionic: missing on a first build
-        closure(f, "camera" not in f)
+    if not os.path.exists(f):
+        sys.exit(f"missing {f}: run build/build-asteroids.sh first")
+    closure(f, "camera" not in f)
 
 os.makedirs(root)
 size = 0
@@ -181,9 +183,5 @@ PY
 # Fixed UUID and timestamps, owners root: the same tree gives the same image.
 $E/mkfs.erofs -zlz4hc --all-root -T0 -Ua5e70d10-0000-4000-8000-000000000002 --quiet $B/android.img.new $B/root
 mv $B/android.img.new $B/android.img
-# Android's bionic and libc++, which our libraries for this root (audio, Bluetooth, vibration) link against.
-mkdir -p $WORK/bionic-link
-cp $B/root/apex/com.android.runtime/lib64/bionic/libc.so $B/root/apex/com.android.runtime/lib64/bionic/libdl.so \
-   $B/root/apex/com.android.runtime/lib64/bionic/libm.so $B/root/system/lib64/libc++.so $WORK/bionic-link/
 rm -rf $X
 ls -l $B/android.img

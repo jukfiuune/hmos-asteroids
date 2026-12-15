@@ -52,6 +52,9 @@ install -m 644 $DEVICE/asteroids.para $S/m2/vendor/etc/param/asteroids.para
 # Host tools and GPU prerequisites: hdi-gen (the HDI builds below generate their headers with it), and Turnip with
 # the cross file, libdrm and the donor link library the display VDIs and it need (gpu/build-turnip.sh).
 bash $REPO/build/build-hdi-gen.sh >/dev/null
+# Android's bionic and libc++ (android/extract-bionic-link.sh, from Nothing OS's system image), which the libraries we
+# build for the Android root link against. android.img is built after this script, from its outputs.
+[ -f $WORK/bionic-link/libc.so ] || bash $QCOM/android/extract-bionic-link.sh >/dev/null
 bash $QCOM/gpu/build-turnip.sh >/dev/null
 
 # Display VDIs.
