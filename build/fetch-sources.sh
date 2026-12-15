@@ -89,6 +89,8 @@ mesa() {
         pin m2/mesa https://gitlab.freedesktop.org/mesa/mesa.git 0d234946736de1f290f31eba328b1385be949afc
         git -C m2/mesa apply $REPO/platform/qcom/gpu/patches/turnip-asteroids.patch
     fi
+    # libdrm for the composer VDI (static, built by platform/qcom/gpu/build-turnip.sh).
+    pin m2/libdrm https://gitlab.freedesktop.org/mesa/drm.git 38ec7dbd4df3141441afafe5ac62dfc9df36a77e
     if [ ! -d m2/mesa-ohos/.git ]; then
         pin m2/mesa-ohos https://gitee.com/openharmony/third_party_mesa3d.git ea74a6339917390657db153cb9792f9ccac9f5ae
         git -C m2/mesa-ohos apply $REPO/platform/qcom/gpu/patches/zink-ohos.patch

@@ -49,13 +49,17 @@ install -m 644 $HB/fw/vendor/* -t $S/m2/vendor/firmware
 { cat $DONOR/../../vendor/etc/ueventd.config; echo; cat $DEVICE/ueventd-asteroids.config; } > $S/m2/vendor/etc/ueventd.config
 install -m 644 $DEVICE/asteroids.para $S/m2/vendor/etc/param/asteroids.para
 
+# Host tools and GPU prerequisites: hdi-gen (the HDI builds below generate their headers with it), and Turnip with
+# the cross file, libdrm and the donor link library the display VDIs and it need (gpu/build-turnip.sh).
+bash $REPO/build/build-hdi-gen.sh >/dev/null
+bash $QCOM/gpu/build-turnip.sh >/dev/null
+
 # Display VDIs.
 bash $QCOM/display/build-vdi.sh >/dev/null
 cp out-vdi/libdisplay_composer_vdi_impl.z.so $S/m2/vendor/lib64/
 cp out-vdi/libdisplay_buffer_vdi_impl.z.so $S/m2/vendor/lib64/passthrough/indirect/
 cp out-vdi/libgralloc_priv.z.so $S/m2/vendor/lib64/passthrough/
-# Turnip (build-tu-ohos, set up by port-turnip-ohos.py) as Huawei's Vulkan driver.
-ninja -C build-tu-ohos -j10 src/freedreno/vulkan/libvulkan_freedreno.so >/dev/null
+# Turnip (gpu/build-turnip.sh, above) as Huawei's Vulkan driver.
 install -m 644 build-tu-ohos/src/freedreno/vulkan/libvulkan_freedreno.so \
     $S/m2/vendor/lib64/passthrough/vulkan.hvgr_v200.so
 
