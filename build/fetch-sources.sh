@@ -5,11 +5,12 @@
 # patches from $HARMONY_BUILD/repo, i.e. from this repo). The donor firmware is not fetched here: README.md, step 2.
 #
 #   fetch-sources.sh [kernel|ohos|mesa|tools]...    (default: all)
-# Downloads are checked against their sha256. FETCH_CACHE=<dir> is looked in first (by file name), e.g. for files
-# no longer on their server; see BUILD-REPRO.md.
+# Downloads are checked against their sha256. FETCH_CACHE=<dir> (default ~/harmony-cache/files) is looked in first,
+# by file name: build/fetch-cache.txt lists the files no longer (or not reliably) on their servers.
 set -e
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
+FETCH_CACHE=${FETCH_CACHE:-$HOME/harmony-cache/files}
 mkdir -p $HB && cd $HB
 
 pin() {  # pin <dir> <git url> <commit> [sparse paths...]: a checkout of exactly that commit
@@ -33,7 +34,11 @@ fetch() {  # fetch <file> <sha256> <url>...: the file, from FETCH_CACHE or the f
     for u in "$@"; do
         curl -sfL -o "$f.part" "$u" && echo "$h  $f.part" | sha256sum -c --quiet 2>/dev/null && { mv "$f.part" "$f"; return; }
     done
-    rm -f "$f.part"; echo "fetch: no source gives $(basename "$f") with sha256 $h" >&2; return 1
+    rm -f "$f.part"
+    echo "fetch: $(basename "$f") (sha256 $h) is neither in FETCH_CACHE ($FETCH_CACHE) nor at $*" >&2
+    grep -q "^$(basename "$f") " $REPO/build/fetch-cache.txt &&
+        echo "fetch: its server no longer has it (build/fetch-cache.txt): put a copy in FETCH_CACHE" >&2
+    return 1
 }
 
 kernel() {

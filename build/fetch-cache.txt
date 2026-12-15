@@ -1,0 +1,7 @@
+# Downloads whose original URL no longer serves these bytes (or is expected not to for long): fetch-sources.sh takes
+# them from FETCH_CACHE (default ~/harmony-cache/files) by file name, checking the sha256. Keep a copy of each.
+# name  sha256  original URL  state (checked 2026-12-16)
+busybox-static-1.37.0-r31.apk  965777e06b94bf11981d5f4ecdfcd577879f4b0dda544294d1dd3f72b217bc75  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-static-1.37.0-r31.apk  gone (404; v3.23's r31 is a different build)
+busybox-extras-1.37.0-r21.apk  a87a2fbf8eab77b16794e5ac37f147730352e955fed2c034d8e4f3b72ab7ea16  https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/busybox-extras-1.37.0-r21.apk  served now; goes when v3.22 gets a newer build
+musl-1.2.5-r13.apk  d616c430bcbe0bf452b7f6ea2669f2cad14e85644a7599f4f495115d021742ef  https://dl-cdn.alpinelinux.org/alpine/v3.22/main/aarch64/musl-1.2.5-r13.apk  served now; as above
+sdk.tar.gz  b833b75a64ee46bbd7880921abbb49b733ec5c8171b6684c9b524d57f624cee0  https://repo.huaweicloud.com/openharmony/os/6.1-Release/ohos-sdk-windows_linux-public.tar.gz  served now; an unversioned path that can be replaced
