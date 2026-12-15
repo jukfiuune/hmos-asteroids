@@ -5,6 +5,8 @@
 # patches from $HARMONY_BUILD/repo, i.e. from this repo). The donor firmware is not fetched here: README.md, step 2.
 #
 #   fetch-sources.sh [kernel|ohos|mesa|tools]...    (default: all)
+# Downloads are checked against their sha256. FETCH_CACHE=<dir> is looked in first (by file name), e.g. for files
+# no longer on their server; see BUILD-REPRO.md.
 set -e
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -18,6 +20,20 @@ pin() {  # pin <dir> <git url> <commit> [sparse paths...]: a checkout of exactly
     git -C $d fetch -q --depth 1 origin $c 2>/dev/null || git -C $d fetch -q origin
     git -C $d -c advice.detachedHead=false checkout -q $c
     echo "got $d ($url @ ${c:0:12})"
+}
+
+fetch() {  # fetch <file> <sha256> <url>...: the file, from FETCH_CACHE or the first URL that gives those bytes
+    local f=$1 h=$2 u; shift 2
+    if [ -f "$f" ] && echo "$h  $f" | sha256sum -c --quiet 2>/dev/null; then return; fi
+    mkdir -p "$(dirname "$f")"
+    if [ -n "$FETCH_CACHE" ] && [ -f "$FETCH_CACHE/$(basename "$f")" ]; then
+        cp "$FETCH_CACHE/$(basename "$f")" "$f.part"
+        echo "$h  $f.part" | sha256sum -c --quiet && { mv "$f.part" "$f"; return; }
+    fi
+    for u in "$@"; do
+        curl -sfL -o "$f.part" "$u" && echo "$h  $f.part" | sha256sum -c --quiet 2>/dev/null && { mv "$f.part" "$f"; return; }
+    done
+    rm -f "$f.part"; echo "fetch: no source gives $(basename "$f") with sha256 $h" >&2; return 1
 }
 
 kernel() {
@@ -36,7 +52,9 @@ kernel() {
     # What apply-ohos-ipc.sh diffs: OpenHarmony's 6.6 kernel against the upstream release it is based on.
     pin ref/ohos-kernel-6.6 https://gitee.com/openharmony/kernel_linux_6.6.git 05abe5cb2815cc7a2ebb64669a347884db467f6d
     if [ ! -d ref/linux-6.6.101 ]; then
-        curl -sL https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.101.tar.xz | tar -xJ -C ref
+        fetch ref/linux-6.6.101.tar.xz 8c4ff2869736538b9b0d88ea8dbf0332b79c6ecc40a32066768a754df1fae1c0 \
+            https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.101.tar.xz
+        tar -xJf ref/linux-6.6.101.tar.xz -C ref
     fi
     # Our changes, in order: OpenHarmony's binder and access token driver (a "harmony" branch with two commits), the
     # one-way binder sender pid, the haptic chip init, icnss2 without the modem's MAC; the config fragment.
@@ -53,7 +71,8 @@ ohos() {
     # The OpenHarmony 6.1 SDK: only its Linux native toolchain and sysroot are used (ohos/sdk/native).
     if [ ! -d ohos/sdk/native ]; then
         mkdir -p ohos/sdk
-        [ -f ohos/sdk.tar.gz ] || curl -sL -o ohos/sdk.tar.gz \
+        # SDK 6.1.0.31 (native toolchain 6.1.0.31, API 23).
+        fetch ohos/sdk.tar.gz b833b75a64ee46bbd7880921abbb49b733ec5c8171b6684c9b524d57f624cee0 \
             https://repo.huaweicloud.com/openharmony/os/6.1-Release/ohos-sdk-windows_linux-public.tar.gz
         local t; t=$(mktemp -d)
         tar -xzf ohos/sdk.tar.gz -C $t
@@ -114,20 +133,23 @@ tools() {
             usr/include/openssl
     fi
     # Alpine's static busybox (M1's shell and tools) and, for M1's DHCP server, busybox-extras and musl's loader.
-    local A=https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64 t
+    # Alpine's mirrors keep only each branch's newest build, so these URLs go stale: the sha256 is what counts
+    # (busybox-static r31 as v3.24 built it is no longer on any mirror; see BUILD-REPRO.md).
+    local A=https://dl-cdn.alpinelinux.org/alpine t
     if [ ! -f tools/busybox/x/bin/busybox.static ]; then
+        fetch tools/busybox/busybox-static-1.37.0-r31.apk 965777e06b94bf11981d5f4ecdfcd577879f4b0dda544294d1dd3f72b217bc75 \
+            $A/v3.24/main/aarch64/busybox-static-1.37.0-r31.apk
         mkdir -p tools/busybox/x
-        curl -sL -o tools/busybox/busybox-static-1.37.0-r31.apk $A/busybox-static-1.37.0-r31.apk
-        echo "965777e06b94bf11981d5f4ecdfcd577879f4b0dda544294d1dd3f72b217bc75  tools/busybox/busybox-static-1.37.0-r31.apk" |
-            sha256sum -c --quiet
         tar -xzf tools/busybox/busybox-static-1.37.0-r31.apk -C tools/busybox/x 2>/dev/null
     fi
     if [ ! -f m2/m2root.tar.gz ]; then
+        fetch tools/alpine/busybox-extras-1.37.0-r21.apk a87a2fbf8eab77b16794e5ac37f147730352e955fed2c034d8e4f3b72ab7ea16 \
+            $A/v3.22/main/aarch64/busybox-extras-1.37.0-r21.apk
+        fetch tools/alpine/musl-1.2.5-r13.apk d616c430bcbe0bf452b7f6ea2669f2cad14e85644a7599f4f495115d021742ef \
+            $A/v3.22/main/aarch64/musl-1.2.5-r13.apk
         t=$(mktemp -d); mkdir -p $t/m2root m2
-        local musl
-        musl=$(curl -sL $A/APKINDEX.tar.gz | tar -xzO APKINDEX | awk -F: '/^P:/{p=$2} /^V:/{if(p=="musl")print $2}' | head -1)
-        for pkg in busybox-extras-1.37.0-r31 musl-$musl; do
-            curl -sL $A/$pkg.apk | tar -xz -C $t/m2root 2>/dev/null
+        for pkg in busybox-extras-1.37.0-r21 musl-1.2.5-r13; do
+            tar -xzf tools/alpine/$pkg.apk -C $t/m2root 2>/dev/null
         done
         tar -czf m2/m2root.tar.gz -C $t m2root && rm -rf $t
     fi
