@@ -23,7 +23,7 @@
 #   dhcp/      Alpine's busybox-extras and musl (from m2root.tar.gz) for M1's DHCP server on the USB network
 #   stress/    the UI stress test
 # Sources from this repo (build/env.sh: common/, platform/qcom/, device/asteroids/, the donor's dir). In WORK
-# ($HARMONY_BUILD/m2): bootpic.zip (donor/.../bootpic/make-bootpic.py), m2root.tar.gz (Alpine, for dhcp/),
+# ($HARMONY_BUILD/m2): bootpic.zip (donor/.../bootpic/make-frames.sh), m2root.tar.gz (Alpine, for dhcp/),
 # build-tu-ohos (the Mesa tree of platform/qcom/gpu/patches/turnip-asteroids.patch) and hmos-stage/ (emptied and refilled
 # by every build); security_huks in $HARMONY_BUILD/ohos/src (a sparse checkout: interfaces,
 # frameworks, services, utils and build, for the HUKS headers and the software key engine); the donor's images, extracted
@@ -103,6 +103,8 @@ install -m 755 out-power/native_power_hdi_publisher $S/m2/system/bin/native_powe
 bash $COMMON/power/build-kstate.sh >/dev/null
 # Stand-ins for Huawei's log devices (kernel/hwlog/hwlog.c), which the anco container needs; packed with kstate.
 bash $COMMON/kernel/hwlog/build-hwlog.sh >/dev/null
+# The boot animation (bootpic/make-frames.sh: frames from the donor's boot video).
+[ -f bootpic.zip ] || bash $DONORDIR/bootpic/make-frames.sh bootpic.zip
 install -m 644 bootpic.zip $S/m2/bootpic.zip
 # After the handoff, outside HarmonyOS (static, M1's busybox): boot-success marking and the panel capture loop;
 # tap injects touches for testing (m2/bin/tap <x> <y>).

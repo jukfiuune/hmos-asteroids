@@ -22,7 +22,11 @@ frames, out = sys.argv[1], sys.argv[2]
 names = ["config.json"] + sorted(n for n in os.listdir(frames) if n.endswith(".png"))
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     for n in names:
-        z.write(os.path.join(frames, n), n)
+        # Fixed time stamp and mode, so the same frames give the same zip.
+        info = zipfile.ZipInfo(n, date_time=(1980, 1, 1, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.external_attr = 0o100644 << 16
+        z.writestr(info, open(os.path.join(frames, n), "rb").read())
 
 data = bytearray(open(out, "rb").read())
 patched = 0
