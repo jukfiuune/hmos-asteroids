@@ -40,6 +40,8 @@ cd $M2
 # vendor image (it used to be kept between builds and seeded by hand, and stale files went into the image).
 rm -rf $S && mkdir -p $S/m1/etc-init $S/m2/bin $S/m2/system/bin $S/m2/system/lib64 $S/m2/vendor/lib64/passthrough/indirect \
     $S/m2/vendor/firmware $S/m2/vendor/etc/param
+# /asteroids/init stays root-only (0700), as it was in the images built so far (from a hand-made stage directory).
+chmod 700 $S/m1/etc-init
 # Firmware from Android's vendor (android/extract-firmware.sh): the A810 GPU's, the video core's (msm_video) and the
 # speaker amplifier's.
 [ -d $HB/fw/vendor ] || bash $DEVICE/android/extract-firmware.sh
