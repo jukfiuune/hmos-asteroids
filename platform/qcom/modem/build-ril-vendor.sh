@@ -18,7 +18,12 @@ R=$W/telephony_ril_adapter
 [ -d $R ] || git clone -q https://gitee.com/openharmony/telephony_ril_adapter.git $R
 git -C $R checkout -q -f e74589859b16bb576936608927eab2dc92a0497b
 (cd $R && python3 $H/patch-ril-vendor.py)
-[ -f $L/libbegetutil.z.so ] || cat $DONOR/lib64/chipset-pub-sdk/libbegetutil.z.so > $L/libbegetutil.z.so
+# The donor libraries it links (and build-gnss.sh after it: libhilog), copied here rather than relying on an earlier
+# step (build-huks-engine.sh) having left them in ohos-link.
+mkdir -p $L
+for f in chipset-pub-sdk/libbegetutil.z.so chipset-pub-sdk/libhilog.so chipset-sdk-sp/libsec_shared.z.so; do
+    [ -f $L/$(basename $f) ] || cat $DONOR/lib64/$f > $L/$(basename $f)
+done
 
 # parameter.h (init's) is only GetParameter and SetParameter here.
 mkdir -p $OUT/shim
