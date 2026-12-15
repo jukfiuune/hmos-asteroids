@@ -6,8 +6,10 @@ The build machine is BUILD_HOST in port.conf (port.conf.example): user@host over
 
     port sync                         repo -> build machine: the whole repo to BUILD_ROOT/repo, which the builds read
     port build <target>...            sync, then build on the PC from that copy: boot (build/assemble-boot.sh),
-                                      asteroids (build/build-asteroids.sh), android
-                                      (platform/qcom/android/build-android-helpers.sh)
+                                      asteroids (build/build-asteroids.sh: the components that changed and
+                                      asteroids.img), android (platform/qcom/android/build-android-helpers.sh), or
+                                      one component of asteroids.img by name (build/asteroids/<name>.sh: audio,
+                                      gpu, display, ...), without making the image
     port deploy <part>...             puts built images on the phone: asteroids, android and the donor's system,
                                       vendor, sys_prod, chip_prod, preload and cust go into super
                                       (make-super.sh, write-super.sh), boot, init_boot and vendor_boot into their
@@ -89,12 +91,15 @@ def sync():
 
 
 def build(targets):
+    comps = sorted(f[:-3] for f in os.listdir(os.path.join(R, "build", "asteroids")) if f.endswith(".sh") and f != "lib.sh")
+    for t in targets:
+        if t not in BUILDS and t not in comps:
+            sys.exit(f"unknown target {t} (one of {', '.join(list(BUILDS) + comps)})")
     sync()
     for t in targets:
-        if t not in BUILDS:
-            sys.exit(f"unknown target {t} (one of {', '.join(BUILDS)})")
         log = f"/tmp/port-build-{t}.log"
-        r = on_pc(f"({BUILDS[t]}) > {log} 2>&1; rc=$?; tail -5 {log}; exit $rc", check=False)
+        cmd = BUILDS.get(t, f"bash repo/build/build-asteroids.sh {t}")
+        r = on_pc(f"({cmd}) > {log} 2>&1; rc=$?; tail -5 {log}; exit $rc", check=False)
         if r.returncode:
             sys.exit(f"build {t} failed (log on the build machine: {log})")
 

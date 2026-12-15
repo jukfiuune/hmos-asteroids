@@ -1,0 +1,29 @@
+# The display: the composer and allocator VDIs and the anco buffer bridge (display/build-vdi.sh, against gpu's static
+# libdrm); the donor's composer service with sheng's present-fence fix (patch-insns.py); display_manager_config.xml
+# and the refresh-rate policy with 120 Hz fixed and LTPO off (patch-hgm-policy.py), as sheng; sheng's scanout capture
+# (capture_scanout <out.ppm> [step]: the frame on the panel straight from DRM) and render_service launcher (Turnip's
+# diagnostics go to stderr, which render_service otherwise discards).
+DEPS="gpu"
+SRC="platform/qcom/display common/include common/services/capture_scanout.c common/services/render_service_launcher.c
+     device/asteroids/display donor/pura70proplus-7.0.0.107/patches/patch-insns.py"
+EXT="$WORK/ohos-stage"
+build() {
+    bash $QCOM/display/build-vdi.sh >/dev/null
+    mkdir -p $R/vendor/lib64/passthrough/indirect $R/system/bin $R/etc out-services out-framework
+    cp out-vdi/libdisplay_composer_vdi_impl.z.so $R/vendor/lib64/
+    cp out-vdi/libdisplay_buffer_vdi_impl.z.so $R/vendor/lib64/passthrough/indirect/
+    cp out-vdi/libgralloc_priv.z.so $R/vendor/lib64/passthrough/
+    cat $DONOR/../../vendor/lib64/libdisplay_composer_service_1.5.z.so > out-framework/libdisplay_composer_service_1.5.z.so.donor
+    python3 $DONORDIR/patches/patch-insns.py libdisplay_composer_service_1.5.z.so out-framework/libdisplay_composer_service_1.5.z.so.donor \
+        out-framework/libdisplay_composer_service_1.5.z.so >/dev/null
+    install -m 644 out-framework/libdisplay_composer_service_1.5.z.so $R/vendor/lib64/
+    cat $DONOR/../../sys_prod/etc/graphic/hgm_policy_config.xml > out-services/hgm_policy_config.xml.donor
+    python3 $DEVICE/display/patch-hgm-policy.py out-services/hgm_policy_config.xml.donor out-services/hgm_policy_config.xml >/dev/null
+    install -m 644 out-services/hgm_policy_config.xml $DEVICE/display/display_manager_config.xml -t $R/etc
+    $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld \
+        $COMMON/services/capture_scanout.c -o out-services/capture_scanout
+    install -m 755 out-services/capture_scanout $R/system/bin/capture_scanout
+    $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld \
+        $COMMON/services/render_service_launcher.c -o out-services/render_service_launcher
+    install -m 755 out-services/render_service_launcher $R/system/bin/render_service_launcher
+}
