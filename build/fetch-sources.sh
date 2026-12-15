@@ -95,7 +95,7 @@ ohos() {
     pin ohos/src/third_party_openmax $G/third_party_openmax.git 8e512e6ea60daab56c5a47fb8a2468f483f59d2b
     pin ohos/src/security_huks $G/security_huks.git 3d7efd14182eb3486eee6e0db0a176b6cfb43e11 \
         build frameworks interfaces/inner_api/huks_standard/main/include services utils
-    pin ohos/src-new/drivers_interface $G/drivers_interface.git 83043df7f5b93e65a21599966f6e043f13211325
+    pin ohos/src-new/drivers_interface $G/drivers_interface.git 83043df7f5b93e65a21599966f6e043f13211325 power sensor
     pin ohos/src-new/graphic_graphic_2d $G/graphic_graphic_2d.git 46a11e91c9709942196ad2a7afea2e0fcd1349f3
     pin ohos/third_party/bounds_checking_function $G/third_party_bounds_checking_function.git \
         2ae82839ecaaa7d031e66ccbd2076d671acfd615
