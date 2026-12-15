@@ -162,7 +162,7 @@ tools() {
             h=${p#*:}; p=${p%%:*}
             fetch tools/llvm-23.1.3/$p-23.1.3-2-x86_64.pkg.tar.zst $h \
                 https://archive.archlinux.org/packages/${p:0:1}/$p/$p-23.1.3-2-x86_64.pkg.tar.zst
-            tar -xf tools/llvm-23.1.3/$p-23.1.3-2-x86_64.pkg.tar.zst -C tools/llvm-23.1.3 usr/bin usr/lib
+            tar -xf tools/llvm-23.1.3/$p-23.1.3-2-x86_64.pkg.tar.zst -C tools/llvm-23.1.3 --exclude=usr/include --exclude=usr/share usr
         done
     fi
     # Alpine's static busybox (M1's shell and tools) and, for M1's DHCP server, busybox-extras and musl's loader.
