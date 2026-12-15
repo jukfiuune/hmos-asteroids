@@ -102,6 +102,17 @@ tools() {
     pin tools/hapsigner https://github.com/openharmony/developtools_hapsigner.git 24ef0c843d94f68d16975cac42e377f31def48c6
     # erofs-utils: build/build-erofs-utils.sh fetches and builds it.
     [ -x tools/erofs-utils/bin/mkfs.erofs ] || bash $REPO/build/build-erofs-utils.sh
+    # OpenSSL's headers, for the software HUKS engine, useriam and pinauth (they link the donor's libcrypto_openssl):
+    # Arch Linux's openssl 3.6.5-1 package, the headers the last builds used, so the build doesn't follow the host's.
+    if [ ! -d tools/openssl-headers/include/openssl ]; then
+        mkdir -p tools/openssl-headers
+        curl -sfL -o tools/openssl-headers/openssl-3.6.5-1-x86_64.pkg.tar.zst \
+            https://archive.archlinux.org/packages/o/openssl/openssl-3.6.5-1-x86_64.pkg.tar.zst
+        echo "be0a07ef3d8ffa878732b138e98dee26559527212cb941fc5f6c282545c787cc  tools/openssl-headers/openssl-3.6.5-1-x86_64.pkg.tar.zst" |
+            sha256sum -c --quiet
+        tar -xf tools/openssl-headers/openssl-3.6.5-1-x86_64.pkg.tar.zst -C tools/openssl-headers --strip-components=1 \
+            usr/include/openssl
+    fi
     # Alpine's static busybox (M1's shell and tools) and, for M1's DHCP server, busybox-extras and musl's loader.
     local A=https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64 t
     if [ ! -f tools/busybox/x/bin/busybox.static ]; then

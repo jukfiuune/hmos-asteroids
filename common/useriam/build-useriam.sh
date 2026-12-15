@@ -25,7 +25,8 @@ for f in system/system/lib64/chipset-sdk-sp/{libc++.so,libutils.z.so,libhdf_util
     [ -f $L/$(basename $f) ] || cat $DONOR/$f > $L/$(basename $f)
 done
 HDF=$S/drivers_hdf_core/interfaces/inner_api
-mkdir -p $O/openssl-include && cp -r /usr/include/openssl $O/openssl-include/
+# OpenSSL 3.6.5's headers (fetch-sources.sh tools: pinned, not the host's).
+rm -rf $O/openssl-include && mkdir -p $O/openssl-include && cp -r $HB/tools/openssl-headers/include/openssl $O/openssl-include/
 # OpenSSL: the donor ships 3.0.9; the host's 3.x headers are API-compatible for the EVP/HMAC/RAND calls used here.
 INC="-I$O/openssl-include -I$B/generated -I$B/generated/user_auth -I$A/interface -I$A/adaptor/inc -I$A/coauth/inc
      -I$A/common/inc -I$A/database/inc -I$A/idm/inc -I$A/key_mgr/inc -I$A/user_auth/inc -I$A/utils/inc -I$A/service

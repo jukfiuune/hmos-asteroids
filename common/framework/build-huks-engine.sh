@@ -55,12 +55,13 @@ done
 SRC="$SRC $(dirname $0)/huks_engine_extra.c"
 
 # Every header directory in the tree (the GN targets' include_dirs, without tracking them per file), the lite and
-# test ones left out, plus OpenSSL, securec and hilog. The OpenSSL headers are the build PC's 3.x ones (the vendored
+# test ones left out, plus OpenSSL, securec and hilog. The OpenSSL headers are 3.6.5's, pinned by fetch-sources.sh (the vendored
 # 3.0.9 tree lacks its generated headers), as useriam/build-useriam.sh does; -z defs catches anything the donor's
 # libcrypto_openssl (3.0.9) doesn't have.
 INC=$(find $H/frameworks $H/services $H/utils $H/interfaces -name '*.h' -not -path '*/test/*' -not -path '*lite*' \
       -printf '-I%h\n' | sort -u)
-mkdir -p $W/openssl-include && cp -r /usr/include/openssl $W/openssl-include/
+# OpenSSL 3.6.5's headers (fetch-sources.sh tools: pinned, not the host's).
+rm -rf $W/openssl-include && mkdir -p $W/openssl-include && cp -r $HB/tools/openssl-headers/include/openssl $W/openssl-include/
 INC="$INC -I$W/openssl-include -I$H/../third_party_bounds_checking_function/include
      -I$H/../hiviewdfx_hilog/interfaces/native/innerkits/include"
 DEF="-DHKS_KEY_VERSION=3 -D_HUKS_LOG_ENABLE_ -DL2_STANDARD -DHKS_ENABLE_CLEAN_FILE -DSUPPORT_STORAGE_BACKUP

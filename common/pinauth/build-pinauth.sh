@@ -55,7 +55,8 @@ printf '#ifndef ASTEROIDS_SYSPARAM_ERRNO_H\n#define ASTEROIDS_SYSPARAM_ERRNO_H\n
     > $O/shim/sysparam_errno.h
 
 HDF=$S/drivers_hdf_core/interfaces/inner_api
-mkdir -p $O/openssl-include && cp -r /usr/include/openssl $O/openssl-include/
+# OpenSSL 3.6.5's headers (fetch-sources.sh tools: pinned, not the host's).
+rm -rf $O/openssl-include && mkdir -p $O/openssl-include && cp -r $HB/tools/openssl-headers/include/openssl $O/openssl-include/
 INC="-I$O/shim -I$O/openssl-include -I$G -I$G/pin_auth -I$A/service/inc -I$A/adaptor/inc -I$A/common/inc
      -I$A/database/inc -I$A/main/inc -I$A/../common/logs -I$A/../common/utils -I$S/third_party_bounds_checking_function/include
      -I$S/hiviewdfx_hilog/interfaces/native/innerkits/include -I$S/commonlibrary_c_utils/base/include
