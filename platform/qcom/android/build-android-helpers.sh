@@ -180,8 +180,11 @@ with open(f"{root}/vendor/etc/camera/camxoverridesettings.txt", "w") as f:
     f.write("halBufferMgrMode=0\noverrideEnableMFNR=FALSE\n")
 print(f"{len(keep)} paths, {size / 1e6:.1f} MB of files")
 PY
-# Fixed UUID and timestamps, owners root: the same tree gives the same image.
-$E/mkfs.erofs -zlz4hc --all-root -T0 -Ua5e70d10-0000-4000-8000-000000000002 --quiet $B/android.img.new $B/root
+# From a sorted tar of the tree (build/tree-tar.py), with a fixed UUID and timestamps and root owners: the same tree
+# gives the same image on any machine.
+python3 $REPO/build/tree-tar.py $B/root $B/android-root.tar >/dev/null
+$E/mkfs.erofs -zlz4hc --all-root -T0 -Ua5e70d10-0000-4000-8000-000000000002 --quiet --tar=f $B/android.img.new $B/android-root.tar
+rm $B/android-root.tar
 mv $B/android.img.new $B/android.img
 rm -rf $X
 ls -l $B/android.img

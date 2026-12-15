@@ -427,11 +427,12 @@ cp -a $S/m2/vendor $S/m2/system $S/m2/stress $A/
 # guest's SELinux labels as xattrs (the guest's init won't start a service whose binary has no exec type).
 # Included unless ASTEROIDS_ANCO=0, and built first when missing (it reads the BRE-AL80 OTA: README.md).
 AN=$HB/fw/anco-adreno
+LABELS=
 if [ "${ASTEROIDS_ANCO:-1}" = 1 ]; then
     [ -f $AN/labels.txt ] || bash $COMMON/apps/build-anco-adreno.sh >/dev/null
     mkdir -p $A/anco
     cp -a $AN/vendor $AN/system $A/anco/
-    (cd $A/anco && while read l p; do sudo -n setfattr -h -n security.selinux -v "$l" "$p"; done < $AN/labels.txt)
+    LABELS="$AN/labels.txt anco"   # applied by tree-tar.py below
 fi
 bash $REPO/build/build-etc.sh $A >/dev/null
 cp -a $S/m2/security $A/etc/
@@ -444,8 +445,12 @@ cp -a $S/m2/vibrator/*.so $A/android/vibrator/
 cp -a $S/m2/camera/*.so $A/android/camera/
 tar -xzf m2root.tar.gz -C $A/dhcp --strip-components=1 m2root/bin/busybox-extras m2root/lib/ld-musl-aarch64.so.1
 ln -s ld-musl-aarch64.so.1 $A/dhcp/lib/libc.musl-aarch64.so.1
-# Fixed UUID and timestamps (-T0, all files), owners root: the same tree gives the same image.
-$HB/tools/erofs-utils/bin/mkfs.erofs -zlz4hc --all-root -T0 -Ua5e70d10-0000-4000-8000-000000000001 --quiet asteroids.img.new $A
+# The image from a sorted tar of the tree (tree-tar.py: also the anco labels), with a fixed UUID and timestamps (-T0,
+# all files) and root owners: the same tree gives the same image on any machine.
+python3 $REPO/build/tree-tar.py $A asteroids-root.tar ${LABELS:-} >/dev/null
+$HB/tools/erofs-utils/bin/mkfs.erofs -zlz4hc --all-root -T0 -Ua5e70d10-0000-4000-8000-000000000001 --quiet \
+    --tar=f asteroids.img.new asteroids-root.tar
+rm asteroids-root.tar
 mv asteroids.img.new asteroids.img
 ls -l asteroids.img
 echo BUNDLE-OK
