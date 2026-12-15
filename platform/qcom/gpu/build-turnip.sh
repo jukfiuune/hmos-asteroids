@@ -11,6 +11,9 @@ set -e
 X=$WORK/ohos-link
 # Mesa's lexers are generated with the pinned flex (fetch-sources.sh tools), not the host's.
 export PATH=$HB/tools/flex/usr/bin:$PATH
+# The driver's version string carries the Mesa tree's git HEAD: name the pinned upstream commit, whatever the local
+# tree's history (the patch is applied uncommitted; the old build tree had committed part of it).
+export MESA_GIT_SHA1_OVERRIDE=0d234946736de1f290f31eba328b1385be949afc
 mkdir -p $X
 sed "s|@HARMONY_BUILD@|$HB|g" $QCOM/gpu/aarch64-ohos.ini > $WORK/aarch64-ohos.ini
 [ -f $X/libnative_buffer.so ] ||
