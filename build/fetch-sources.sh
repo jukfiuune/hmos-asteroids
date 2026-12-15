@@ -132,6 +132,13 @@ tools() {
         tar -xf tools/openssl-headers/openssl-3.6.5-1-x86_64.pkg.tar.zst -C tools/openssl-headers --strip-components=1 \
             usr/include/openssl
     fi
+    # flex 2.6.4 (Arch Linux's 2.6.4-6 package) for the two Mesa builds: the lexers it generates go into Turnip and
+    # libgallium, and the host's flex (2.7 since 2026-11-23) generates different ones.
+    if [ ! -x tools/flex/usr/bin/flex ]; then
+        fetch tools/flex/flex-2.6.4-6-x86_64.pkg.tar.zst 2a4479da79f8f50c940c4bcc7b5c5945081af3f6d8ebbec802d5118800a184ae \
+            https://archive.archlinux.org/packages/f/flex/flex-2.6.4-6-x86_64.pkg.tar.zst
+        tar -xf tools/flex/flex-2.6.4-6-x86_64.pkg.tar.zst -C tools/flex usr/bin/flex
+    fi
     # Alpine's static busybox (M1's shell and tools) and, for M1's DHCP server, busybox-extras and musl's loader.
     # Alpine's mirrors keep only each branch's newest build, so these URLs go stale: the sha256 is what counts
     # (busybox-static r31 as v3.24 built it is no longer on any mirror; see BUILD-REPRO.md).

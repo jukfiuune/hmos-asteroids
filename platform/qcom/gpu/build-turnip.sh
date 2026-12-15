@@ -9,6 +9,8 @@
 set -e
 . "$(dirname "$0")/../../../build/env.sh"
 X=$WORK/ohos-link
+# Mesa's lexers are generated with the pinned flex (fetch-sources.sh tools), not the host's.
+export PATH=$HB/tools/flex/usr/bin:$PATH
 mkdir -p $X
 sed "s|@HARMONY_BUILD@|$HB|g" $QCOM/gpu/aarch64-ohos.ini > $WORK/aarch64-ohos.ini
 [ -f $X/libnative_buffer.so ] ||

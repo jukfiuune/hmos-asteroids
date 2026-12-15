@@ -18,6 +18,8 @@ DONOR=$HB/donor/pura70proplus-7.0.0.107/x
 SRC=$WORK/mesa-ohos
 B=$WORK/build-zink-ohos
 O=$WORK/out-zink
+# Mesa's lexers are generated with the pinned flex (fetch-sources.sh tools), not the host's.
+export PATH=$HB/tools/flex/usr/bin:$PATH
 mkdir -p $O/link $O/pkgconfig
 
 if [ ! -d $SRC/.git ]; then
