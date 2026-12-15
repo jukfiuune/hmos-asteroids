@@ -12,8 +12,9 @@ H=$(cd "$(dirname "$0")" && pwd)
 OUT=$(realpath "$1")
 T=$OUT.frames
 rm -rf $T && mkdir -p $T
-ffmpeg -v error -i $HB/donor/pura70proplus-7.0.0.107/x/sys_prod/etc/bootanimation/cust_bootvideo.mp4 \
-    -vf "fps=30,scale=1080:-2,crop=1080:2392" $T/bootpic_%03d.png
+# Single-threaded and -bitexact, so the frames depend only on the ffmpeg version (recorded in BUILD-REPRO.md).
+ffmpeg -v error -threads 1 -i $HB/donor/pura70proplus-7.0.0.107/x/sys_prod/etc/bootanimation/cust_bootvideo.mp4 \
+    -vf "fps=30,scale=1080:-2,crop=1080:2392" -filter_threads 1 -threads 1 -bitexact $T/bootpic_%03d.png
 [ "$(ls $T | wc -l)" = 240 ] || { echo "expected 240 frames, got $(ls $T | wc -l)" >&2; exit 1; }
 cp $H/config.json $T/
 python3 $H/make-bootpic.py $T $OUT.new >/dev/null
