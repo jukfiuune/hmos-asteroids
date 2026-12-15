@@ -114,7 +114,7 @@ done
 # Audio: the protection-domain mapper (sheng's compat/audio/pd-mapper, Linaro's), which the kernel's audio notifier
 # needs before the ADSP's audio domain counts as up and the sound card can register.
 $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wno-unused-parameter -fuse-ld=lld \
-    -static -Iaudio/pd-mapper $QCOM/audio/pd-mapper/*.c -o out-services/pd-mapper
+    -static -I$QCOM/audio/pd-mapper $QCOM/audio/pd-mapper/*.c -o out-services/pd-mapper
 install -D -m 755 out-services/pd-mapper $S/m2/bin/pd-mapper
 # Wake-on-WLAN triggers for suspend (wifi/wowlan.c, run by after-boot.sh).
 $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld -static \
