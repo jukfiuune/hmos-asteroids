@@ -4,6 +4,9 @@ set -e
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
 cd $HB/src/kernel
 export ARCH=arm64 LLVM=1 LLVM_IAS=1
+# The kernel's host tools (extract-cert, sign-file) use OpenSSL's ENGINE API, which OpenSSL 4 removed: build them
+# against the host's OpenSSL 3 compatibility package (Arch: openssl-3) when the default libcrypto is newer.
+[ -d /usr/lib/openssl-3/pkgconfig ] && export PKG_CONFIG_PATH=/usr/lib/openssl-3/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}
 O=../out/kernel
 mkdir -p $O
 make -s O=$O gki_defconfig
