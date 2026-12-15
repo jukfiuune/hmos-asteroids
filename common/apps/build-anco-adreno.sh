@@ -11,8 +11,8 @@
 #
 # Nothing's vendor is 64-bit only, so the guest's 32-bit processes get no GLES/Vulkan.
 #
-# Inputs (build PC): fw/bre-al80/vendor_x/anco_spec/vendor (BRE-AL80's, from build-anco-preset.sh's OTA), the guest
-# image extracted at fw/bre-al80/anco_x, Nothing's vendor at android-b/xv (platform/qcom/android/build-android-helpers.sh).
+# Inputs (build PC): fw/bre-al80/vendor_x/anco_spec/vendor (BRE-AL80's) and the guest image extracted at
+# fw/bre-al80/anco_x (both extract-bre-al80.sh), Nothing's vendor at android-b/xv and its VNDK from system_ext_b.
 # Output: fw/anco-adreno/vendor/ (the tree), fw/anco-adreno/labels.txt (path -> SELinux label, applied on the phone;
 # these are the host's aoco_* types, copied from the Kirin files they replace) and fw/anco-adreno/anco-adreno.tar.
 set -e
@@ -22,6 +22,10 @@ BASE=$B/fw/bre-al80/vendor_x/anco_spec/vendor
 G=$B/fw/bre-al80/anco_x
 NV=$B/android-b/xv
 O=$B/fw/anco-adreno
+# Inputs made by script: BRE-AL80's vendor and guest image (extract-bre-al80.sh), Nothing's vendor (extracted by
+# device/asteroids/android/extract-firmware.sh).
+bash $(dirname "$0")/extract-bre-al80.sh
+[ -d $NV/firmware ] || bash $(dirname "$0")/../../device/asteroids/android/extract-firmware.sh
 rm -rf $O && mkdir -p $O
 W=$O/vendor
 cp -a $BASE $W
@@ -133,7 +137,14 @@ EOF
 # apps got no window buffers and hwui looped on "Surface lost". AOSP's passes 0. Nothing in the guest vendor imports
 # the two symbols only Huawei's has (DmabufSetName, the four-argument DmabufAlloc). 64-bit only: buffers are
 # allocated in the (64-bit) allocator service.
-install -D -m 644 $B/android-b/root/apex/com.android.vndk.v34/lib64/libdmabufheap.so $W/lib64/libdmabufheap.so
+# (From VNDK 34 in Nothing's system_ext, as android.img has it.)
+T=$O/vndk.tmp
+rm -rf $T && mkdir -p $T
+$HB/tools/erofs-utils/bin/fsck.erofs --extract=$T/se $B/android-b/system_ext_b.img >/dev/null
+unzip -p $T/se/apex/com.android.vndk.v34.apex apex_payload.img > $T/vndk.img
+debugfs -R "dump /lib64/libdmabufheap.so $T/libdmabufheap.so" $T/vndk.img 2>/dev/null
+install -D -m 644 $T/libdmabufheap.so $W/lib64/libdmabufheap.so
+rm -rf $T
 
 # Labels: the host policy's own file_contexts entries for /vendor/anco_spec/vendor (BRE-AL80's vendor and the donor's
 # system policy; the last matching entry wins, as in file_contexts), which give the guest's services their exec types

@@ -425,8 +425,10 @@ cp -a $S/m1/etc-init/. $A/init/
 cp -a $S/m2/vendor $S/m2/system $S/m2/stress $A/
 # anco/: the Android container's GPU vendor tree and patched libgui (common/apps/build-anco-adreno.sh), carrying the
 # guest's SELinux labels as xattrs (the guest's init won't start a service whose binary has no exec type).
+# Included unless ASTEROIDS_ANCO=0, and built first when missing (it reads the BRE-AL80 OTA: README.md).
 AN=$HB/fw/anco-adreno
-if [ -f $AN/labels.txt ]; then
+if [ "${ASTEROIDS_ANCO:-1}" = 1 ]; then
+    [ -f $AN/labels.txt ] || bash $COMMON/apps/build-anco-adreno.sh >/dev/null
     mkdir -p $A/anco
     cp -a $AN/vendor $AN/system $A/anco/
     (cd $A/anco && while read l p; do sudo -n setfattr -h -n security.selinux -v "$l" "$p"; done < $AN/labels.txt)

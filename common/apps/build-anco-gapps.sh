@@ -17,6 +17,8 @@ ZIP=${1:-$B/fw/gapps/dl/MindTheGapps-16.0.0-arm64-20261023_034858.zip}
 G=$B/fw/bre-al80/anco_x/system
 O=$B/fw/anco-gapps
 X=$O/zip
+[ $# -gt 0 ] || echo "6929593937cd85541228e4e5db9cbb5455338bf33c75eabf610de632ac155810  $ZIP" | sha256sum -c --quiet
+[ -d $G ] || bash $(dirname "$0")/extract-bre-al80.sh
 rm -rf $O && mkdir -p $X
 unzip -q "$ZIP" -d $X
 M=$X/system
