@@ -1,0 +1,1 @@
+graphic.cfg samgr_standard.cfg hdf_devmgr.cfg hilogd.cfg param_watcher.cfg bootanimation.cfg

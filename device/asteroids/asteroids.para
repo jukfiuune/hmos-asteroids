@@ -1,0 +1,5 @@
+# asteroids (M2): render_service on Skia/Vulkan. DDGR needs Huawei-only Vulkan extensions Turnip lacks.
+persist.rosen.disableddgr.enabled=1
+# Developer mode and a debuggable build, for hitrace and hiperf while profiling render_service (they refuse without them).
+const.security.developermode.state=true
+const.debuggable=1

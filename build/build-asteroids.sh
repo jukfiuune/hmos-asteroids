@@ -24,8 +24,8 @@
 #   stress/    the UI stress test
 # Sources from this repo (build/env.sh: common/, platform/qcom/, device/asteroids/, the donor's dir). In WORK
 # ($HARMONY_BUILD/m2): bootpic.zip (donor/.../bootpic/make-bootpic.py), m2root.tar.gz (Alpine, for dhcp/),
-# build-tu-ohos (the Mesa tree of platform/qcom/gpu/patches/turnip-asteroids.patch) and hmos-stage/ (m1/etc-init and the
-# vendor files that aren't built here); security_huks in $HARMONY_BUILD/ohos/src (a sparse checkout: interfaces,
+# build-tu-ohos (the Mesa tree of platform/qcom/gpu/patches/turnip-asteroids.patch) and hmos-stage/ (emptied and refilled
+# by every build); security_huks in $HARMONY_BUILD/ohos/src (a sparse checkout: interfaces,
 # frameworks, services, utils and build, for the HUKS headers and the software key engine); the donor's images, extracted
 # (build/extract-donor.sh: x/, read as the user, no mounts or sudo).
 set -e
@@ -36,6 +36,18 @@ N=$HB/ohos/sdk/native
 DONOR=$HB/donor/pura70proplus-7.0.0.107/x/system/system
 S=$WORK/hmos-stage
 cd $M2
+# The stage starts empty on every build: everything in it is made below, from the repo, the donor and Android's
+# vendor image (it used to be kept between builds and seeded by hand, and stale files went into the image).
+rm -rf $S && mkdir -p $S/m1/etc-init $S/m2/bin $S/m2/system/bin $S/m2/system/lib64 $S/m2/vendor/lib64/passthrough/indirect \
+    $S/m2/vendor/firmware $S/m2/vendor/etc/param
+# Firmware from Android's vendor (android/extract-firmware.sh): the A810 GPU's, the video core's (msm_video) and the
+# speaker amplifier's.
+[ -d $HB/fw/vendor ] || bash $DEVICE/android/extract-firmware.sh
+install -m 644 $HB/fw/vendor/* -t $S/m2/vendor/firmware
+# ueventd rules: the donor vendor's, then ours (ueventd-asteroids.config: the display/GPU nodes, the modem's AT
+# channel, RichTap). Vendor parameters: asteroids.para (DDGR off, developer mode and debuggable).
+{ cat $DONOR/../../vendor/etc/ueventd.config; echo; cat $DEVICE/ueventd-asteroids.config; } > $S/m2/vendor/etc/ueventd.config
+install -m 644 $DEVICE/asteroids.para $S/m2/vendor/etc/param/asteroids.para
 
 # Display VDIs.
 bash $QCOM/display/build-vdi.sh >/dev/null
@@ -124,16 +136,13 @@ install -m 644 out-anco-vril/libanco_vril.z.so -t $S/m2/system/lib64
 bash $QCOM/gnss/build-gnss.sh >/dev/null
 install -D -m 644 out-gnss/vendorGnssAdapter.so $S/m2/vendor/lib64/hw/vendorGnssAdapter.so
 install -m 755 out-gnss/asteroids_gnss -t $S/m2/bin
-# The modem's AT channel for the proxy and radio; a modem restart recreates the node, so this is a ueventd rule.
-grep -q '^/dev/at_mdm0 ' $S/m2/vendor/etc/ueventd.config ||
-    printf '# asteroids: the modem AT channel ($QCOM/modem/asteroids_atd.c).\n/dev/at_mdm0 0660 1001 1001\n' \
-        >> $S/m2/vendor/etc/ueventd.config
+# The modem's AT channel for the proxy and radio is a ueventd rule (ueventd-asteroids.config, above): a modem restart
+# recreates the node.
 # Audio: sheng's PAL server and HarmonyOS audio VDI (audio/build-audio.sh). The Bionic server and its Android root
 # (audio/start-audio.sh; the root itself is the android partition, android/build-android-helpers.sh) go in m2/audio, outside HarmonyOS; the HarmonyOS side in m2/system.
 bash $QCOM/audio/build-audio.sh >/dev/null
 install -D -m 644 out-audio/libsheng_pal_server.so out-audio/libsheng_pal_lifecycle.so out-audio/libpal_no_hwbinder.so $DEVICE/audio/backend_conf.xml -t $S/m2/audio
 install -m 755 out-audio/pal_tone -t $S/m2/audio
-rm -f $S/m2/audio/extract-android.sh
 install -m 644 out-audio/libsheng_audio_vdi.so out-audio/libsheng_audio_vdi_loader.so \
     out-audio/libsheng_audio_manager_service.so -t $S/m2/system/lib64
 install -m 755 out-audio/native_audio_hdi_publisher out-audio/native_audio_service_launcher \
@@ -146,7 +155,6 @@ install -m 755 out-bluetooth/bt_hci_test -t $S/m2/bluetooth
 install -m 755 out-bluetooth/native_bt_hdi_publisher $S/m2/system/bin/native_bt_hdi_publisher
 # The web render processes' sandbox (com.ohos.render) asks for a PID namespace: the kernel has CONFIG_PID_NS now
 # (common/kernel/harmony.config), so the donor's appdata-sandbox.json stands (no longer sheng's "net"-only copy).
-rm -f $S/m2/system/etc/sandbox/appdata-sandbox.json
 # GLES (sheng's design, zink/build-zink.sh): Mesa's Zink on Turnip behind an EGL with OpenHarmony's window platform,
 # under the names HarmonyOS's EGL wrapper loads from /vendor/lib64/chipsetsdk (symlinks into passthrough), in place
 # of Huawei's Mali driver. Mesa's ES 2 library carries ES 3 too.
@@ -207,7 +215,7 @@ install -D -m 644 out-camera/libcamserver.so out-camera/libpropd.so -t $S/m2/cam
 install -D -m 755 $COMMON/stress/stress.sh $S/m2/stress/stress.sh  # UI stress test (see the script)
 # Video: msm_video's decoder and encoder behind our OpenMAX IL core (media/build-media.sh), over the donor's Huawei one
 # in the /vendor overlay, and the decode and encode checks. msm_video's firmware (vpu20_2v.mbn, from Android's vendor)
-# is already staged in $S/m2/vendor/firmware.
+# is staged at the top (android/extract-firmware.sh).
 bash $QCOM/media/build-media.sh >/dev/null
 install -D -m 644 out-media/libOMX_Core.z.so -t $S/m2/vendor/lib64/passthrough/indirect
 install -m 755 out-media/native_video_decode_check out-media/native_video_encode_check out-media/v4l2_probe \
@@ -233,6 +241,9 @@ ROOTCA=$HB/tools/asteroids-signing/rootCA.cer; [ -f $ROOTCA ] || ROOTCA=$COMMON/
 [ -f $ROOTCA ] || { echo "no signing root: run common/signing/gen-pki.sh in $HB/tools/asteroids-signing" >&2; exit 1; }
 python3 $COMMON/signing/merge-trust.py $DONOR/etc/security $S/m2/security $ROOTCA
 
+# The base service set (base-services.txt): render_service (graphic.cfg, pointed at our launcher below), samgr,
+# hdf_devmgr, hilogd, param_watcher and the boot animation.
+python3 $REPO/build/make-services.py $DONOR/etc/init $S/m1/etc-init $(cat $DONORDIR/base-services.txt) >/dev/null
 # Desktop services: the donor's configs for the framework (foundation and what it needs), "critical" removed.
 # init.sched.cfg has no services: it makes the cpuset/cpuctl groups resource_schedule_service moves processes into
 # (top-app, foreground, background on cores 0-3...); without it every task stayed in the root group, on all cores.
@@ -378,7 +389,7 @@ for cfg_name, service, preload in (("accountmgr.cfg", None, "libsheng_account_hm
     json.dump(cfg, open(path, "w"), indent=4)
 PY
 
-# The partition's tree, laid out from the stage and the repo (only what is named here: the stage keeps old files).
+# The partition's tree, laid out from the stage and the repo (only what is named here).
 A=$WORK/asteroids-root
 rm -rf $A && mkdir -p $A/bin $A/init $A/android $A/dhcp/bin $A/dhcp/lib $A/dhcp/tmp
 install -m 755 $HB/tools/busybox/x/bin/busybox.static $A/bin/busybox

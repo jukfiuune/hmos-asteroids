@@ -66,7 +66,8 @@ echo hwlog.ko >> $W/vendor/lib/modules/modules.load.vendor_dlkm
 # Firmware the drivers M1 loads ask for before HarmonyOS's /vendor is in place: the speaker amplifiers' container
 # (tfa98xx), the haptic chip's config and effects (hapticdrv keeps asking until it gets them), the WLAN driver's ini.
 F=$W/vendor/vendor/firmware
-install -D -m 644 $WORK/hmos-stage/m2/vendor/firmware/tfa98xx.cnt $F/tfa98xx.cnt
+[ -d $HB/fw/vendor ] || bash $DEVICE/android/extract-firmware.sh
+install -D -m 644 $HB/fw/vendor/tfa98xx.cnt $F/tfa98xx.cnt
 [ -d $HB/fw/vibrator ] || bash $DEVICE/vibrator/extract-firmware.sh
 install -m 644 $HB/fw/vibrator/*.bin -t $F
 install -D -m 644 $DEVICE/wifi/WCNSS_qcom_cfg.ini $F/wlan/qca_cld/qca6750/WCNSS_qcom_cfg.ini
