@@ -16,6 +16,9 @@ K=$HB/src/kernel
 cd $K
 git rev-parse --verify -q harmony >/dev/null && { echo "branch harmony exists; refusing to re-apply"; exit 1; }
 git checkout -q -b harmony
+# Fixed commit dates (the ones the first build used), so the branch's commits, and with them the kernel release
+# string (-g<commit>) and the modules' vermagic, are the same on every machine.
+export GIT_AUTHOR_DATE="1794404111 +0200" GIT_COMMITTER_DATE="1794404111 +0200"
 git -c user.name=harmony-port -c user.email=harmony@localhost commit -q --allow-empty -m "harmony: branch point"
 
 hunks() {  # diff of one file against upstream, without the hunk numbers given in $2 (space separated)
@@ -116,11 +119,14 @@ CONFIG_BINDER_SENDER_INFO=y
 EOF
 
 git add -A
+GIT_AUTHOR_DATE="1794404112 +0200" GIT_COMMITTER_DATE="1794406557 +0200" \
 git -c user.name=harmony-port -c user.email=harmony@localhost commit -q -m "harmony: OpenHarmony binder access tokens and sender info
 
 Ported from OpenHarmony-6.0-Release kernel_linux_6.6 (05abe5c): CONFIG_ACCESS_TOKENID
 (drivers/accesstokenid, task_struct token/ftoken, fork copy), CONFIG_BINDER_SENDER_INFO,
 CONFIG_BINDER_TRANSACTION_PROC_BRIEF and the BINDER_FEATURE_SET / GET_ACCESS_TOKEN /
-GET_SENDER_INFO ioctls. Binder.c hunk 11 (write_read size check) is not included."
+GET_SENDER_INFO ioctls. Not included: binder.c hunk 11 (a BINDER_WRITE_READ size check)
+and its matching call-site change. The binder_thread and binder_transaction fields are
+placed as in OpenHarmony, after is_dead and lock."
 git log --oneline -2
 git diff --stat HEAD~1 | tail -3
