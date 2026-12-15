@@ -178,7 +178,8 @@ with open(f"{root}/vendor/etc/camera/camxoverridesettings.txt", "w") as f:
     f.write("halBufferMgrMode=0\noverrideEnableMFNR=FALSE\n")
 print(f"{len(keep)} paths, {size / 1e6:.1f} MB of files")
 PY
-$E/mkfs.erofs -zlz4hc --all-root -T0 --quiet $B/android.img.new $B/root
+# Fixed UUID and timestamps, owners root: the same tree gives the same image.
+$E/mkfs.erofs -zlz4hc --all-root -T0 -Ua5e70d10-0000-4000-8000-000000000002 --quiet $B/android.img.new $B/root
 mv $B/android.img.new $B/android.img
 # Android's bionic and libc++, which our libraries for this root (audio, Bluetooth, vibration) link against.
 mkdir -p $WORK/bionic-link

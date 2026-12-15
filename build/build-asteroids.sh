@@ -431,7 +431,8 @@ cp -a $S/m2/vibrator/*.so $A/android/vibrator/
 cp -a $S/m2/camera/*.so $A/android/camera/
 tar -xzf m2root.tar.gz -C $A/dhcp --strip-components=1 m2root/bin/busybox-extras m2root/lib/ld-musl-aarch64.so.1
 ln -s ld-musl-aarch64.so.1 $A/dhcp/lib/libc.musl-aarch64.so.1
-$HB/tools/erofs-utils/bin/mkfs.erofs -zlz4hc --all-root -T0 --quiet asteroids.img.new $A
+# Fixed UUID and timestamps (-T0, all files), owners root: the same tree gives the same image.
+$HB/tools/erofs-utils/bin/mkfs.erofs -zlz4hc --all-root -T0 -Ua5e70d10-0000-4000-8000-000000000001 --quiet asteroids.img.new $A
 mv asteroids.img.new asteroids.img
 ls -l asteroids.img
 echo BUNDLE-OK
