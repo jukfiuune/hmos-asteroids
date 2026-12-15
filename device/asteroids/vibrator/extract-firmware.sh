@@ -4,13 +4,14 @@
 # files, so they are not in the repo. Run on the build machine after Android's slot b images are in android-b/
 # (README.md); assemble-boot.sh and build-asteroids.sh run it when the directory is missing.
 set -e
+umask 022
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
 H=$(cd "$(dirname "$0")" && pwd)
 O=$HB/fw/vibrator
 X=$HB/android-b/xv     # the extracted vendor image, kept for other steps
 if [ ! -d $X/firmware ]; then
     rm -rf $X.new
-    $HB/tools/erofs-utils/bin/fsck.erofs --extract=$X.new $HB/android-b/vendor_b.img >/dev/null
+    $HB/tools/erofs-utils/bin/fsck.erofs --no-preserve --extract=$X.new $HB/android-b/vendor_b.img >/dev/null
     chmod -R u+rwX $X.new && rm -rf $X && mv $X.new $X
 fi
 mkdir -p $O

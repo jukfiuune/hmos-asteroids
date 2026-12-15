@@ -12,3 +12,5 @@ COMMON=$REPO/common
 QCOM=$REPO/platform/qcom
 DEVICE=$REPO/device/asteroids
 DONORDIR=$REPO/donor/pura70proplus-7.0.0.107
+# Fixed umask: modes of files the builds create (and of extracted trees) end up in the images.
+umask 022

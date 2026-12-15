@@ -11,7 +11,7 @@ E=$HB/tools/erofs-utils/bin
 (cd $B && grep ' system_b.img$' $DEVICE/android/inputs.sha256 | sha256sum -c --quiet)
 T=$WORK/bionic-link.tmp
 rm -rf $T && mkdir -p $T
-$E/fsck.erofs --extract=$T/system_b $B/system_b.img >/dev/null
+$E/fsck.erofs --no-preserve --extract=$T/system_b $B/system_b.img >/dev/null
 unzip -p $T/system_b/system/apex/com.android.runtime.apex apex_payload.img > $T/runtime.img
 for f in libc.so libdl.so libm.so; do
     debugfs -R "dump /lib64/bionic/$f $T/$f" $T/runtime.img 2>/dev/null

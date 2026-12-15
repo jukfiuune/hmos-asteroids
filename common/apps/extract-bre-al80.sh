@@ -7,6 +7,7 @@
 #
 #   extract-bre-al80.sh [update_full_base.zip]     (default: fw/bre-al80/update_full_base.zip; README.md has its URL)
 set -e
+umask 022
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
 E=$HB/tools/erofs-utils/bin
 W=$HB/fw/bre-al80
@@ -48,7 +49,7 @@ sha256sum -c --quiet <<'SUMS'
 b9e62a5e57b6c195b2c28e00334fc0a95b329192131b19769dc94e47410837bb  anco_hmos.img
 SUMS
 for p in vendor:vendor_x anco_hmos:anco_x; do
-    $E/fsck.erofs --extract=${p#*:} ${p%%:*}.img >/dev/null
+    $E/fsck.erofs --no-preserve --extract=${p#*:} ${p%%:*}.img >/dev/null
     chmod -R u+rwX ${p#*:}
 done
 rm -rf $W/vendor_x $W/anco_x && mv vendor_x anco_x $W/

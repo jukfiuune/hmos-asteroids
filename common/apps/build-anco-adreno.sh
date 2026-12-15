@@ -16,6 +16,7 @@
 # Output: fw/anco-adreno/vendor/ (the tree), fw/anco-adreno/labels.txt (path -> SELinux label, applied on the phone;
 # these are the host's aoco_* types, copied from the Kirin files they replace) and fw/anco-adreno/anco-adreno.tar.
 set -e
+umask 022
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
 B=$HB
 BASE=$B/fw/bre-al80/vendor_x/anco_spec/vendor
@@ -140,7 +141,7 @@ EOF
 # (From VNDK 34 in Nothing's system_ext, as android.img has it.)
 T=$O/vndk.tmp
 rm -rf $T && mkdir -p $T
-$HB/tools/erofs-utils/bin/fsck.erofs --extract=$T/se $B/android-b/system_ext_b.img >/dev/null
+$HB/tools/erofs-utils/bin/fsck.erofs --no-preserve --extract=$T/se $B/android-b/system_ext_b.img >/dev/null
 unzip -p $T/se/apex/com.android.vndk.v34.apex apex_payload.img > $T/vndk.img
 debugfs -R "dump /lib64/libdmabufheap.so $T/libdmabufheap.so" $T/vndk.img 2>/dev/null
 install -D -m 644 $T/libdmabufheap.so $W/lib64/libdmabufheap.so

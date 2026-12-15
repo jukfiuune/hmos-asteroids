@@ -29,7 +29,7 @@ $N/llvm/bin/clang $BIONIC $QCOM/camera/bridge/camserver.c -lc -lm -ldl -o $O/lib
 $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld -static -s \
     $QCOM/camera/bridge/camtool.c -o $O/camtool
 X=$O/system_ext
-rm -rf $X && $HB/tools/erofs-utils/bin/fsck.erofs --extract=$X $HB/android-b/system_ext_b.img
+rm -rf $X && $HB/tools/erofs-utils/bin/fsck.erofs --no-preserve --extract=$X $HB/android-b/system_ext_b.img
 tar -czf $O/system_ext.tgz -C $X bin/hwservicemanager etc/vintf
 rm -rf $X
 ls -la $O/logdw $O/socketexec $O/libpropd.so $O/libcamx_probe.so $O/libcamserver.so $O/camtool $O/system_ext.tgz

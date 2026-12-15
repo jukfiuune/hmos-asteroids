@@ -6,6 +6,7 @@
 # slot b images are in android-b/ (README.md); build-asteroids.sh and assemble-boot.sh run it when the directory is
 # missing.
 set -e
+umask 022
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
 H=$(cd "$(dirname "$0")" && pwd)
 O=$HB/fw/vendor
@@ -13,7 +14,7 @@ X=$HB/android-b/xv     # the extracted vendor image, shared with vibrator/extrac
 if [ ! -d $X/firmware ]; then
     (cd $HB/android-b && grep ' vendor_b.img$' $H/inputs.sha256 | sha256sum -c --quiet)
     rm -rf $X.new
-    $HB/tools/erofs-utils/bin/fsck.erofs --extract=$X.new $HB/android-b/vendor_b.img >/dev/null
+    $HB/tools/erofs-utils/bin/fsck.erofs --no-preserve --extract=$X.new $HB/android-b/vendor_b.img >/dev/null
     chmod -R u+rwX $X.new && rm -rf $X && mv $X.new $X
 fi
 rm -rf $O.new && mkdir -p $O.new

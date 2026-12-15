@@ -34,7 +34,7 @@ X=$B/x
 rm -rf $X $B/root
 mkdir -p $X
 for p in system_b system_ext_b vendor_b odm_b; do
-    $E/fsck.erofs --extract=$X/$p $B/$p.img >/dev/null
+    $E/fsck.erofs --no-preserve --extract=$X/$p $B/$p.img >/dev/null
 done
 for a in runtime:system_b/system/apex/com.android.runtime.apex vndk34:system_ext_b/apex/com.android.vndk.v34.apex; do
     unzip -p $X/${a#*:} apex_payload.img > $X/apex-${a%%:*}.img

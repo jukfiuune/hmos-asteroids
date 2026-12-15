@@ -26,6 +26,7 @@
 # /sys_prod/opt/virt_service/rgm_hmos/ from a prep.d step (the dir does not exist on the donor, so that step overlays
 # /sys_prod or creates the skeleton first). See docs/apps.md "DroiTong / anco preset install".
 set -e
+umask 022
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
 B=$HB
 E=$B/tools/erofs-utils/bin
@@ -80,7 +81,7 @@ PY
 
 # 4. Extract the preset config files from sys_prod (/opt/virt_service/rgm_hmos/).
 rm -rf sysprod_x
-$E/fsck.erofs --extract=sysprod_x sys_prod.img >/dev/null
+$E/fsck.erofs --no-preserve --extract=sysprod_x sys_prod.img >/dev/null
 P=sysprod_x/opt/virt_service/rgm_hmos
 [ -f "$P/config.zip" ] || { echo "ERROR: $P/config.zip not found in this OTA's sys_prod"; exit 1; }
 
