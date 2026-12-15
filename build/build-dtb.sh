@@ -13,8 +13,7 @@ set -e
 . "$(dirname "$0")/env.sh"
 S=$HB/src; T=$HB/tools
 OUT=$S/out/dtb; O=$OUT/kernel; M=$OUT/merge
-export ARCH=arm64 LLVM=1 LLVM_IAS=1
-[ -d /usr/lib/openssl-3/pkgconfig ] && export PKG_CONFIG_PATH=/usr/lib/openssl-3/pkgconfig
+. "$(dirname "$0")/kernel-env.sh"
 
 # The tools, built once with the host compiler (gcc 16 warns where these trees use -Werror).
 [ -x $T/aosp-dtc/fdtoverlay ] || make -s -C $T/aosp-dtc -j10 NO_PYTHON=1 EXTRA_CFLAGS=-Wno-error dtc fdtget fdtput fdtoverlay >/dev/null

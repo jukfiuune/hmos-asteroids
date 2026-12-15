@@ -45,7 +45,7 @@ CXX="$N/llvm/bin/clang++ --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -W
 BASE="$L/libutils.z.so $L/libc++.so $L/libipc_single.z.so $L/libipc_common.z.so -Wl,--allow-shlib-undefined"
 K=$HB/src/kernel
 git -C $K apply --check -R $H/hapticdrv-chip-init.patch 2>/dev/null || git -C $K apply $H/hapticdrv-chip-init.patch
-(cd $K && ARCH=arm64 LLVM=1 LLVM_IAS=1 make -s O=../out/kernel M=drivers/misc/haptic -j10 modules)
+(. $REPO/build/kernel-env.sh && cd $K && make -s O=../out/kernel M=drivers/misc/haptic -j10 modules)
 $N/llvm/bin/llvm-strip --strip-debug -o $O/hapticdrv.ko $K/../out/kernel/drivers/misc/haptic/hapticdrv.ko
 $CC -Wno-unused-command-line-argument -fPIC -c $H/haptic_ff.c -o $O/haptic_ff.o
 $CC -Wno-unused-command-line-argument -fPIC -c $H/richtap_client.c -o $O/richtap_client.o

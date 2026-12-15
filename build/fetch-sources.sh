@@ -151,6 +151,20 @@ tools() {
             https://archive.archlinux.org/packages/f/flex/flex-2.6.4-6-x86_64.pkg.tar.zst
         tar -xf tools/flex/flex-2.6.4-6-x86_64.pkg.tar.zst -C tools/flex usr/bin/flex
     fi
+    # The kernel toolchain (build/kernel-env.sh): Arch Linux's clang, lld, llvm and llvm-libs 23.1.3, the compiler of
+    # the kernel and modules last flashed.
+    if [ ! -x tools/llvm-23.1.3/usr/bin/clang ]; then
+        local p h
+        for p in clang:7374b7b800331cc1d17ede47119abd83f1fea0e2e43a6010be60c830c46bc752 \
+                 lld:9fac561e9ffc6b6e3f2749c2e691c2cfe6f234a01d08798556665e6ccbf0366f \
+                 llvm:f2aafe4358b8ae6e63a64506aa51c9f05c7208580753d7a019339dee2957cd56 \
+                 llvm-libs:e475b9929dec86fba26c25aa31116d3f6690dc393e8c5089f6b8d9403b5e1d3b; do
+            h=${p#*:}; p=${p%%:*}
+            fetch tools/llvm-23.1.3/$p-23.1.3-2-x86_64.pkg.tar.zst $h \
+                https://archive.archlinux.org/packages/${p:0:1}/$p/$p-23.1.3-2-x86_64.pkg.tar.zst
+            tar -xf tools/llvm-23.1.3/$p-23.1.3-2-x86_64.pkg.tar.zst -C tools/llvm-23.1.3 usr/bin usr/lib
+        done
+    fi
     # Alpine's static busybox (M1's shell and tools) and, for M1's DHCP server, busybox-extras and musl's loader.
     # Alpine's mirrors keep only each branch's newest build, so these URLs go stale: the sha256 is what counts
     # (busybox-static r31 as v3.24 built it is no longer on any mirror; see BUILD-REPRO.md).

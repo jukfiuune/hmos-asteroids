@@ -5,11 +5,13 @@
 # where the modules' Makefiles find each other's Module.symvers by relative path. TARGET_BOARD_PLATFORM comes from the
 # Android build environment there; without it display, audio and others pick the pineapple configs.
 # Usage: build-ext-modules.sh [module...]
-HB=${HARMONY_BUILD:-$HOME/harmony-build}
+set -e
+. "$(dirname "$0")/env.sh"
+. "$(dirname "$0")/kernel-env.sh"
 cd $HB/src
 K=$(realpath kernel); O=$(realpath out/kernel); MO=$(realpath out)/kernel-modules
 LOGS=$(realpath out)/ext-logs; mkdir -p $LOGS
-export ARCH=arm64 LLVM=1 LLVM_IAS=1 TARGET_BOARD_PLATFORM=volcano
+export TARGET_BOARD_PLATFORM=volcano
 MODS=${*:-$(sed -n '/^TARGET_KERNEL_EXT_MODULES/,/^$/p' device/BoardConfig.mk | grep -oE '(noth|qcom)/[^ \\]+')}
 for m in $MODS; do
     rel=../kernel-modules/$m
@@ -17,6 +19,6 @@ for m in $MODS; do
     if make -C $K/$rel KERNEL_SRC=$K M=$rel O=$O OUT_DIR=$O -j10 > $LOGS/$name.log 2>&1; then
         echo "OK   $m ($(find $MO/$m -name '*.ko' | wc -l) ko)"
     else
-        echo "FAIL $m: $(grep -m1 -E 'ERROR|error:' $LOGS/$name.log)"
+        echo "FAIL $m: $(grep -m1 -E 'ERROR|error:' $LOGS/$name.log)"; exit 1
     fi
 done
