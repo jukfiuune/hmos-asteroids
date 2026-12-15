@@ -245,9 +245,11 @@ printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<pluginlist>' \
 # Our developer signing identity added to the donor's HAP trust config (prep.sh binds these over
 # /system/etc/security/), so apps signed with tools/asteroids-signing/ install.
 mkdir -p $S/m2/security
-# The trusted root: the one gen-pki.sh made next to the signing keys (else the copy in the repo).
-ROOTCA=$HB/tools/asteroids-signing/rootCA.cer; [ -f $ROOTCA ] || ROOTCA=$COMMON/signing/asteroids-root.cer
-[ -f $ROOTCA ] || { echo "no signing root: run common/signing/gen-pki.sh in $HB/tools/asteroids-signing" >&2; exit 1; }
+# The trusted root: the public root certificate in the repo (gen-pki.sh's, whose keys sign our apps), or another one
+# given as ASTEROIDS_ROOT_CA (for a new signing identity made with gen-pki.sh). It is an explicit input: the image
+# does not depend on what happens to be in the signing directory.
+ROOTCA=${ASTEROIDS_ROOT_CA:-$COMMON/signing/asteroids-root.cer}
+[ -f $ROOTCA ] || { echo "no signing root $ROOTCA" >&2; exit 1; }
 python3 $COMMON/signing/merge-trust.py $DONOR/etc/security $S/m2/security $ROOTCA
 
 # The base service set (base-services.txt): render_service (graphic.cfg, pointed at our launcher below), samgr,
