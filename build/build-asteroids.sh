@@ -26,14 +26,14 @@
 # ($HARMONY_BUILD/m2): bootpic.zip (donor/.../bootpic/make-bootpic.py), m2root.tar.gz (Alpine, for dhcp/),
 # build-tu-ohos (the Mesa tree of platform/qcom/gpu/patches/turnip-asteroids.patch) and hmos-stage/ (m1/etc-init and the
 # vendor files that aren't built here); security_huks in $HARMONY_BUILD/ohos/src (a sparse checkout: interfaces,
-# frameworks, services, utils and build, for the HUKS headers and the software key engine); the donor's images, mounted
-# and extracted (build/extract-donor.sh).
+# frameworks, services, utils and build, for the HUKS headers and the software key engine); the donor's images, extracted
+# (build/extract-donor.sh: x/, read as the user, no mounts or sudo).
 set -e
 . "$(dirname "$0")/env.sh"
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
 M2=$WORK  # (cd here: outputs and the stage are relative to it)
 N=$HB/ohos/sdk/native
-DONOR=$HB/donor/pura70proplus-7.0.0.107/mnt/system/system
+DONOR=$HB/donor/pura70proplus-7.0.0.107/x/system/system
 S=$WORK/hmos-stage
 cd $M2
 
@@ -48,8 +48,7 @@ install -m 644 build-tu-ohos/src/freedreno/vulkan/libvulkan_freedreno.so \
     $S/m2/vendor/lib64/passthrough/vulkan.hvgr_v200.so
 
 # Boot animation: sheng's shim, the launcher, and the donor binary patched for full-screen pictures.
-[ -f ohos-link/libc++-system.so ] || { sudo -n cp $DONOR/lib64/libc++.so ohos-link/libc++-system.so;
-                                       sudo -n chown $(id -u):$(id -g) ohos-link/libc++-system.so; }
+[ -f ohos-link/libc++-system.so ] || cp $DONOR/lib64/libc++.so ohos-link/libc++-system.so
 mkdir -p out-services $S/m2/system/bin $S/m2/system/lib64
 $N/llvm/bin/clang++ --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -std=c++17 -fno-exceptions \
     -fno-rtti -nostdlib++ -include $COMMON/include/platform_cpp_config.h -fuse-ld=lld -shared -fPIC -Wl,-z,defs \
@@ -57,7 +56,7 @@ $N/llvm/bin/clang++ --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -
     -o out-services/libsheng_boot_vulkan.so
 $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld \
     $COMMON/services/bootanimation_launcher.c -o out-services/bootanimation-launcher
-sudo -n cat $DONOR/bin/bootanimation > out-services/bootanimation-donor
+cat $DONOR/bin/bootanimation > out-services/bootanimation-donor
 python3 $DONORDIR/patches/patch-bootanimation-fullpic.py out-services/bootanimation-donor out-services/bootanimation-real
 install -m 755 out-services/bootanimation-launcher $S/m2/system/bin/bootanimation
 install -m 755 out-services/bootanimation-real $S/m2/system/bin/bootanimation-real
@@ -217,7 +216,7 @@ install -m 755 out-media/native_video_decode_check out-media/native_video_encode
 # these clusters and the GPU (prep.sh binds them over sys_prod's), without the vendor's perfgenius report (no
 # backend here), and its executor half switched on, which does the writes as root.
 for f in resource boost; do
-    sudo -n cat $DONOR/../../sys_prod/etc/soc_perf/socperf_${f}_config.xml > out-services/socperf_${f}_config.xml.donor
+    cat $DONOR/../../sys_prod/etc/soc_perf/socperf_${f}_config.xml > out-services/socperf_${f}_config.xml.donor
 done
 python3 $DEVICE/power/patch-socperf.py out-services/socperf_resource_config.xml.donor out-services/socperf_boost_config.xml.donor \
     $S/m2/socperf_resource_config.xml $S/m2/socperf_boost_config.xml >/dev/null
@@ -227,33 +226,30 @@ printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<pluginlist>' \
     '  <plugin libpath="libsocperf_plugin.z.so" libpathexe="libsocperf_executor_plugin.z.so" switch="1"/>' \
     '</pluginlist>' > $S/m2/vendor/etc/ressched/res_sched_plugin_switch.xml
 # Our developer signing identity added to the donor's HAP trust config (prep.sh binds these over
-# /system/etc/security/), so apps signed with tools/asteroids-signing/ install. sudo: donor files are root-owned.
+# /system/etc/security/), so apps signed with tools/asteroids-signing/ install.
 mkdir -p $S/m2/security
 # The trusted root: the one gen-pki.sh made next to the signing keys (else the copy in the repo).
 ROOTCA=$HB/tools/asteroids-signing/rootCA.cer; [ -f $ROOTCA ] || ROOTCA=$COMMON/signing/asteroids-root.cer
 [ -f $ROOTCA ] || { echo "no signing root: run common/signing/gen-pki.sh in $HB/tools/asteroids-signing" >&2; exit 1; }
-sudo -n python3 $COMMON/signing/merge-trust.py $DONOR/etc/security $S/m2/security $ROOTCA
-sudo -n chown -R $(id -u):$(id -g) $S/m2/security
+python3 $COMMON/signing/merge-trust.py $DONOR/etc/security $S/m2/security $ROOTCA
 
 # Desktop services: the donor's configs for the framework (foundation and what it needs), "critical" removed.
 # init.sched.cfg has no services: it makes the cpuset/cpuctl groups resource_schedule_service moves processes into
 # (top-app, foreground, background on cores 0-3...); without it every task stayed in the root group, on all cores.
 # Its Kirin-only writes (DDR and GPU devfreq nodes, cgroup_id, cpu.top_task) just fail here.
-sudo -n python3 $REPO/build/make-services.py $DONOR/etc/init $S/m1/etc-init $(cat $DONORDIR/desktop-services.txt) >/dev/null
+python3 $REPO/build/make-services.py $DONOR/etc/init $S/m1/etc-init $(cat $DONORDIR/desktop-services.txt) >/dev/null
 # Every donor config whose services are all on-demand (ondemand-services.txt): they start only when something asks
 # for them, and without a config the caller waits out a load timeout ("process:... not exist"). el5_filekey_manager is
 # left out on purpose (see the EL5 fallback below).
-sudo -n python3 $REPO/build/make-services.py $DONOR/etc/init $S/m1/etc-init $(cat $DONORDIR/ondemand-services.txt) >/dev/null
-sudo -n chown -R $(id -u):$(id -g) $S/m1/etc-init
+python3 $REPO/build/make-services.py $DONOR/etc/init $S/m1/etc-init $(cat $DONORDIR/ondemand-services.txt) >/dev/null
 # HDF hosts: the display pair, the donor's user_auth_host, which loads sheng's software user-auth driver below,
 # pin_auth_host (the donor's PIN driver over our software PIN backend, below), and
 # the Wi-Fi hosts (wifi_host for the WLAN HDI, wpa_host and hostapd_host on demand), the RIL host
 # (riladapter_host: the telephony HDI over the modem's AT channel) and location_host (on demand, when locationhub asks
 # for GNSS; its gnss_interface_service loads our vendorGnssAdapter.so, below).
-sudo -n python3 $REPO/build/make-services.py $DONOR/etc/init $S/m1/etc-init \
+python3 $REPO/build/make-services.py $DONOR/etc/init $S/m1/etc-init \
     ../../../../chip_prod/etc/init/hdf_devhost.cfg:composer_host,allocator_host,user_auth_host,pin_auth_host,wifi_host,wpa_host,hostapd_host,riladapter_host,location_host \
     >/dev/null
-sudo -n chown -R $(id -u):$(id -g) $S/m1/etc-init
 # Software user auth (sheng's, useriam/build-useriam.sh): useriam can answer "no credential enrolled", so the lock
 # screen unlocks. The libraries replace the donor's TEE-backed ones under their own names; useriam runs only the core
 # user-auth abilities (useriam/useriam.json, as sheng does) and PIN auth, without face, fingerprint or companion auth.
@@ -271,14 +267,14 @@ install -D -m 644 $COMMON/useriam/useriam.json $S/m2/system/profile/useriam.json
 install -m 644 $COMMON/init/asteroids-desktop.cfg $S/m1/etc-init/asteroids-desktop.cfg
 install -m 644 $DEVICE/display/display_manager_config.xml $S/m2/display_manager_config.xml
 # The refresh-rate policy with the 120 Hz setting fixed and LTPO off, as sheng (display/patch-hgm-policy.py).
-sudo -n cat $DONOR/../../sys_prod/etc/graphic/hgm_policy_config.xml > out-services/hgm_policy_config.xml.donor
+cat $DONOR/../../sys_prod/etc/graphic/hgm_policy_config.xml > out-services/hgm_policy_config.xml.donor
 python3 $DEVICE/display/patch-hgm-policy.py out-services/hgm_policy_config.xml.donor $S/m2/hgm_policy_config.xml >/dev/null
 # No TEE, so no working HUKS: sheng's software key stores. accountmgr preloads the account-file HMAC; the database
 # crypto libraries are pointed at libdbkeys.so (framework/patch-huks-imports.py).
 H=$HB/ohos/src/security_huks/interfaces/inner_api/huks_standard/main/include
 L=$WORK/ohos-link
 for f in chipset-sdk-sp/libcrypto_openssl.z.so chipset-sdk/libhukssdk.z.so; do
-    [ -f $L/$(basename $f) ] || sudo -n cat $DONOR/lib64/$f > $L/$(basename $f)
+    [ -f $L/$(basename $f) ] || cat $DONOR/lib64/$f > $L/$(basename $f)
 done
 CC="$N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld -I$H \
     -std=gnu11 -Wno-misleading-indentation -shared -fPIC -Wl,-z,relro,-z,now"
@@ -288,7 +284,7 @@ $CC -Wl,--version-script=$COMMON/framework/account_hmac.map $COMMON/framework/ac
 $CC -Wl,--version-script=$COMMON/framework/db_key.map -Wl,-soname,libdbkeys.so $COMMON/framework/db_key.c $L/libhukssdk.z.so \
     $L/libcrypto_openssl.z.so -Wl,--allow-shlib-undefined -o out-framework/libdbkeys.so
 while read -r lib prefix names; do
-    sudo -n cat $DONOR/lib64/$lib > out-framework/$lib.donor
+    cat $DONOR/lib64/$lib > out-framework/$lib.donor
     python3 $DONORDIR/patches/patch-huks-imports.py out-framework/$lib.donor out-framework/$lib $prefix $names >/dev/null
 done <<'LIBS'
 librelational_store_crypt.z.so S Abort Finish GenerateKey GenerateRandom Init KeyExist Update
@@ -296,12 +292,12 @@ libkv_store_crypt.z.so S Decrypt Encrypt GenerateKey GenerateRandom KeyExist
 libdistributeddatasvcfwk.z.so D Decrypt Encrypt GenerateKey GenerateRandom KeyExist
 LIBS
 # No code-signing kernel support: skip fs-verity enabling at install (framework/patch-code-sign.py).
-sudo -n cat $DONOR/lib64/libcode_sign_utils.z.so > out-framework/libcode_sign_utils.z.so.donor
+cat $DONOR/lib64/libcode_sign_utils.z.so > out-framework/libcode_sign_utils.z.so.donor
 python3 $DONORDIR/patches/patch-code-sign.py out-framework/libcode_sign_utils.z.so.donor out-framework/libcode_sign_utils.z.so \
     >/dev/null
 # The debug-install counterpart (framework/patch-key-enable.py): the profile-key enrollment opens /dev/code_sign, which
 # our kernel lacks, so it is made a no-op success. Lets apps we sign with a debug profile (m2/signing) install.
-sudo -n cat $DONOR/lib64/libkey_enable.z.so > out-framework/libkey_enable.z.so.donor
+cat $DONOR/lib64/libkey_enable.z.so > out-framework/libkey_enable.z.so.donor
 python3 $DONORDIR/patches/patch-key-enable.py out-framework/libkey_enable.z.so.donor out-framework/libkey_enable.z.so >/dev/null
 # sheng's client-library patches, found again in our donor (framework/patch-insns.py): SceneBoard's UI thread no longer
 # blocks on services that can't come up, and the time service skips a clock Linux lacks. Plus ours: powermgr hears about
@@ -313,12 +309,12 @@ for f in platformsdk/libaudio_policy_client.z.so platformsdk/libsensor_client.z.
          platformsdk/libnet_tether_manager_if.z.so platformsdk/libcli_tool_client.z.so libpowermgrservice.z.so \
          libtime_system_ability.z.so platformsdk/libsensor_utils.z.so libmemmgrservice.z.so libmovement_ar.z.so \
          libhmos_fusion_manager.z.so; do
-    sudo -n cat $DONOR/lib64/$f > out-framework/$(basename $f).donor
+    cat $DONOR/lib64/$f > out-framework/$(basename $f).donor
     python3 $DONORDIR/patches/patch-insns.py $(basename $f) out-framework/$(basename $f).donor out-framework/$(basename $f) >/dev/null
     install -D -m 644 out-framework/$(basename $f) $S/m2/system/lib64/$f
 done
 # The composer service's present-fence leak (sheng's present-fence fix, in patch-insns.py), in the /vendor overlay.
-sudo -n cat $DONOR/../../vendor/lib64/libdisplay_composer_service_1.5.z.so > out-framework/libdisplay_composer_service_1.5.z.so.donor
+cat $DONOR/../../vendor/lib64/libdisplay_composer_service_1.5.z.so > out-framework/libdisplay_composer_service_1.5.z.so.donor
 python3 $DONORDIR/patches/patch-insns.py libdisplay_composer_service_1.5.z.so out-framework/libdisplay_composer_service_1.5.z.so.donor \
     out-framework/libdisplay_composer_service_1.5.z.so >/dev/null
 install -m 644 out-framework/libdisplay_composer_service_1.5.z.so $S/m2/vendor/lib64/

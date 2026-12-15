@@ -14,7 +14,7 @@ HB=${HARMONY_BUILD:-$HOME/harmony-build}
 M2=$WORK
 N=$HB/ohos/sdk/native
 S=$HB/ohos/src
-DONOR=$HB/donor/pura70proplus-7.0.0.107/mnt
+DONOR=$HB/donor/pura70proplus-7.0.0.107/x
 O=$WORK/out-pinauth
 L=$O/link
 G=$O/gen
@@ -27,7 +27,7 @@ for p in $H/*.patch; do patch -s -d $A -p1 < $p; done
 for f in system/system/lib64/chipset-sdk-sp/{libc++.so,libutils.z.so,libhdf_utils.z.so,libhdi.z.so,libcrypto_openssl.z.so,libsec_shared.z.so} \
          system/system/lib64/chipset-pub-sdk/{libhilog.so,libipc_single.z.so,libbegetutil.z.so} \
          vendor/lib64/libpin_auth_stub_3.0.z.so; do
-    [ -f $L/$(basename $f) ] || sudo -n cat $DONOR/$f > $L/$(basename $f)
+    [ -f $L/$(basename $f) ] || cat $DONOR/$f > $L/$(basename $f)
 done
 
 HG=$S/drivers_hdf_core/framework/tools/hdi-gen/hdi-gen

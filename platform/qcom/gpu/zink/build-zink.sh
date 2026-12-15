@@ -14,7 +14,7 @@ M2=$WORK
 N=$HB/ohos/sdk/native
 SYS=$N/sysroot
 S=$HB/ohos/src
-DONOR=$HB/donor/pura70proplus-7.0.0.107/mnt
+DONOR=$HB/donor/pura70proplus-7.0.0.107/x
 SRC=$WORK/mesa-ohos
 B=$WORK/build-zink-ohos
 O=$WORK/out-zink
@@ -105,8 +105,8 @@ mkdir -p $O/include
 cp $QCOM/gpu/zink/sheng/sheng_dmabuf_sync.h $O/include/
 
 # libhilog (the donor's) and libsurface (here: the SDK's native window, plus the display headers) for meson.
-[ -f $O/link/libhilog.so ] || sudo -n cat $DONOR/system/system/lib64/chipset-pub-sdk/libhilog.so > $O/link/libhilog.so 2>/dev/null ||
-    sudo -n cat $DONOR/system/system/lib64/libhilog.so > $O/link/libhilog.so
+[ -f $O/link/libhilog.so ] || cat $DONOR/system/system/lib64/chipset-pub-sdk/libhilog.so > $O/link/libhilog.so 2>/dev/null ||
+    cat $DONOR/system/system/lib64/libhilog.so > $O/link/libhilog.so
 cat > $O/pkgconfig/libhilog.pc <<EOF
 Name: libhilog
 Description: HarmonyOS hilog (donor)

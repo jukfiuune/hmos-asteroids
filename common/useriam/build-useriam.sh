@@ -15,14 +15,14 @@ B=$COMMON/useriam
 N=$HB/ohos/sdk/native
 S=$HB/ohos/src
 A=$S/drivers_peripheral/user_auth/hdi_service
-DONOR=$HB/donor/pura70proplus-7.0.0.107/mnt
+DONOR=$HB/donor/pura70proplus-7.0.0.107/x
 O=$WORK/out-useriam
 L=$O/link
 mkdir -p $L
 for f in system/system/lib64/chipset-sdk-sp/{libc++.so,libutils.z.so,libhdf_utils.z.so,libhdi.z.so,libcrypto_openssl.z.so,libsec_shared.z.so,libhdf_host.z.so,libhdf_ipc_adapter.z.so} \
          system/system/lib64/chipset-pub-sdk/{libhilog.so,libipc_single.z.so} \
          vendor/lib64/{libuser_auth_stub_4.0.z.so,libuser_auth_stub_4.1.z.so}; do
-    [ -f $L/$(basename $f) ] || sudo -n cat $DONOR/$f > $L/$(basename $f)
+    [ -f $L/$(basename $f) ] || cat $DONOR/$f > $L/$(basename $f)
 done
 HDF=$S/drivers_hdf_core/interfaces/inner_api
 mkdir -p $O/openssl-include && cp -r /usr/include/openssl $O/openssl-include/

@@ -1,11 +1,11 @@
 #!/bin/bash
 # Unpacks the HarmonyOS donor (Huawei Pura 70 Pro+, HBN-AL10, 7.0.0.107) on the build machine into
 # $HARMONY_BUILD/donor/pura70proplus-7.0.0.107/: the partition images (images/), the preload app package's preload.img
-# (preload-pkg/x/), the extracted trees the builds read (x/, build/extract-donor.sh) and read-only mounts of system,
-# vendor, sys_prod and chip_prod (mnt/; needs sudo). README.md step 2 says where the two zips come from.
+# (preload-pkg/x/) and the extracted trees the builds read (x/, build/extract-donor.sh). The builds need no mounts;
+# --mount makes read-only loop mounts of system, vendor, sys_prod and chip_prod (mnt/; sudo) for looking around. README.md step 2 says where the two zips come from.
 #
 #   unpack-donor.sh <update_full_base.zip> <update_full_preload_HBN-AL10_all_cn_R3.zip>
-#   unpack-donor.sh --mount        (only the mounts, e.g. after a reboot of the build machine)
+#   unpack-donor.sh --mount        (only the mounts)
 set -e
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -47,5 +47,4 @@ fi
 (cd $D/images && sha256sum -c --quiet $REPO/donor/pura70proplus-7.0.0.107/images.sha256)
 (cd $D/preload-pkg/x && tail -1 $REPO/donor/pura70proplus-7.0.0.107/preload.sha256 | sha256sum -c --quiet)
 bash $REPO/build/extract-donor.sh
-mount_donor
 echo "donor in $D"

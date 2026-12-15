@@ -10,7 +10,7 @@ N=$HB/ohos/sdk/native
 W=$HB/modem
 O=$HB/ohos/src
 L=$WORK/ohos-link
-DONOR=$HB/donor/pura70proplus-7.0.0.107/mnt/system/system
+DONOR=$HB/donor/pura70proplus-7.0.0.107/x/system/system
 H=$(cd "$(dirname "$0")" && pwd)
 OUT=${1:-$W/out}
 R=$W/telephony_ril_adapter
@@ -18,7 +18,7 @@ R=$W/telephony_ril_adapter
 [ -d $R ] || git clone -q https://gitee.com/openharmony/telephony_ril_adapter.git $R
 git -C $R checkout -q -f e74589859b16bb576936608927eab2dc92a0497b
 (cd $R && python3 $H/patch-ril-vendor.py)
-[ -f $L/libbegetutil.z.so ] || sudo -n cat $DONOR/lib64/chipset-pub-sdk/libbegetutil.z.so > $L/libbegetutil.z.so
+[ -f $L/libbegetutil.z.so ] || cat $DONOR/lib64/chipset-pub-sdk/libbegetutil.z.so > $L/libbegetutil.z.so
 
 # parameter.h (init's) is only GetParameter and SetParameter here.
 mkdir -p $OUT/shim

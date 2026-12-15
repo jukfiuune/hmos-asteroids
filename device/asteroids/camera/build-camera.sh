@@ -16,11 +16,10 @@ O=$WORK/out-camera
 L=$WORK/out-sensors/link
 G=$O/gen
 H=$(cd "$(dirname "$0")" && pwd)
-DONOR=$HB/donor/pura70proplus-7.0.0.107/mnt/system/system
+DONOR=$HB/donor/pura70proplus-7.0.0.107/x/system/system
 mkdir -p $O/link
 [ -f $L/libhdi.z.so ] || { echo "run sensors/build-sensors.sh first (donor link libraries)"; exit 1; }
-[ -f $O/link/libmetadata.z.so ] || { sudo -n cp $DONOR/lib64/chipset-sdk/libmetadata.z.so $O/link/ &&
-    sudo -n chown "$(id -u):$(id -g)" $O/link/libmetadata.z.so; }
+[ -f $O/link/libmetadata.z.so ] || cp $DONOR/lib64/chipset-sdk/libmetadata.z.so $O/link/
 
 HG=$S/drivers_hdf_core/framework/tools/hdi-gen/hdi-gen
 I=$O/idl/ohos/hdi/camera

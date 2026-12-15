@@ -19,10 +19,10 @@ H=$HB/ohos/src/security_huks
 N=$HB/ohos/sdk/native
 L=$WORK/ohos-link
 W=$WORK/out-huks
-DONOR=$HB/donor/pura70proplus-7.0.0.107/mnt/system/system
+DONOR=$HB/donor/pura70proplus-7.0.0.107/x/system/system
 mkdir -p $W/obj
 for f in chipset-sdk-sp/libcrypto_openssl.z.so chipset-sdk-sp/libsec_shared.z.so chipset-pub-sdk/libhilog.so; do
-    [ -f $L/$(basename $f) ] || sudo -n cat $DONOR/lib64/$f > $L/$(basename $f)
+    [ -f $L/$(basename $f) ] || cat $DONOR/lib64/$f > $L/$(basename $f)
 done
 
 F=$H/frameworks/huks_standard/main

@@ -13,8 +13,7 @@ OUT=$WORK/out-vdi
 mkdir -p $OUT
 # The donor's libc++ (chipset namespace, which composer_host and allocator_host run in).
 LIBCXX=$WORK/ohos-link/libc++.so
-[ -f $LIBCXX ] || { sudo -n cp $HB/donor/pura70proplus-7.0.0.107/mnt/system/system/lib64/chipset-sdk-sp/libc++.so $LIBCXX;
-                    sudo -n chown $(id -u):$(id -g) $LIBCXX; }
+[ -f $LIBCXX ] || cp $HB/donor/pura70proplus-7.0.0.107/x/system/system/lib64/chipset-sdk-sp/libc++.so $LIBCXX
 
 CXX="$N/llvm/bin/clang++ --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -std=c++17 \
     -fno-exceptions -fno-rtti -nostdlib++ -include $COMMON/include/platform_cpp_config.h -fuse-ld=lld"

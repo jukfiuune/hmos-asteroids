@@ -12,7 +12,7 @@ P=$COMMON/power
 N=$HB/ohos/sdk/native
 S=$HB/ohos/src
 SN=$HB/ohos/src-new/drivers_interface
-DONOR=$HB/donor/pura70proplus-7.0.0.107/mnt
+DONOR=$HB/donor/pura70proplus-7.0.0.107/x
 O=$WORK/out-power
 L=$O/link
 G=$O/gen
@@ -20,7 +20,7 @@ mkdir -p $L
 git -C $SN sparse-checkout add power
 for f in system/system/lib64/chipset-sdk-sp/{libc++.so,libutils.z.so,libhdi.z.so,libhdi_base.z.so} \
          system/system/lib64/chipset-pub-sdk/{libipc_single.z.so,libipc_common.z.so}; do
-    [ -f $L/$(basename $f) ] || sudo -n cat $DONOR/$f > $L/$(basename $f)
+    [ -f $L/$(basename $f) ] || cat $DONOR/$f > $L/$(basename $f)
 done
 
 HG=$S/drivers_hdf_core/framework/tools/hdi-gen/hdi-gen
