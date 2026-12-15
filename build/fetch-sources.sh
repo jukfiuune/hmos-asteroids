@@ -124,6 +124,13 @@ mesa() {
 tools() {
     # hap-sign-tool (its dist/ holds the jar and the profile templates sign-hap.sh uses).
     pin tools/hapsigner https://github.com/openharmony/developtools_hapsigner.git 24ef0c843d94f68d16975cac42e377f31def48c6
+    # The devicetree tools LineageOS's kernel build uses for this device (BOARD_USES_QCOM_MERGE_DTBS_SCRIPT), built by
+    # build/build-dtb.sh: AOSP's dtc (fdtget, fdtput, fdtoverlay), LineageOS's dtc (fdtoverlaymerge) and its
+    # merge_dtbs.py, at the commits the last dtb/dtbo were made with.
+    pin tools/aosp-dtc https://android.googlesource.com/platform/external/dtc 4b57bc5a0c253818eb19e32ab6181a1726349bec
+    pin tools/los-dtc https://github.com/LineageOS/android_external_dtc 88db315474e5ca22d049893e17e194bd154dfcc4
+    fetch tools/merge_dtbs.py 72f0ae9714e00a98501b5dfd21af056e7bcb69c9541b7e9d61f8b895a6ce69e8 \
+        https://raw.githubusercontent.com/LineageOS/android_vendor_lineage/64513aab516029bfb4ed3f2994ebf7a6df409983/build/tools/merge_dtbs.py
     # erofs-utils: build/build-erofs-utils.sh fetches and builds it.
     [ -x tools/erofs-utils/bin/mkfs.erofs ] || bash $REPO/build/build-erofs-utils.sh
     # OpenSSL's headers, for the software HUKS engine, useriam and pinauth (they link the donor's libcrypto_openssl):

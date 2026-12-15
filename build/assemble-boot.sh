@@ -9,6 +9,8 @@ HB=${HARMONY_BUILD:-$HOME/harmony-build}
 cd $HB/src
 OUT=$(realpath out); IMG=$OUT/images-m1; W=$OUT/m1-work
 R=$(cat out/kernel/include/config/kernel.release)
+# The merged DTB and dtbo.img (build/build-dtb.sh).
+[ -f out/dtb/volcano.dtb ] && [ -f out/dtb/dtbo.img ] || bash $REPO/build/build-dtb.sh >/dev/null
 K=$(realpath kernel); O=$OUT/kernel
 export ARCH=arm64 LLVM=1 LLVM_IAS=1 TARGET_BOARD_PLATFORM=volcano
 
@@ -103,9 +105,9 @@ mkbootimg --header_version 4 --os_version 17.0.0 --os_patch_level 2026-11 --ramd
     --output $IMG/init_boot.img
 mkbootimg --header_version 4 --pagesize 4096 --base 0x00000000 --kernel_offset 0x00008000 \
     --ramdisk_offset 0x01000000 --tags_offset 0x00000100 --dtb_offset 0x01f00000 \
-    --dtb out/dtmerge/out/volcano.dtb --vendor_cmdline "$CMDLINE" --vendor_bootconfig $W/bootconfig \
+    --dtb out/dtb/volcano.dtb --vendor_cmdline "$CMDLINE" --vendor_bootconfig $W/bootconfig \
     --vendor_ramdisk $W/vendor_ramdisk.lz4 --vendor_boot $IMG/vendor_boot.img
-cp out/images/dtbo.img $IMG/dtbo.img
+cp out/dtb/dtbo.img $IMG/dtbo.img
 
 # Partition sizes from the device BoardConfig: boot and vendor_boot 96 MiB, init_boot 8 MiB, dtbo 24 MiB.
 check() { [ $(stat -c %s $1) -le $2 ] || { echo "$1 is larger than its partition"; exit 1; }; }
