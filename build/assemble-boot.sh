@@ -5,14 +5,20 @@
 # kernel and external module builds first. Takes M1 from the repo's common/m1/ (init, lpmap.c, migrate-userdata.sh, etc-init: the fallback service set). Writes out/images-m1/.
 set -e
 . "$(dirname "$0")/env.sh"
-HB=${HARMONY_BUILD:-$HOME/harmony-build}
+. "$(dirname "$0")/kernel-env.sh"
 cd $HB/src
 OUT=$(realpath out); IMG=$OUT/images-m1; W=$OUT/m1-work
 R=$(cat out/kernel/include/config/kernel.release)
 # The merged DTB and dtbo.img (build/build-dtb.sh).
 [ -f out/dtb/volcano.dtb ] && [ -f out/dtb/dtbo.img ] || bash $REPO/build/build-dtb.sh >/dev/null
 K=$(realpath kernel); O=$OUT/kernel
-export ARCH=arm64 LLVM=1 LLVM_IAS=1 TARGET_BOARD_PLATFORM=volcano
+export TARGET_BOARD_PLATFORM=volcano
+# A ramdisk as a cpio archive that depends only on the tree: entries sorted, times 0, owners root, inode numbers
+# assigned in order (--reproducible). <dir> <out.lz4>
+ramdisk() {
+    (cd $1 && find . -exec touch -h -d @0 {} + && find . | LC_ALL=C sort |
+        cpio -o -H newc --quiet --owner 0:0 --reproducible) | lz4 -l -12 -q > $2
+}
 
 # Stage all modules, signed and stripped, from this kernel build (task_struct changed, so nothing older fits).
 rm -rf $OUT/stage
@@ -74,7 +80,7 @@ install -D -m 644 $HB/fw/vendor/tfa98xx.cnt $F/tfa98xx.cnt
 install -m 644 $HB/fw/vibrator/*.bin -t $F
 install -D -m 644 $DEVICE/wifi/WCNSS_qcom_cfg.ini $F/wlan/qca_cld/qca6750/WCNSS_qcom_cfg.ini
 cp $W/m1-usb.list $W/vendor/lib/modules/modules.load.m1-usb
-(cd $W/vendor && find . | cpio -o -H newc --quiet --owner 0:0) | lz4 -l -12 -q > $W/vendor_ramdisk.lz4
+ramdisk $W/vendor $W/vendor_ramdisk.lz4
 
 # init_boot ramdisk: busybox, lpmap (maps the partitions in super, common/m1/lpmap.c), the M1 init, the userdata migration
 # (common/m1/migrate-userdata.sh) and the M1 service set (the asteroids partition's m1/etc-init replaces it).
@@ -85,8 +91,8 @@ $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -We
 install -m 0755 $COMMON/m1/init $W/init_boot/init
 install -D -m 0755 $COMMON/m1/migrate-userdata.sh $W/init_boot/m1/migrate-userdata.sh
 cp -r $COMMON/m1/etc-init $W/init_boot/m1/etc-init
-(cd $W/init_boot && mkdir -p proc sys dev tmp run && find . | cpio -o -H newc --quiet --owner 0:0) \
-    | lz4 -l -12 -q > $W/init_boot_ramdisk.lz4
+mkdir -p $W/init_boot/proc $W/init_boot/sys $W/init_boot/dev $W/init_boot/tmp $W/init_boot/run
+ramdisk $W/init_boot $W/init_boot_ramdisk.lz4
 
 # Kernel command line and bootconfig as in the stock vendor_boot, plus the BoardConfig extras (see assemble-m0.sh).
 CMDLINE="video=vfb:640x400,bpp=32,memsize=3072000 nosoftlockup log_buf_len=1M ignore_loglevel printk.devkmsg=on \
