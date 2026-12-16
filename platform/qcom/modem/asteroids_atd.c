@@ -112,7 +112,9 @@ static int g_libraryUp, g_reapply;
 static char g_cfun[24];
 static int g_restoreCfun;
 /* Incoming SMS: the modem stores them in its own memory (ME, the library's receive storage) instead of routing them
- * as +CMT, whatever +CNMI says. The watch counts them (+CPMS?); one at a time they are read (+CMGL) and handed to the
+ * as +CMT. The proxy asks for that (+CNMI mt 1, see HandleCommand and Reapply): this modem sends no unsolicited codes
+ * to at_mdm0 (not even RING), so with mt 2 a routed +CMT was never seen nor acknowledged (+CSMS=1) and nothing was
+ * stored (firmware of 2026-11-06). The watch counts them (+CPMS?); one at a time they are read (+CMGL) and handed to the
  * library as +CMT, and deleted once the library acknowledges it (+CNMA=1, sent after telephony has kept the message;
  * the proxy answers that itself). A message the library refuses (+CNMA=2) or doesn't acknowledge stays. */
 #define SMS_ACK_MS 60000
@@ -1018,6 +1020,15 @@ static void HandleCommand(const char *line)
     /* ATH ends data calls on this modem's AT processor; +CHUP ends voice calls. */
     if (!strcmp(up, "ATH"))
         cmd = "AT+CHUP";
+    /* Incoming SMS stored, not routed (mt 2 -> 1): see g_smsWaiting. */
+    static char cnmi[64];
+    if (port == 0 && !strncmp(up, "AT+CNMI=", 8) && isdigit((unsigned char)up[8]) && up[9] == ',' && up[10] == '2' &&
+        strlen(up) < sizeof(cnmi)) {
+        snprintf(cnmi, sizeof(cnmi), "%s", up);
+        cnmi[10] = '1';
+        Log("sms: the library's +CNMI as %s (stored, not routed)", cnmi);
+        cmd = cnmi;
+    }
     if (!strcmp(up, "AT^SYSINFOEX")) {
         StartInternal(port, BuildSysinfoex, 5, "AT+CPIN?", "AT+CREG?", "AT+CGREG?", "AT+CEREG?", "AT+COPS?");
         return;
@@ -1394,7 +1405,7 @@ int main(int argc, char **argv)
             g_watch = 1;
             StartInternal(0, BuildNothing, 1, g_cfun);
         }
-        /* The library's settings again after a card reset: SMS in PDU mode, delivered as +CMT with acknowledgement,
+        /* The library's settings again after a card reset: SMS in PDU mode, stored for the watch (see g_smsWaiting),
          * and registration reports; after a modem restart also numeric errors (+CMEE=1: the library reads the codes,
          * and the restarted modem answers in words). Quiet, like the watch. */
         if (g_reapply && g_state == IDLE && g_queueHead == g_queueTail && g_pduPort < 0 && g_ports[0].fd >= 0 &&
@@ -1402,7 +1413,7 @@ int main(int argc, char **argv)
             g_reapply = 0;
             Log("watch: library settings again");
             g_watch = 1;
-            StartInternal(0, BuildNothing, 6, "AT+CMEE=1", "AT+CMGF=0", "AT+CSMS=1", "AT+CNMI=1,2,0,1,1",
+            StartInternal(0, BuildNothing, 6, "AT+CMEE=1", "AT+CMGF=0", "AT+CSMS=1", "AT+CNMI=1,1,0,1,1",
                 "AT+CREG=2", "AT+CGREG=2");
         }
         /* Stored messages, in the receive storage (ME) and back to the library's own (SM) after. */

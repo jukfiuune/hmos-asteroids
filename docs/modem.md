@@ -66,9 +66,16 @@ re-insertion work (2026-11-14). `asteroids_uim powerup <slot>` power-cycles a sl
 
 ## SMS
 
-Incoming (2026-11-13): the modem stores messages in ME and sends no +CMT; the proxy counts stored messages (+CPMS?),
+Incoming (2026-11-13): the modem stores messages in ME; the proxy counts stored messages (+CPMS?),
 reads them (+CMGL=4), hands each to the library as +CMT, acknowledges +CNMA itself and deletes once telephony kept it
-(resent after 60 s unacknowledged). Three messages from the operator reached Messages. Sending: untested (roaming costs).
+(resent after 60 s unacknowledged). Three messages from the operator reached Messages. Sending works (2026-12-16, +CMGS: 0).
+
+The modem sends no unsolicited result codes to at_mdm0 at all (an incoming call on 2026-12-16 gave no RING or +CLIP;
+the +CLCC poll found it). With the library's `AT+CNMI=1,2,0,1,1` (route as +CMT) and `+CSMS=1` (the TE acknowledges)
+an incoming message on the 2026-11-06 firmware was routed where nobody reads, never acknowledged, and stored nowhere
+(ME 0, SM 0 afterwards). So the proxy sends +CNMI with mt 1 (store) instead of 2, for the library's own command and
+in its re-apply after a late SIM. Read-only AT queries can go to `/dev/smd7`, an AT channel nobody holds; settings
+there are the modem's (global), so only queries.
 
 ## Mobile data
 
