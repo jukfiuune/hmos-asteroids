@@ -17,6 +17,10 @@ The build machine is BUILD_HOST in port.conf (port.conf.example): user@host over
     port reboot                       reboots, waits for the desktop, prints M1's and the helpers' log lines
     port log                          the hmos-* kernel log lines
     port sh "<cmd>" [timeout]         a command in M1's root shell
+    port hsh "<cmd>" [timeout]        a command in HarmonyOS's root as uid shell with a native access token (the
+                                      asteroids_hsh service, a development aid): for power-shell, hidumper and
+                                      other tools that refuse M1's tokenless shell; prints the output, exits with
+                                      the command's status
     port put <local> <phone> | get <phone> <local>
     port screens [N] [out.png]        the newest panel captures, side by side
     port backup <out.tar>             on the build machine (local): the inputs that can't be downloaded again
@@ -103,6 +107,26 @@ def on_pc(cmd, check=True, **kw):
 
 def phone(cmd, timeout=30):
     return m0net.sh(cmd, timeout)
+
+
+def hsh(cmd, timeout=60):
+    """Runs cmd through the asteroids_hsh init service (common/init/asteroids-dev.cfg), which has the native token M1's
+    shell lacks. One at a time: the script and its output are fixed files in HarmonyOS's /data/local/tmp."""
+    d = "/hmos-root/data/local/tmp"
+    phone(f"rm -f {d}/asteroids-hsh.txt; cat > {d}/asteroids-hsh.sh <<'ASTEROIDS_HSH'\n{cmd}\n"
+          f"echo \"__hsh_rc=$?\"\nASTEROIDS_HSH\nchroot /hmos-root /system/bin/begetctl start_service asteroids_hsh",
+          15)
+    t0 = time.time()
+    while True:
+        out = phone(f"cat {d}/asteroids-hsh.txt 2>/dev/null", 15)
+        m = out.rsplit("__hsh_rc=", 1)
+        if len(m) == 2:
+            sys.stdout.write(m[0])
+            return int(m[1].split()[0])
+        if time.time() - t0 > timeout:
+            sys.stdout.write(out)
+            sys.exit("hsh: timed out (is asteroids_hsh in the image? begetctl start_service asteroids_hsh)")
+        time.sleep(0.5)
 
 
 def sync():
@@ -264,6 +288,8 @@ def main():
         log()
     elif c == "sh":
         print(phone(a[0], int(a[1]) if len(a) > 1 else 30), end="")
+    elif c == "hsh":
+        sys.exit(hsh(a[0], int(a[1]) if len(a) > 1 else 60))
     elif c == "put":
         m0net.put(a[0], a[1])
     elif c == "get":
