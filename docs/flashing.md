@@ -84,7 +84,7 @@ signing key, `~/.local/share/hmos-asteroids/kernel_signing_key.pem`; super.img i
 
 | Image | sha256 |
 |---|---|
-| boot.img | `c2b2980ea435d8afa765439b55e6effe89e3d4da0dc7559cbf2ce42b58d2c497` |
+| boot.img | `7e423689dcd3dd68ea5561d8995519b6380dcf5334ef99dba3f7937ea878c776` |
 | vendor_boot.img | `17a76b27251e4021246416dcbae7cc1ad1ead870ad9d95c8a7ecaab56d281819` |
 | init_boot.img | `1778e7f56785d95984e2658da6a98c26eca0c18426ba8c08031254141e59be0c` |
 | dtbo.img | `ccce2522e0f344aeb1de44b6398c383453316c44084ef9ff277feed4ca7ca466` |
