@@ -15,7 +15,7 @@
 # write-super.sh takes on the phone. Needs lpmake and lpdump (Android's liblp tools).
 set -e
 H=$(cd "$(dirname "$0")" && pwd)
-R=$(cd $H/../.. && pwd)
+R=$(cd $H/../../.. && pwd)
 O=$R/out/super
 . $R/scripts/conf.sh
 D=donor/pura70proplus-7.0.0.107
