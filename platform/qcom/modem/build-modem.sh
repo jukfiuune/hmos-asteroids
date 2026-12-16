@@ -7,6 +7,7 @@
 #   asteroids_atd  the AT proxy between HarmonyOS's RIL vendor library and the modem (asteroids_atd.c).
 #   asteroids_uim  activates the SIM cards' subscriptions over QMI UIM (asteroids_uim.c).
 #   asteroids_voicelog  a diagnostic: logs the modem's voice call events and end reasons (asteroids_voicelog.c).
+#   asteroids_qprobe    a diagnostic: QMI requests and indications on any service (asteroids_qprobe.c).
 #   asteroids_data  a cellular data call: IPA pipes, rmnet_data0 and QMI WDA/WDS (asteroids_data.c).
 # Sources are fetched at pinned commits into $HARMONY_BUILD/modem (run on the build PC).
 set -e
@@ -42,5 +43,6 @@ $CC -Wextra $H/asteroids_atd.c $LQ -o $OUT/asteroids_atd
 
 $CC -Wextra $H/asteroids_uim.c $LQ -o $OUT/asteroids_uim
 $CC -Wextra $H/asteroids_voicelog.c $LQ -o $OUT/asteroids_voicelog
+$CC -Wextra $H/asteroids_qprobe.c $LQ -o $OUT/asteroids_qprobe
 $CC -Wextra $H/asteroids_data.c $LQ -o $OUT/asteroids_data
-ls -la $OUT/rmtfs $OUT/tqftpserv $OUT/asteroids_atd $OUT/asteroids_uim $OUT/asteroids_voicelog $OUT/asteroids_data
+ls -la $OUT/rmtfs $OUT/tqftpserv $OUT/asteroids_atd $OUT/asteroids_uim $OUT/asteroids_voicelog $OUT/asteroids_qprobe $OUT/asteroids_data

@@ -99,7 +99,7 @@ BUG and hung the phone. `asteroids_data --profiles` dumps the modem's profiles.
 
 ## Not done
 
-- VoLTE/IMS: Qualcomm's IMS stack runs on the AP side in Android (qcrild + IMS daemons). UBports'
+- VoLTE/IMS (read-only findings and the QMI plan: [modem-qmi-plan.md](modem-qmi-plan.md)): Qualcomm's IMS stack runs on the AP side in Android (qcrild + IMS daemons). UBports'
   ofono-binder-plugin-ext-qti (PC: `~/harmony-build/ref`) documents qcrild's IMS interface; useful only if we run
   qcrild in /android. The VoLTE switch is hidden by the operator's carrier config, not by us.
 - 5G label: with NR reported SceneBoard drew no label, so the proxy reports LTE.
