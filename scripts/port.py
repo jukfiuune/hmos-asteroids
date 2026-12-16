@@ -19,6 +19,8 @@ The build machine is BUILD_HOST in port.conf (port.conf.example): user@host over
     port sh "<cmd>" [timeout]         a command in M1's root shell
     port put <local> <phone> | get <phone> <local>
     port screens [N] [out.png]        the newest panel captures, side by side
+    port backup <out.tar>             on the build machine (local): the inputs that can't be downloaded again
+                                      (build/backup-inputs.txt), checked, into one tar to copy off-disk; no secrets
 """
 import os
 import subprocess
@@ -206,6 +208,42 @@ def screens(n="6", out="/tmp/screens.png"):
     run(os.path.join(R, "scripts/screens.sh"), n, out)
 
 
+def backup(out):
+    """Packs the inputs listed in build/backup-inputs.txt (cache and build tree), each checked against its sha256,
+    with the list itself, into one uncompressed tar: cache/<name>, tree/<path>, backup-inputs.txt."""
+    import tempfile
+    if not LOCAL:
+        sys.exit("port backup runs where the build tree is (BUILD_HOST=local)")
+    guard_root()
+    out = os.path.abspath(out)
+    if os.path.exists(out):
+        sys.exit(f"{out} exists")
+    home = os.path.expanduser("~")
+    where = {"cache": os.environ.get("FETCH_CACHE") or os.path.join(home, "harmony-cache", "files"),
+             "tree": os.path.join(home, B)}
+    lst = os.path.join(R, "build", "backup-inputs.txt")
+    with tempfile.TemporaryDirectory() as t:
+        sums = []
+        for line in open(lst):
+            if line.startswith("#") or not line.strip():
+                continue
+            w, path, sha, size = line.split()
+            src = os.path.join(where[w], path)
+            if os.path.getsize(src) != int(size):
+                sys.exit(f"{src}: size differs from {lst}")
+            dst = os.path.join(t, w, path)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.symlink(os.path.realpath(src), dst)
+            sums.append(f"{sha}  {w}/{path}\n")
+        open(os.path.join(t, "SHA256SUMS"), "w").writelines(sums)
+        print(f"checking {len(sums)} files", flush=True)
+        subprocess.run(["sha256sum", "-c", "--quiet", "SHA256SUMS"], cwd=t, check=True)
+        run("cp", lst, os.path.join(t, "backup-inputs.txt"))
+        run("tar", "-chf", out, "-C", t, "SHA256SUMS", "backup-inputs.txt", "cache", "tree")
+    print(f"{out}: {os.path.getsize(out) / 1e9:.1f} GB; restore: tar -xf, sha256sum -c SHA256SUMS, cache/ into FETCH_CACHE, "
+          "tree/ into the build tree")
+
+
 def main():
     a = sys.argv[1:]
     if not a:
@@ -229,6 +267,8 @@ def main():
         m0net.get(a[0], a[1])
     elif c == "screens":
         screens(*a)
+    elif c == "backup" and len(a) == 1:
+        backup(a[0])
     else:
         sys.exit(__doc__)
 

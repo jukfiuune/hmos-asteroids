@@ -1,0 +1,29 @@
+# The inputs that a clean build needs and that are not (or soon not) downloadable: back them up off-disk.
+# ./port backup <out.tar> packs them, each checked against this list first. Columns: where, path, sha256, bytes;
+# where is cache (FETCH_CACHE, default ~/harmony-cache/files, see build/fetch-cache.txt) or tree (BUILD_ROOT).
+# Status on 2026-12-16: busybox-static r31 no longer downloads (404); busybox-extras r21, musl r13 and the
+# OpenHarmony SDK still do but from paths that get replaced; the Arch packages and the kernel tarball come from
+# archives that keep them. The tree files never had a stable public URL that this build fetches (donor and Nothing
+# images, the BRE-AL80 OTA, MindTheGapps): they came with the 11-19 tree.
+cache busybox-extras-1.37.0-r21.apk a87a2fbf8eab77b16794e5ac37f147730352e955fed2c034d8e4f3b72ab7ea16 66743
+cache busybox-static-1.37.0-r31.apk 965777e06b94bf11981d5f4ecdfcd577879f4b0dda544294d1dd3f72b217bc75 661032
+cache clang-23.1.3-2-x86_64.pkg.tar.zst 7374b7b800331cc1d17ede47119abd83f1fea0e2e43a6010be60c830c46bc752 58237220
+cache flex-2.6.4-6-x86_64.pkg.tar.zst 2a4479da79f8f50c940c4bcc7b5c5945081af3f6d8ebbec802d5118800a184ae 301900
+cache linux-6.6.101.tar.xz 8c4ff2869736538b9b0d88ea8dbf0332b79c6ecc40a32066768a754df1fae1c0 140622568
+cache lld-23.1.3-2-x86_64.pkg.tar.zst 9fac561e9ffc6b6e3f2749c2e691c2cfe6f234a01d08798556665e6ccbf0366f 2237164
+cache llvm-23.1.3-2-x86_64.pkg.tar.zst f2aafe4358b8ae6e63a64506aa51c9f05c7208580753d7a019339dee2957cd56 16881811
+cache llvm-libs-23.1.3-2-x86_64.pkg.tar.zst e475b9929dec86fba26c25aa31116d3f6690dc393e8c5089f6b8d9403b5e1d3b 43460906
+cache musl-1.2.5-r13.apk d616c430bcbe0bf452b7f6ea2669f2cad14e85644a7599f4f495115d021742ef 418149
+cache openssl-3.6.5-1-x86_64.pkg.tar.zst be0a07ef3d8ffa878732b138e98dee26559527212cb941fc5f6c282545c787cc 5783344
+cache sdk.tar.gz b833b75a64ee46bbd7880921abbb49b733ec5c8171b6684c9b524d57f624cee0 2499936800
+tree donor/pura70proplus-7.0.0.107/images/system.img cd8b37e61483c56717babf3c566fef924a4260a475a44ed0005ae0a27b006475 4034179072
+tree donor/pura70proplus-7.0.0.107/images/vendor.img 16a2ef3a9c8de4a8d1fd9e9b17ab05af4b8f4e329815696154aa39bbaa7d8387 882208768
+tree donor/pura70proplus-7.0.0.107/images/sys_prod.img 718cb64342be63028b84785a54736bf43ee9ff7d18dc10cac10be12279619c33 2168012800
+tree donor/pura70proplus-7.0.0.107/images/chip_prod.img b1041fd7183159e8b52166053645f86ecb1463285ddfd4690acd39c75fb293b3 791490560
+tree donor/pura70proplus-7.0.0.107/images/cust.img 71c4a679c702ada36d24203d72c5f05a353ee07a2f6f8619ecc507adabc22d59 6336512
+tree android-b/system_b.img ea464fe28eb5e8030290a84c7656f3d4b055d128bf5c4bc010ae16ed7391ece2 1343897600
+tree android-b/system_ext_b.img 097d28852662ab4c2073b2bf536ca45c86e411c5d21a57b31b2521b25b564a90 812744704
+tree android-b/vendor_b.img 5f95a37f03310577723c49088c22a3a93dfe039c0766f20b795f99284091e204 1721118720
+tree android-b/odm_b.img 232d720a2c70d0be4f66dc15c1be3f4e7d2c52de4c81dd6a3fdbc9c1c27f4309 227602432
+tree fw/bre-al80/update_full_base.zip d1703a5985eccaac8ec1e3a067debb50f0fd23a02ee9d94250c3c2f29ec8e795 7562089827
+tree fw/gapps/dl/MindTheGapps-16.0.0-arm64-20261023_034858.zip 6929593937cd85541228e4e5db9cbb5455338bf33c75eabf610de632ac155810 523923293
