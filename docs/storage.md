@@ -71,7 +71,7 @@ that layout) moved HarmonyOS's data to the top and our state into `/data/asteroi
 
 ## Backups
 
-- `device/asteroids/efs-backup/{modemst1,modemst2,fsg,fsc}.img` on the laptop (git-ignored: IMEI and RF calibration).
-- Android's slot b images: PC `~/harmony-build/android-b/`. Earlier boot images: `images/` and PC
-  `~/harmony-build/m1-backup/`.
-- Android restore set: `~/Downloads/flash_20261104_124306` (stock images) and `tools/kernelsu/out/init_boot_ksu.img`.
+- This phone's unique partitions (EFS, and what is still to be taken): [flashing.md](flashing.md), "Before you start".
+  Kept outside any repo in `~/harmony-secrets/phone-backup/` (mode 700).
+- Android's slot b images: `$HARMONY_BUILD/android-b/`. The stock set to go back to Android:
+  `$HARMONY_BUILD/restore-android/` (`./port flash android-prep`).

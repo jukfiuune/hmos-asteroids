@@ -33,7 +33,7 @@ Runbook with commands: [flashing.md](flashing.md). Partitions: [storage.md](stor
 | dtbo | from M0's build |
 
 boot_b (sde40) and init_boot_b (sde55) can be rewritten in place from M1's shell with `dd ... conv=fsync`. Previous
-images are kept on the build PC in `~/harmony-build/m1-backup/` (`init_boot_b.pre-usbshell.img`, `.pre-m1link.img`,
+images are kept on the build PC in `~/harmony-build-ref/m1-backup/` (the read-only reference tree) (`init_boot_b.pre-usbshell.img`, `.pre-m1link.img`,
 `.pre-super.img`, `.pre-asteroids.img`).
 
 ## M0 and M1
