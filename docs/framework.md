@@ -73,8 +73,8 @@ Also: sheng's no-TEE key shims, code-sign patch (fs-verity skip, `patch-code-sig
 
 - Time: network time syncs over Wi-Fi (checked by setting the clock back 5 minutes and toggling automatic time).
 - Telephony, location, power HDI, vibrator, sensors: see their files.
-- `asteroids_dump` (init service with ohos.permission.DUMP) runs `/data/local/tmp/asteroids-dump.sh`: hidumper refuses a
-  root shell. `hidumper_service.cfg` is installed.
+- hidumper and powermgr refuse M1's root shell (no access token); `./port hsh` runs a command through the
+  development service `asteroids_hsh`, which has one ([tooling.md](tooling.md)). `hidumper_service.cfg` is installed.
 
 ## sheng's pieces we don't use
 

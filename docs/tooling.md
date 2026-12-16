@@ -34,7 +34,14 @@
 - `scripts/m0sh.py "<cmd>"` and `scripts/m0push.py`: the same over the serial port (slower; for when the network is down).
 - Inside HarmonyOS: `chroot /hmos-root /system/bin/<tool>` (hilog, param, begetctl) or
   `nsenter -t 1 -m -- /system/bin/<tool>` for init's namespace (the real `/mnt`, `/dev/cpuset`).
-- `asteroids_dump` (init service with DUMP permission) runs `/data/local/tmp/asteroids-dump.sh`, for hidumper.
+- `./port hsh "<cmd>" [timeout]`: runs a command inside HarmonyOS as uid shell with a native access token, prints its
+  output and exits with its status. For tools that refuse M1's tokenless shell: `./port hsh 'power-shell wakeup'`,
+  `./port hsh 'power-shell timeout -o 600000'` (and `-r` to restore), `./port hsh 'hidumper -ls'`,
+  `./port hsh 'hidumper -s 3601 -a -l'` (sensors). It writes the command to `/data/local/tmp/asteroids-hsh.sh` and
+  starts the init service `asteroids_hsh` (`common/init/asteroids-dev.cfg`: APL system_core, ohos.permission.DUMP),
+  which writes `asteroids-hsh.txt`; one command at a time, and a command that calls `exit` loses its status.
+  **A development aid: it must not ship in a user image.** Leave it out by deleting its install line in
+  `build/asteroids/services.sh`.
 
 ## UI automation
 
