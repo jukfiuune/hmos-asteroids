@@ -124,6 +124,79 @@ static int g_smsWaiting;          /* messages in ME, from the last round */
 static int g_smsIndex = -1;       /* the message handed to the library, until acknowledged */
 static long long g_smsDeadline;   /* after this an unacknowledged message is handed over again */
 static int g_smsDelete = -1;      /* acknowledged: delete it on the next idle moment */
+/* The modem's messaging service (WMS, QMI service 5) reports each stored message at once (EVENT_REPORT_IND: storage,
+ * index), seconds before the watch's +CPMS? count would: those are read there (RAW_READ), handed over the same way and
+ * deleted there (DELETE) once telephony kept them. Messages stored while nobody listened come from a LIST at start.
+ * The routes stay as +CNMI mt 1 left them (store and notify, ME = WMS's NV); nothing global is set. The watch's
+ * +CPMS?/+CMGL path stays as a fallback for a message WMS has not reported SMS_POLL_GRACE_MS after the poll saw it; the
+ * log says which path delivered each message. */
+#define WMS_SERVICE 5
+#define WMS_EVENT_REPORT 0x01 /* request (set) and indication */
+#define WMS_RAW_READ 0x22
+#define WMS_DELETE 0x24
+#define WMS_LIST_MESSAGES 0x31
+#define WMS_STORAGE_NV 1
+#define WMS_MODE_GW 1
+#define SMS_POLL_GRACE_MS 10000
+#define SMS_SET 32
+static unsigned int g_wmsNode, g_wmsPort;
+static int g_wmsUp;
+static int g_wmsQueue[SMS_SET], g_wmsQueued;     /* reported, not yet handed over */
+static int g_wmsKnown[SMS_SET], g_wmsKnownCount; /* reported, until deleted: the poll leaves these alone */
+static int g_wmsReading = -1;                    /* RAW_READ in flight */
+static int g_wmsReady = -1;                      /* read, waiting for an idle moment on the AT line */
+static char g_wmsPdu[2 * 512 + 1];
+static int g_wmsTpduLen;
+static int g_smsFromWms;                         /* g_smsIndex came from WMS (deleted there) */
+static int g_pollSeen[SMS_SET], g_pollSeenCount; /* listed by the poll, and since when */
+static long long g_pollSeenAt[SMS_SET];
+static void WmsDelete(int index);
+
+static int IndexIn(const int *set, int n, int index)
+{
+    for (int i = 0; i < n; i++)
+        if (set[i] == index)
+            return i;
+    return -1;
+}
+
+static void IndexAdd(int *set, int *n, int index)
+{
+    if (IndexIn(set, *n, index) < 0 && *n < SMS_SET)
+        set[(*n)++] = index;
+}
+
+static void IndexDel(int *set, int *n, int index)
+{
+    int i = IndexIn(set, *n, index);
+    if (i >= 0) {
+        memmove(set + i, set + i + 1, (size_t)(*n - i - 1) * sizeof(*set));
+        (*n)--;
+    }
+}
+
+/* How long the poll has seen a message that WMS hasn't reported. */
+static long long PollSeenFor(int index, long long now)
+{
+    int i = IndexIn(g_pollSeen, g_pollSeenCount, index);
+    if (i >= 0)
+        return now - g_pollSeenAt[i];
+    if (g_pollSeenCount < SMS_SET) {
+        g_pollSeen[g_pollSeenCount] = index;
+        g_pollSeenAt[g_pollSeenCount++] = now;
+    }
+    return 0;
+}
+
+static void PollSeenForget(int index)
+{
+    int i = IndexIn(g_pollSeen, g_pollSeenCount, index);
+    if (i >= 0) {
+        g_pollSeenCount--;
+        g_pollSeen[i] = g_pollSeen[g_pollSeenCount];
+        g_pollSeenAt[i] = g_pollSeenAt[g_pollSeenCount];
+    }
+}
 static char g_lastCs[128], g_lastPs[128], g_lastRat[16];
 /* Slot 1's state for the Android container's RIL (common/anco/vril), written after each watch round to STATE_PATH
  * (root only): the watch's answers, and what the library reads through the proxy that the watch doesn't (the IMSI,
@@ -623,23 +696,34 @@ static void BuildWatch(void)
     /* +CPMS: "SM",n,m,"SM",n,m,"ME",used,total: the third is where the modem keeps incoming messages. */
     const char *cpms = FindLine("+CPMS:");
     int used = 0;
-    if (cpms != NULL && sscanf(cpms, "+CPMS: \"%*[^\"]\",%*d,%*d,\"%*[^\"]\",%*d,%*d,\"%*[^\"]\",%d", &used) == 1)
-        g_smsWaiting = used;
+    if (cpms != NULL && sscanf(cpms, "+CPMS: \"%*[^\"]\",%*d,%*d,\"%*[^\"]\",%*d,%*d,\"%*[^\"]\",%d", &used) == 1) {
+        /* Only messages WMS hasn't reported are the poll's business. */
+        g_smsWaiting = used > g_wmsKnownCount ? used : 0;
+        if (used == 0)
+            g_pollSeenCount = 0;
+    }
     WriteState(sim);
 }
 
-/* The first stored message, to the library as an incoming one. */
+/* The first stored message that WMS hasn't reported within SMS_POLL_GRACE_MS, to the library as an incoming one. */
 static void BuildSmsFetch(void)
 {
-    int index, stat, len;
+    int index, stat, len, listed = 0;
     char line[64];
+    long long now = NowMs();
     for (int i = 0; i + 1 < g_lineCount; i++) {
         if (sscanf(g_lines[i], "+CMGL: %d,%d,%*[^,],%d", &index, &stat, &len) != 3 &&
             sscanf(g_lines[i], "+CMGL: %d,%d,,%d", &index, &stat, &len) != 3)
             continue;
         if (!strncmp(g_lines[i + 1], "+CMGL:", 6))
             continue;
-        Log("sms: message %d to the library", index);
+        listed++;
+        if (IndexIn(g_wmsKnown, g_wmsKnownCount, index) >= 0 ||
+            (g_wmsUp && PollSeenFor(index, now) < SMS_POLL_GRACE_MS))
+            continue;
+        PollSeenForget(index);
+        g_smsFromWms = 0;
+        Log("sms: message %d to the library (poll: WMS did not report it)", index);
         snprintf(line, sizeof(line), "+CMT: ,%d", len);
         ToClient(line);
         ToClient(g_lines[i + 1]);
@@ -647,7 +731,8 @@ static void BuildSmsFetch(void)
         g_smsDeadline = NowMs() + SMS_ACK_MS;
         return;
     }
-    Log("sms: %d waiting but none listed", g_smsWaiting);
+    if (listed == 0)
+        Log("sms: %d waiting but none listed", g_smsWaiting);
     g_smsWaiting = 0;
 }
 
@@ -982,8 +1067,12 @@ static void HandleCommand(const char *line)
     if (port == 0 && !strncmp(up, "AT+CNMA", 7) && g_smsIndex >= 0) {
         int ok = !strcmp(up, "AT+CNMA") || !strcmp(up, "AT+CNMA=1") || !strcmp(up, "AT+CNMA=0");
         Log("sms: message %d %s", g_smsIndex, ok ? "kept by telephony" : "refused by telephony");
-        if (ok)
+        if (ok && g_smsFromWms)
+            WmsDelete(g_smsIndex);
+        else if (ok)
             g_smsDelete = g_smsIndex;
+        else if (g_smsFromWms)
+            IndexDel(g_wmsKnown, &g_wmsKnownCount, g_smsIndex); /* stays stored: the poll's, as before */
         g_smsIndex = -1;
         ToClient("OK");
         return;
@@ -1383,20 +1472,133 @@ static int MakePty(void)
     return fd;
 }
 
-/* The voice service's call events (see VOICE_SERVICE). The lookup reports the service whenever it (re)appears, after a
- * modem restart too; the registration goes again then. */
-static void VoiceOpen(void)
+/* The modem's QMI services the proxy listens to: voice (VOICE_SERVICE) and messaging (WMS_SERVICE). The lookups
+ * report each service whenever it (re)appears, after a modem restart too; the registrations go again then. */
+static void QmiOpen(void)
 {
     g_qrtr = qrtr_open(0);
-    if (g_qrtr < 0 || qrtr_new_lookup(g_qrtr, VOICE_SERVICE, 0, 0) < 0) {
-        Log("voice: no QRTR socket (%s); calls only through the watch", strerror(errno));
+    if (g_qrtr < 0 || qrtr_new_lookup(g_qrtr, VOICE_SERVICE, 0, 0) < 0 ||
+        qrtr_new_lookup(g_qrtr, WMS_SERVICE, 0, 0) < 0) {
+        Log("qmi: no QRTR socket (%s); calls and SMS only through the watch", strerror(errno));
         if (g_qrtr >= 0)
             close(g_qrtr);
         g_qrtr = -1;
     }
 }
 
-static void VoiceInput(void)
+/* A QMI message's TLV, or NULL. */
+static const unsigned char *QmiTlv(const unsigned char *d, size_t n, int type, unsigned int *len)
+{
+    for (size_t off = 7; off + 3 <= n;) {
+        unsigned int l = d[off + 1] | d[off + 2] << 8;
+        if (off + 3 + l > n)
+            break;
+        if (d[off] == type) {
+            *len = l;
+            return d + off + 3;
+        }
+        off += 3 + l;
+    }
+    return NULL;
+}
+
+static int QmiOk(const unsigned char *d, size_t n)
+{
+    unsigned int l;
+    const unsigned char *r = QmiTlv(d, n, 0x02, &l);
+    return r != NULL && l >= 4 && r[0] == 0 && r[1] == 0;
+}
+
+static void WmsSend(unsigned int mid, const unsigned char *tlvs, unsigned int len)
+{
+    static unsigned short txn;
+    unsigned char req[64];
+    txn++;
+    req[0] = QMI_REQUEST;
+    req[1] = txn & 0xff;
+    req[2] = txn >> 8;
+    req[3] = mid & 0xff;
+    req[4] = mid >> 8;
+    req[5] = len & 0xff;
+    req[6] = len >> 8;
+    memcpy(req + 7, tlvs, len);
+    qrtr_sendto(g_qrtr, g_wmsNode, g_wmsPort, req, 7 + len);
+}
+
+static void WmsRead(int index)
+{
+    unsigned char t[] = { 0x01, 5, 0, WMS_STORAGE_NV, index & 0xff, index >> 8 & 0xff, index >> 16 & 0xff,
+                          index >> 24 & 0xff, 0x10, 1, 0, WMS_MODE_GW };
+    g_wmsReading = index;
+    WmsSend(WMS_RAW_READ, t, sizeof(t));
+}
+
+static void WmsDelete(int index)
+{
+    unsigned char t[] = { 0x01, 1, 0, WMS_STORAGE_NV, 0x10, 4, 0, index & 0xff, index >> 8 & 0xff,
+                          index >> 16 & 0xff, index >> 24 & 0xff, 0x12, 1, 0, WMS_MODE_GW };
+    Log("sms: deleting message %d (WMS)", index);
+    WmsSend(WMS_DELETE, t, sizeof(t));
+}
+
+static void WmsReported(int index, const char *how)
+{
+    if (IndexIn(g_wmsKnown, g_wmsKnownCount, index) >= 0)
+        return;
+    Log("sms: WMS %s message %d", how, index);
+    IndexAdd(g_wmsKnown, &g_wmsKnownCount, index);
+    IndexAdd(g_wmsQueue, &g_wmsQueued, index);
+    PollSeenForget(index);
+}
+
+static void WmsMessage(const unsigned char *d, size_t n)
+{
+    unsigned int mid = d[3] | d[4] << 8, l;
+    const unsigned char *t;
+    if (d[0] == QMI_INDICATION && mid == WMS_EVENT_REPORT) {
+        /* MT Message: storage, index. */
+        if ((t = QmiTlv(d, n, 0x10, &l)) != NULL && l >= 5 && t[0] == WMS_STORAGE_NV)
+            WmsReported(t[1] | t[2] << 8 | t[3] << 16 | t[4] << 24, "reports");
+    } else if (d[0] != QMI_RESPONSE) {
+        return;
+    } else if (mid == WMS_EVENT_REPORT) {
+        Log("sms: WMS reports %s", QmiOk(d, n) ? "on" : "refused");
+    } else if (mid == WMS_LIST_MESSAGES) {
+        /* Message List: count, then index (4) and tag (1) each; tags 0 and 1 are received messages. */
+        int count = 0;
+        if (QmiOk(d, n) && (t = QmiTlv(d, n, 0x01, &l)) != NULL && l >= 4) {
+            unsigned int total = t[0] | t[1] << 8 | t[2] << 16 | (unsigned int)t[3] << 24;
+            for (unsigned int i = 0; i < total && 4 + (i + 1) * 5 <= l; i++) {
+                const unsigned char *e = t + 4 + i * 5;
+                if (e[4] <= 1) {
+                    WmsReported(e[0] | e[1] << 8 | e[2] << 16 | e[3] << 24, "lists");
+                    count++;
+                }
+            }
+        }
+        Log("sms: WMS lists %d stored received message(s)%s", count, QmiOk(d, n) ? "" : " (list failed)");
+    } else if (mid == WMS_RAW_READ && g_wmsReading >= 0) {
+        /* Raw Message Data: tag, format, length, the PDU (with the SMSC address in front, as +CMGL gives it). */
+        int index = g_wmsReading;
+        g_wmsReading = -1;
+        t = QmiTlv(d, n, 0x01, &l);
+        unsigned int len = t != NULL && l >= 4 ? (unsigned int)(t[2] | t[3] << 8) : 0;
+        if (!QmiOk(d, n) || len == 0 || len > l - 4 || len > (sizeof(g_wmsPdu) - 1) / 2 || 1u + t[4] >= len) {
+            Log("sms: WMS read of message %d failed; left to the poll", index);
+            IndexDel(g_wmsKnown, &g_wmsKnownCount, index);
+            return;
+        }
+        for (unsigned int i = 0; i < len; i++)
+            snprintf(g_wmsPdu + 2 * i, 3, "%02X", t[4 + i]);
+        g_wmsTpduLen = (int)(len - 1 - t[4]);
+        g_wmsReady = index;
+        Log("sms: WMS read message %d (format %u, %u bytes)", index, t[1], len);
+    } else if (mid == WMS_DELETE) {
+        Log("sms: WMS delete %s", QmiOk(d, n) ? "done" : "failed");
+    }
+}
+
+static void QmiInput(void)
 {
     unsigned char buf[4096];
     struct sockaddr_qrtr sq;
@@ -1405,7 +1607,27 @@ static void VoiceInput(void)
     ssize_t n = recvfrom(g_qrtr, buf, sizeof(buf), 0, (struct sockaddr *)&sq, &sl);
     if (n <= 0 || qrtr_decode(&pkt, buf, (size_t)n, &sq) < 0)
         return;
-    if (pkt.type == QRTR_TYPE_NEW_SERVER && pkt.service == VOICE_SERVICE) {
+    if (pkt.type == QRTR_TYPE_NEW_SERVER && pkt.service == WMS_SERVICE) {
+        /* New MT message indicator on; then what is stored already. */
+        static const unsigned char report[] = { 0x10, 1, 0, 1 };
+        static const unsigned char list[] = { 0x01, 1, 0, WMS_STORAGE_NV, 0x12, 1, 0, WMS_MODE_GW };
+        g_wmsNode = pkt.node;
+        g_wmsPort = pkt.port;
+        g_wmsUp = 1;
+        g_wmsQueued = g_wmsKnownCount = 0;
+        g_wmsReading = g_wmsReady = -1;
+        Log("sms: WMS at %u:%u", g_wmsNode, g_wmsPort);
+        WmsSend(WMS_EVENT_REPORT, report, sizeof(report));
+        WmsSend(WMS_LIST_MESSAGES, list, sizeof(list));
+    } else if (pkt.type == QRTR_TYPE_DEL_SERVER && pkt.service == WMS_SERVICE) {
+        g_wmsUp = 0;
+        g_wmsQueued = g_wmsKnownCount = 0;
+        g_wmsReading = g_wmsReady = -1;
+        Log("sms: WMS gone");
+    } else if (pkt.type == QRTR_TYPE_DATA && g_wmsUp && pkt.node == g_wmsNode && pkt.port == g_wmsPort &&
+        pkt.data_len >= 7) {
+        WmsMessage(pkt.data, pkt.data_len);
+    } else if (pkt.type == QRTR_TYPE_NEW_SERVER && pkt.service == VOICE_SERVICE) {
         /* Call notification events (TLV 0x13) on. */
         static const unsigned char req[] = { QMI_REQUEST, 1, 0, VOICE_INDICATION_REGISTER, 0, 4, 0, 0x13, 1, 0, 1 };
         g_voiceNode = pkt.node;
@@ -1449,7 +1671,7 @@ int main(int argc, char **argv)
         OpenPort(i);
     DataInit();
     DataKillStale();
-    VoiceOpen();
+    QmiOpen();
 
     char buf[4096];
     for (;;) {
@@ -1466,6 +1688,10 @@ int main(int argc, char **argv)
         long long untilWatch = g_nextWatch - NowMs();
         int timeout = down ? 1000 : g_state != IDLE ? 500 : untilWatch < 0 ? 0 : untilWatch > WATCH_MS ? WATCH_MS :
             (int)untilWatch;
+        /* A message read from WMS goes to the library at the first idle moment, not after the next timeout. */
+        if (g_wmsReady >= 0 && g_smsIndex < 0 && g_libraryUp && g_state == IDLE && g_queueHead == g_queueTail &&
+            g_pduPort < 0 && g_ports[0].fd >= 0 && g_ports[0].bound)
+            timeout = 0;
         int n = poll(fds, 1 + SLOTS + DATA_CALLS + 1, timeout);
         if (n < 0 && errno != EINTR)
             return 1;
@@ -1507,9 +1733,21 @@ int main(int argc, char **argv)
             static char del[32];
             if (g_smsIndex >= 0 && NowMs() > g_smsDeadline) {
                 Log("sms: message %d not acknowledged", g_smsIndex);
+                if (g_smsFromWms)
+                    IndexAdd(g_wmsQueue, &g_wmsQueued, g_smsIndex);
                 g_smsIndex = -1;
             }
-            if (g_smsDelete >= 0) {
+            if (g_wmsReady >= 0 && g_smsIndex < 0) {
+                static char cmt[32];
+                Log("sms: message %d to the library (WMS)", g_wmsReady);
+                snprintf(cmt, sizeof(cmt), "+CMT: ,%d", g_wmsTpduLen);
+                ToClient(cmt);
+                ToClient(g_wmsPdu);
+                g_smsIndex = g_wmsReady;
+                g_smsFromWms = 1;
+                g_smsDeadline = NowMs() + SMS_ACK_MS;
+                g_wmsReady = -1;
+            } else if (g_smsDelete >= 0) {
                 snprintf(del, sizeof(del), "AT+CMGD=%d", g_smsDelete);
                 Log("sms: deleting stored message %d", g_smsDelete);
                 g_smsDelete = -1;
@@ -1528,10 +1766,16 @@ int main(int argc, char **argv)
             StartInternal(0, BuildWatch, 10, "AT+CPIN?", "AT+CREG?", "AT+CGREG?", "AT+CEREG?", "AT+COPS?",
                 "AT$QCRSRP?", "AT$QCRSRQ?", "AT+CSQ", "AT+CLCC", "AT+CPMS?");
         }
+        /* The next reported message, read ahead while the library has none outstanding. */
+        if (g_wmsUp && g_wmsReading < 0 && g_wmsReady < 0 && g_smsIndex < 0 && g_wmsQueued > 0) {
+            int index = g_wmsQueue[0];
+            IndexDel(g_wmsQueue, &g_wmsQueued, index);
+            WmsRead(index);
+        }
         if (n <= 0)
             continue;
         if (g_qrtr >= 0 && (fds[1 + SLOTS + DATA_CALLS].revents & POLLIN))
-            VoiceInput();
+            QmiInput();
         for (int i = 0; i < DATA_CALLS; i++)
             if (g_calls[i].fd >= 0 && fds[1 + SLOTS + i].fd == g_calls[i].fd &&
                 (fds[1 + SLOTS + i].revents & (POLLIN | POLLHUP | POLLERR)))
