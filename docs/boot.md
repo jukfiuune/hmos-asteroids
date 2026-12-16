@@ -6,11 +6,18 @@ Runbook with commands: [flashing.md](flashing.md). Partitions: [storage.md](stor
 
 - Everything runs on slot `_b`. Slot `_a` crashes ABL during load and is marked unbootable after one try, even with
   all-stock firmware, boot images and vbmeta on it (checked by hash), so the cause is below what we can flash.
-- Bootloader unlocked (`orange`). ABL tolerates modified images; vbmeta_b stays stock.
+- Bootloader unlocked (`orange`). ABL tolerates modified images. vbmeta_b is whatever the phone last had (on
+  2026-12-16 EvolutionX's, flags 3, foreign key), not necessarily stock.
 - ABL accepts our 6.6 `Image.gz` (`fastboot boot` works), but on header v4 it still takes vendor_boot (DTB and
   modules), init_boot and dtbo from flash, so the whole chain is built and flashed as one set.
 - ABL passes the vendor_boot and init_boot ramdisks plus bootconfig as the initrd, never boot.img's own ramdisk.
-- The init_boot header needs `--os_version 17.0.0 --os_patch_level 2026-11` (from stock).
+- boot.img's and init_boot.img's headers both need `--os_version 17.0.0 --os_patch_level 2026-11` (from stock;
+  one variable in build/assemble-boot.sh). With a vbmeta that isn't stock, ABL takes the OS version from boot.img's
+  header and refuses 0: `Boot image header OS version == 0`, then `LoadImageAndAuthVB2() status: Invalid Parameter`,
+  and it marks the slot unbootable and switches to the other one (seen 2026-12-16 with EvolutionX's vbmeta_b).
+- ABL's own log: Nothing writes it to the `nt_uefi` partition. Read it with `strings` from the stock recovery (enable
+  ADB there; it doesn't survive a reboot) or from M1's shell (`./port sh`), and search for `Booting from slot` and
+  `LoadImageAndAuthVB2`.
 - **ABL silently drops every part of a sparse image past 14 GiB** and reports OKAY (a 64 GiB ext4 lost all 32
   metadata chunks past 14 GiB, journal superblock included). Big images go through fastbootd, which only opens
   partitions its SELinux policy allows (`userdata`, `metadata`). Boot images are small and fine from ABL.
