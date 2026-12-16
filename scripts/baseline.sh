@@ -4,7 +4,8 @@
 # later run can be compared line by line. Takes about 4 minutes (60 s restart window, 20 s GPU samples, 2 x 60 s
 # battery samples). Writes only /tmp/baseline-* and /tmp/nf.txt on the phone (M1's /tmp) and removes them at the end.
 # Changes nothing on the phone, except: section 6 runs `power-shell wakeup` once if the panel is off, for a screen-on
-# battery sample (--no-wake skips it; from M1's shell powermgr refuses it, see section 8). No reboot, no settings.
+# battery sample (--no-wake skips it). Commands that need an access token (power-shell, hidumper) go through
+# ./port hsh (the asteroids_hsh service), which writes /data/local/tmp/asteroids-hsh.{sh,txt}. No reboot, no settings.
 # Every GPU and battery sample carries the panel state (dpms, backlight brightness): screen on = dpms On.
 # MACs and serials are masked (sed) before printing.
 cd "$(dirname "$0")/.."
@@ -126,8 +127,9 @@ c "cat /sys/power/suspend_stats/success /sys/power/suspend_stats/fail"
 '
 phone "echo '--- panel as found'; $P" 90
 if [ $WAKE = 1 ]; then
-    phone '[ "$(cat /sys/class/drm/card0-DSI-1/dpms)" = On ] && echo "panel already on" || { c "chroot /hmos-root /system/bin/power-shell wakeup"; sleep 2; }
-c "cat /sys/class/drm/card0-DSI-1/dpms /sys/class/backlight/panel0-backlight/brightness"' 20
+    if [ "$(phone 'cat /sys/class/drm/card0-DSI-1/dpms' 10 | tr -d '[:space:]')" = On ]; then echo "panel already on"
+    else echo '$ ./port hsh "power-shell wakeup"'; ./port hsh 'power-shell wakeup' 30; echo; sleep 2; fi
+    phone 'c "cat /sys/class/drm/card0-DSI-1/dpms /sys/class/backlight/panel0-backlight/brightness"' 20
     phone "[ \"\$(cat /sys/class/drm/card0-DSI-1/dpms)\" = On ] || { echo '--- panel still off: no screen-on sample'; exit 0; }
 echo '--- after power-shell wakeup'; $P" 90
 fi
@@ -144,16 +146,11 @@ c "ls /sys/bus/iio/devices | tr \"\\n\" \" \"; echo; wc -c < /data/local/tmp/sen
 c "chroot /hmos-root /system/bin/param get bootevent.sheng_sensor_hdi.ready"
 ' 30
 
-echo "## 8. Known gaps: the token checks"
+echo "## 8. With an access token (./port hsh: the asteroids_hsh service)"
+h() { echo "\$ ./port hsh \"$1\""; ./port hsh "$1" 60 | mask; echo; }
+h "hidumper -ls | tail -n +2 | wc -w"
+h "hidumper -s 3601 -a -l | grep -E \"^Total sensor|sensorType\" | sed -E \"s/.*sensorType:([^|]*).*sensorName:([^|]*).*/\\1 \\2/\""
 phone '
-c "chroot /hmos-root /system/bin/hidumper -ls 2>&1 | head -3"
-sleep 1
-c "chroot /hmos-root /system/bin/hilog -x 2>/dev/null | grep -E \"hidumper_service/DumperService: (HasDumpPermission|Request)#\" | tail -2 | cut -c19-"
-c "chroot /hmos-root /system/bin/hilog -x 2>/dev/null | grep -E \"powermgr/(ATM|PowerUtils|PowerSuspend):\" | tail -3 | cut -c19-"
-c "chroot /hmos-root /system/bin/hilog -x 2>/dev/null | grep -c \"PowerSuspend: WakeupDevice failed, System permission intercept\""
-echo "\$ holding the screen on: what a token-carrying caller would use"
-c "grep -A18 \"\\\"asteroids_dump\\\"\" /hmos-root/system/etc/init/asteroids-desktop.cfg | grep -E \"uid|apl|disabled|permission|ohos\" | tr -s \" \""
-c "ls /data/local/tmp/asteroids-dump.sh 2>&1"
-c "ls /data/app/el1/0/database/com.ohos.settingsdata/entry/rdb/ | tr \"\\n\" \" \"; echo"
+c "chroot /hmos-root /system/bin/hilog -x 2>/dev/null | grep -c \"System permission intercept\""
 c "ls /tmp/baseline-* /tmp/nf.txt 2>&1"
 ' 60
