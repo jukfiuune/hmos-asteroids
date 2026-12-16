@@ -88,9 +88,9 @@ signing key, `~/.local/share/hmos-asteroids/kernel_signing_key.pem`; super.img i
 | vendor_boot.img | `17a76b27251e4021246416dcbae7cc1ad1ead870ad9d95c8a7ecaab56d281819` |
 | init_boot.img | `1778e7f56785d95984e2658da6a98c26eca0c18426ba8c08031254141e59be0c` |
 | dtbo.img | `ccce2522e0f344aeb1de44b6398c383453316c44084ef9ff277feed4ca7ca466` |
-| asteroids.img | `6efcaa3c132aff6126190f21f1af147c490d3d71d57987d534130f21b4460f43` |
+| asteroids.img | `b65cf94d6771ba3efcef50aef1fb6c5357683f26f46a4153d509e2ba49a3b367` |
 | android.img | `e6f2ec3032945e92e05eac738be9969227ceef6a29d33ea6519a89491a277212` |
-| super.img (sparse) | `0fbd291f79ff24b4da1eb5be2626e479eebb8b3e8a81b5ed3bd86563b68d097d` |
+| super.img (sparse) | `c81a2977e99883860766758ed81bf9e39cac9bf936e74ce955159dc65d0680db` |
 
 The kernel carries the one-way binder sender pid (`common/kernel/binder-oneway-pid.py`, applied by
 `build/fetch-sources.sh`, so it is in every reproducible build) and boots with `arm64.nopauth`
