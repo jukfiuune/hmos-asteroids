@@ -22,3 +22,13 @@ for m in $MODS; do
         echo "FAIL $m: $(grep -m1 -E 'ERROR|error:' $LOGS/$name.log)"; exit 1
     fi
 done
+# hapticdrv.ko as vendor_boot ships it: built as an external module from the patched source, as build-vibrator.sh
+# does (the vibrator component). Once that patch is in the kernel tree, a later build-kernel.sh rebuilds it in-tree
+# into the same place, a different binary; the vibrator component is then skipped as unchanged, so it is redone here,
+# the step every boot build runs after the kernel.
+if [ $# -eq 0 ]; then
+    P=$DEVICE/vibrator/hapticdrv-chip-init.patch
+    git -C $K apply --check -R $P 2>/dev/null || git -C $K apply $P
+    (cd $K && make -s O=../out/kernel M=drivers/misc/haptic -j10 modules)
+    echo "OK   hapticdrv (external, patched)"
+fi
