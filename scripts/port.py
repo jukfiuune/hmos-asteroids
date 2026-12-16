@@ -105,12 +105,18 @@ def sync():
     files = subprocess.run(["git", "-C", R, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                            capture_output=True, check=True).stdout
     names = [f for f in files.decode().split("\0") if f and os.path.isfile(os.path.join(R, f))]
-    tar = subprocess.Popen(["tar", "-C", R, "--null", "-T", "-", "-cz"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    tar.stdin.write("\0".join(names).encode())
-    tar.stdin.close()
-    on_pc("rm -rf repo.new && mkdir -p repo.new && tar -xz -C repo.new && rm -rf repo && mv repo.new repo",
-          stdin=tar.stdout)
-    tar.wait()
+    import tempfile
+    # The list goes to tar as a file: written to its stdin while its output isn't read yet, both can block (pipes
+    # shrink to one page when the user's pipe buffers run short).
+    with tempfile.NamedTemporaryFile() as lst:
+        lst.write("\0".join(names).encode())
+        lst.flush()
+        tar = subprocess.Popen(["tar", "-C", R, "--null", "-T", lst.name, "-cz"], stdout=subprocess.PIPE)
+        on_pc("rm -rf repo.new && mkdir -p repo.new && tar -xz -C repo.new && rm -rf repo && mv repo.new repo",
+              stdin=tar.stdout)
+        tar.stdout.close()
+        if tar.wait():
+            sys.exit("tar failed")
     print(f"{len(names)} files in {B}/repo")
 
 
