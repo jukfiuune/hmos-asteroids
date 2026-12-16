@@ -218,6 +218,25 @@ static int g_lastCallId;
 static int g_qrtr = -1;
 static unsigned int g_voiceNode, g_voicePort;
 static int g_voiceUp;
+/* Registration, access technology, operator and signal from the modem's network service (NAS, QMI service 3): its
+ * system info, serving system and PLMN name indications start the watch round at once (within NAS_DELAY_MS, so a
+ * burst of them costs one round); its signal info indication fires where telephony's signal bars change (thresholds
+ * from OpenHarmony core_service's 5-bar tables, see NasRegister) and forces a signal report. The watch's AT answers
+ * stay what the library is told. */
+#define NAS_SERVICE 3
+#define NAS_REGISTER_INDICATIONS 0x03
+#define NAS_SERVING_SYSTEM_IND 0x24
+#define NAS_SYS_INFO_IND 0x4e
+#define NAS_CONFIG_SIG_INFO 0x50
+#define NAS_SIG_INFO_IND 0x51
+#define NAS_PLMN_NAME_IND 0x61
+#define NAS_DELAY_MS 100
+static unsigned int g_nasNode, g_nasPort;
+static int g_nasUp;
+/* Events per service since the last summary line (every QMI_SUMMARY_MS): the AP wake-ups they cost. */
+#define QMI_SUMMARY_MS (15 * 60 * 1000)
+static int g_evVoice, g_evWms, g_evNas, g_evSig, g_watchRounds;
+static long long g_nextSummary;
 /* Mobile data: the library speaks Balong's NDIS commands. Its contexts (AT+CGDCONT, with AT^AUTHDATA's credentials)
  * are kept here, away from the modem's own (LTE attach, IMS); AT^NDISDUP=<cid>,1 runs asteroids_data on the
  * context's APN and IP type, which brings up the call's rmnet_data interface and prints the network's settings;
@@ -1478,8 +1497,8 @@ static void QmiOpen(void)
 {
     g_qrtr = qrtr_open(0);
     if (g_qrtr < 0 || qrtr_new_lookup(g_qrtr, VOICE_SERVICE, 0, 0) < 0 ||
-        qrtr_new_lookup(g_qrtr, WMS_SERVICE, 0, 0) < 0) {
-        Log("qmi: no QRTR socket (%s); calls and SMS only through the watch", strerror(errno));
+        qrtr_new_lookup(g_qrtr, WMS_SERVICE, 0, 0) < 0 || qrtr_new_lookup(g_qrtr, NAS_SERVICE, 0, 0) < 0) {
+        Log("qmi: no QRTR socket (%s); calls, SMS and network only through the watch", strerror(errno));
         if (g_qrtr >= 0)
             close(g_qrtr);
         g_qrtr = -1;
@@ -1509,10 +1528,12 @@ static int QmiOk(const unsigned char *d, size_t n)
     return r != NULL && l >= 4 && r[0] == 0 && r[1] == 0;
 }
 
-static void WmsSend(unsigned int mid, const unsigned char *tlvs, unsigned int len)
+static void QmiSend(unsigned int node, unsigned int port, unsigned int mid, const unsigned char *tlvs, unsigned int len)
 {
     static unsigned short txn;
-    unsigned char req[64];
+    unsigned char req[128];
+    if (len > sizeof(req) - 7)
+        return;
     txn++;
     req[0] = QMI_REQUEST;
     req[1] = txn & 0xff;
@@ -1522,7 +1543,65 @@ static void WmsSend(unsigned int mid, const unsigned char *tlvs, unsigned int le
     req[5] = len & 0xff;
     req[6] = len >> 8;
     memcpy(req + 7, tlvs, len);
-    qrtr_sendto(g_qrtr, g_wmsNode, g_wmsPort, req, 7 + len);
+    qrtr_sendto(g_qrtr, node, port, req, 7 + len);
+}
+
+static void WmsSend(unsigned int mid, const unsigned char *tlvs, unsigned int len)
+{
+    QmiSend(g_wmsNode, g_wmsPort, mid, tlvs, len);
+}
+
+/* NAS indications on (system info 0x18, signal info 0x19, PLMN name 0x1E; serving system is on by default) and the
+ * signal thresholds: RSSI (GSM, WCDMA) and LTE RSRP at core_service's 5-bar edges (GSM -109 -103 -97 -91 -85, WCDMA
+ * -112 -105 -99 -93 -87, LTE -120 -115 -110 -105 -97 dBm). Both per client. */
+static void NasRegister(void)
+{
+    static const unsigned char reg[] = { 0x13, 1, 0, 1, 0x18, 1, 0, 1, 0x19, 1, 0, 1, 0x1e, 1, 0, 1 };
+    static const signed char rssi[] = { -112, -109, -105, -103, -99, -97, -93, -91, -87, -85 };
+    static const short rsrp[] = { -120, -115, -110, -105, -97 };
+    unsigned char t[64];
+    unsigned int n = 0;
+    t[n++] = 0x10;
+    t[n++] = 1 + sizeof(rssi);
+    t[n++] = 0;
+    t[n++] = sizeof(rssi);
+    memcpy(t + n, rssi, sizeof(rssi));
+    n += sizeof(rssi);
+    t[n++] = 0x16;
+    t[n++] = 1 + sizeof(rsrp);
+    t[n++] = 0;
+    t[n++] = sizeof(rsrp) / sizeof(rsrp[0]);
+    for (unsigned int i = 0; i < sizeof(rsrp) / sizeof(rsrp[0]); i++) {
+        t[n++] = (unsigned short)rsrp[i] & 0xff;
+        t[n++] = (unsigned short)rsrp[i] >> 8;
+    }
+    QmiSend(g_nasNode, g_nasPort, NAS_REGISTER_INDICATIONS, reg, sizeof(reg));
+    QmiSend(g_nasNode, g_nasPort, NAS_CONFIG_SIG_INFO, t, n);
+}
+
+/* The watch round soon: at once for calls, within NAS_DELAY_MS for network changes. */
+static void WatchSoon(long long delay)
+{
+    if (g_nextWatch > NowMs() + delay)
+        g_nextWatch = NowMs() + delay;
+}
+
+static void NasMessage(const unsigned char *d, size_t n)
+{
+    unsigned int mid = d[3] | d[4] << 8;
+    if (d[0] == QMI_INDICATION) {
+        if (mid == NAS_SIG_INFO_IND) {
+            g_evSig++;
+            g_lastLevel = -1; /* a bar edge was crossed: report even a small change */
+            WatchSoon(NAS_DELAY_MS);
+        } else if (mid == NAS_SYS_INFO_IND || mid == NAS_SERVING_SYSTEM_IND || mid == NAS_PLMN_NAME_IND) {
+            g_evNas++;
+            WatchSoon(NAS_DELAY_MS);
+        }
+    } else if (d[0] == QMI_RESPONSE && (mid == NAS_REGISTER_INDICATIONS || mid == NAS_CONFIG_SIG_INFO)) {
+        Log("nas: %s %s", mid == NAS_REGISTER_INDICATIONS ? "indications" : "signal thresholds",
+            QmiOk(d, n) ? "on" : "refused");
+    }
 }
 
 static void WmsRead(int index)
@@ -1556,6 +1635,7 @@ static void WmsMessage(const unsigned char *d, size_t n)
     unsigned int mid = d[3] | d[4] << 8, l;
     const unsigned char *t;
     if (d[0] == QMI_INDICATION && mid == WMS_EVENT_REPORT) {
+        g_evWms++;
         /* MT Message: storage, index. */
         if ((t = QmiTlv(d, n, 0x10, &l)) != NULL && l >= 5 && t[0] == WMS_STORAGE_NV)
             WmsReported(t[1] | t[2] << 8 | t[3] << 16 | t[4] << 24, "reports");
@@ -1607,7 +1687,19 @@ static void QmiInput(void)
     ssize_t n = recvfrom(g_qrtr, buf, sizeof(buf), 0, (struct sockaddr *)&sq, &sl);
     if (n <= 0 || qrtr_decode(&pkt, buf, (size_t)n, &sq) < 0)
         return;
-    if (pkt.type == QRTR_TYPE_NEW_SERVER && pkt.service == WMS_SERVICE) {
+    if (pkt.type == QRTR_TYPE_NEW_SERVER && pkt.service == NAS_SERVICE) {
+        g_nasNode = pkt.node;
+        g_nasPort = pkt.port;
+        g_nasUp = 1;
+        Log("nas: at %u:%u", g_nasNode, g_nasPort);
+        NasRegister();
+    } else if (pkt.type == QRTR_TYPE_DEL_SERVER && pkt.service == NAS_SERVICE) {
+        g_nasUp = 0;
+        Log("nas: gone");
+    } else if (pkt.type == QRTR_TYPE_DATA && g_nasUp && pkt.node == g_nasNode && pkt.port == g_nasPort &&
+        pkt.data_len >= 7) {
+        NasMessage(pkt.data, pkt.data_len);
+    } else if (pkt.type == QRTR_TYPE_NEW_SERVER && pkt.service == WMS_SERVICE) {
         /* New MT message indicator on; then what is stored already. */
         static const unsigned char report[] = { 0x10, 1, 0, 1 };
         static const unsigned char list[] = { 0x01, 1, 0, WMS_STORAGE_NV, 0x12, 1, 0, WMS_MODE_GW };
@@ -1643,6 +1735,7 @@ static void QmiInput(void)
         const unsigned char *d = pkt.data;
         unsigned int mid = d[3] | d[4] << 8;
         if (d[0] == QMI_INDICATION && mid == VOICE_ALL_CALL_STATUS_IND) {
+            g_evVoice++;
             /* At once, or as soon as the command in flight is done. */
             g_nextWatch = 0;
         } else if (d[0] == QMI_RESPONSE && mid == VOICE_INDICATION_REGISTER) {
@@ -1763,6 +1856,7 @@ int main(int argc, char **argv)
             g_ports[0].bound && NowMs() >= g_nextWatch) {
             g_nextWatch = NowMs() + (g_lastCalls[0] != '\0' ? CALL_WATCH_MS : WATCH_MS);
             g_watch = 1;
+            g_watchRounds++;
             StartInternal(0, BuildWatch, 10, "AT+CPIN?", "AT+CREG?", "AT+CGREG?", "AT+CEREG?", "AT+COPS?",
                 "AT$QCRSRP?", "AT$QCRSRQ?", "AT+CSQ", "AT+CLCC", "AT+CPMS?");
         }
@@ -1771,6 +1865,13 @@ int main(int argc, char **argv)
             int index = g_wmsQueue[0];
             IndexDel(g_wmsQueue, &g_wmsQueued, index);
             WmsRead(index);
+        }
+        if (NowMs() >= g_nextSummary) {
+            if (g_nextSummary != 0)
+                Log("qmi: in %d min: watch rounds %d, events voice %d, sms %d, network %d, signal %d",
+                    QMI_SUMMARY_MS / 60000, g_watchRounds, g_evVoice, g_evWms, g_evNas, g_evSig);
+            g_watchRounds = g_evVoice = g_evWms = g_evNas = g_evSig = 0;
+            g_nextSummary = NowMs() + QMI_SUMMARY_MS;
         }
         if (n <= 0)
             continue;
