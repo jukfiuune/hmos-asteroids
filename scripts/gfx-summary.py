@@ -96,8 +96,11 @@ def summary(g):
         ms = [1000 * x for x in iv]
         print(f"present intervals (animating, <100 ms): {stats(ms)}; frames {len(iv)} in {sum(iv):.2f} s = "
               f"{len(iv) / sum(iv):.0f} fps")
-        if period:
-            k = collections.Counter(min(4, max(1, round(x / period))) for x in iv)
+        # The refresh period while animating: the shortest common present interval (vblank events are sparse and
+        # mix the idle 60 Hz with the 120 Hz of the animation).
+        fp = pct(iv, .1)
+        if fp:
+            k = collections.Counter(min(4, max(1, round(x / fp))) for x in iv)
             print("  in refresh periods: " + ", ".join(f"{p}{'+' if p == 4 else ''}x {k[p]} ({100 * k[p] // len(iv)}%)"
                                                      for p in (1, 2, 3, 4)))
         worst = []
@@ -179,6 +182,12 @@ def summary(g):
               f"| gpu_busy_percentage avg {statistics.mean(int(c[2]) for c in cw):.0f}%")
         for i, name in ((3, "policy0"), (4, "policy4"), (5, "policy7")):
             print(f"  CPU {name} MHz: p50 {pct([int(c[i]) // 1000 for c in cw], .5)} max {max(int(c[i]) // 1000 for c in cw)}")
+    pw = [c for c in cw if len(c) >= 10]
+    if pw:
+        # System power ~ USB input power minus what goes into the battery (charger losses ignored; relative only).
+        sysw = [int(c[6]) * int(c[7]) / 1e12 - int(c[8]) * int(c[9]) / 1e12 for c in pw]
+        print(f"power: USB in {statistics.mean(int(c[6]) for c in pw) / 1000:.0f} mA, battery "
+              f"{statistics.mean(int(c[8]) for c in pw) / 1000:+.0f} mA (+ charging), system ~{statistics.mean(sysw):.2f} W")
     print(f"kgsl_gpu_frequency events in window: {sum(1 for t, f in freq if t0 <= t <= t1)}")
 
     # Threads by CPU time (ticks of 10 ms) over the window.

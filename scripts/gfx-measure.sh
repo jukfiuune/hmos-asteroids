@@ -27,6 +27,15 @@ for g in "$@"; do
     $S sh "cd /data/asteroids/gfx/$g && tar -cf /data/asteroids/gfx/$g.tar ." 60 >/dev/null
     $S get /data/asteroids/gfx/$g.tar "$OUT/$g.tar" >/dev/null
     tar -xf "$OUT/$g.tar" -C "$OUT/$g" && rm "$OUT/$g.tar"
+    # A run on the lock screen (e.g. PIN after a restart) measures the wrong thing: stop.
+    if grep -q 'OnDraw\[SCBScreenLock' "$OUT/$g/trace.txt"; then
+        echo "lock screen was drawn during $g: unlock the phone and run again" | tee "$OUT/$g/INVALID" >&2; exit 1
+    fi
+    # Only SceneBoard's own surfaces, plus Phone (contacts) for app and Settings for settings, are expected.
+    other=$(grep -o 'OnDraw\[WindowScene_[A-Za-z.]*' "$OUT/$g/trace.txt" | sort -u | grep -v -E 'contacts|settings' | tr '\n' ' ')
+    if [ -n "$other" ]; then
+        echo "unexpected app window during $g: $other" | tee "$OUT/$g/INVALID" >&2; exit 1
+    fi
     $S sh "rm -rf /data/asteroids/gfx/$g /data/asteroids/gfx/$g.tar" 10 >/dev/null
 done
 ./port hsh 'power-shell timeout -r' >/dev/null
