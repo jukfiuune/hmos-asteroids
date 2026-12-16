@@ -21,6 +21,7 @@ tree donor/pura70proplus-7.0.0.107/images/vendor.img 16a2ef3a9c8de4a8d1fd9e9b17a
 tree donor/pura70proplus-7.0.0.107/images/sys_prod.img 718cb64342be63028b84785a54736bf43ee9ff7d18dc10cac10be12279619c33 2168012800
 tree donor/pura70proplus-7.0.0.107/images/chip_prod.img b1041fd7183159e8b52166053645f86ecb1463285ddfd4690acd39c75fb293b3 791490560
 tree donor/pura70proplus-7.0.0.107/images/cust.img 71c4a679c702ada36d24203d72c5f05a353ee07a2f6f8619ecc507adabc22d59 6336512
+tree donor/pura70proplus-7.0.0.107/preload-pkg/x/preload.img 2133e13b6924f18cc61f14a7c97abf2c7720a0faac1f8671af709b3f2d364c1c 612446208
 tree android-b/system_b.img ea464fe28eb5e8030290a84c7656f3d4b055d128bf5c4bc010ae16ed7391ece2 1343897600
 tree android-b/system_ext_b.img 097d28852662ab4c2073b2bf536ca45c86e411c5d21a57b31b2521b25b564a90 812744704
 tree android-b/vendor_b.img 5f95a37f03310577723c49088c22a3a93dfe039c0766f20b795f99284091e204 1721118720
