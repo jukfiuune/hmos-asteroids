@@ -116,9 +116,13 @@ printf '%s\n' androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontr
 # StackInfo::AnalyseAndSetFrameType). With PAC off the instructions are no-ops, as on Kirin.
 # loop.max_part=0 overrides the bootloader's loop.max_part=7 (ours comes last): the anco container's apexd creates its
 # loop nodes as minor = index, which only matches loop devices without partition minors.
-mkbootimg --header_version 4 --kernel out/kernel/arch/arm64/boot/Image.gz --cmdline "arm64.nopauth loop.max_part=0" \
-    --output $IMG/boot.img
-mkbootimg --header_version 4 --os_version 17.0.0 --os_patch_level 2026-11 --ramdisk $W/init_boot_ramdisk.lz4 \
+# OS version and patch level, in boot.img's and init_boot.img's headers: when vbmeta isn't the stock one (EvolutionX's
+# vbmeta_b, flags 3, foreign key) ABL takes them from the header and refuses 0 ("Boot image header OS version == 0",
+# LoadImageAndAuthVB2() Invalid Parameter, slot marked unbootable). docs/boot.md.
+OSVER="--os_version 17.0.0 --os_patch_level 2026-11"
+mkbootimg --header_version 4 $OSVER --kernel out/kernel/arch/arm64/boot/Image.gz \
+    --cmdline "arm64.nopauth loop.max_part=0" --output $IMG/boot.img
+mkbootimg --header_version 4 $OSVER --ramdisk $W/init_boot_ramdisk.lz4 \
     --output $IMG/init_boot.img
 mkbootimg --header_version 4 --pagesize 4096 --base 0x00000000 --kernel_offset 0x00008000 \
     --ramdisk_offset 0x01000000 --tags_offset 0x00000100 --dtb_offset 0x01f00000 \
