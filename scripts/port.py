@@ -22,6 +22,8 @@ The build machine is BUILD_HOST in port.conf (port.conf.example): user@host over
     port backup <out.tar>             on the build machine (local): the inputs that can't be downloaded again
                                       (build/backup-inputs.txt), checked, into one tar to copy off-disk; no secrets
     port check                        host-side checks of the built tree (scripts/check.py), no phone
+    port flash <args>                 scripts/flash.py: make-super, android-prep, port|android --dry-run, and the
+                                      real flash (--confirm-flash-the-phone); see docs/flashing.md
 """
 import os
 import subprocess
@@ -273,6 +275,8 @@ def main():
     elif c == "check":
         sys.exit(subprocess.run([sys.executable, "-I", os.path.join(R, "scripts", "check.py"),
                                  os.path.join(os.path.expanduser("~"), B) if LOCAL else B] + a).returncode)
+    elif c == "flash":
+        sys.exit(subprocess.run([sys.executable, "-I", os.path.join(R, "scripts", "flash.py")] + a).returncode)
     else:
         sys.exit(__doc__)
 

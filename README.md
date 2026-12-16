@@ -14,9 +14,11 @@ need. Two other repositories go with this one:
   changes; that repository has them on their own.
 - **hmos-asteroids-apps**: the on-screen keyboard and the Petrelgram/Harlgram (Telegram) builds.
 
-> **Warning.** This replaces Android on slot b of your phone and needs an unlocked bootloader. It only writes slot b's
-> boot partitions (boot, vendor_boot, init_boot, dtbo) and super. It never writes the firmware partitions (xbl, abl,
-> tz, modem). Slot a keeps Android, and `scripts/restore-b.sh` puts Android back on slot b. Back up your data first.
+> **Warning.** This replaces Android on your phone and needs an unlocked bootloader. It writes slot b's boot partitions
+> (boot, vendor_boot, init_boot, dtbo), super (shared by both slots: Android on slot a stops booting too) and erases
+> userdata. It never writes the firmware partitions (xbl, abl, tz, modem) or the ones holding this phone's own data
+> (persist, modemst1/2, fsg, fsc, ...). `./port flash android` puts stock Android back. Back up your data and this
+> phone's unique partitions first ([docs/flashing.md](docs/flashing.md)).
 > You use this at your own risk.
 
 ## What you need
@@ -96,18 +98,16 @@ Each piece's details are in [docs/](docs/README.md): [kernel.md](docs/kernel.md)
 
 ## 5. Install
 
-1. Put the phone in the bootloader (Vol- and Power) and run `scripts/flash-boot.sh`. It writes boot_b, vendor_boot_b,
-   init_boot_b and dtbo_b, sets slot b active and reboots into M1, the port's first-stage init.
-2. With M1 up (`./port sh 'uname -a'` answers over the USB network), write super's slot b partitions:
-   `./port deploy system vendor sys_prod chip_prod preload cust asteroids android`. On a later update, `./port deploy`
-   only the parts that changed.
+1. Follow [docs/flashing.md](docs/flashing.md): `./port flash make-super`, `./port flash port --dry-run`, then with the
+   phone in the bootloader `./port flash port --confirm-flash-the-phone`. It writes boot_b, vendor_boot_b,
+   init_boot_b, dtbo_b and super, erases userdata, sets slot b active and reboots.
+2. Later updates go on from the running port: `./port deploy <part>...` writes only the parts that changed.
 3. The phone reboots into HarmonyOS's setup wizard. `fastboot erase userdata` resets it to a factory state.
 4. Optional, for Android apps: `common/apps/build-anco-preset.sh` and `common/apps/build-anco-gapps.sh` on the build
    machine, then `common/apps/stage-anco.sh` and `common/apps/stage-anco-gapps.sh` from the laptop
    ([docs/apps.md](docs/apps.md)).
 
-To go back to Android on slot b, follow [docs/flashing.md](docs/flashing.md), section 4, or run
-`scripts/restore-b.sh`.
+To go back to Android, follow [docs/flashing.md](docs/flashing.md), "Go back to Android" (`./port flash android`).
 
 ## Known gaps
 

@@ -66,4 +66,4 @@ through; type with the soft keyboard. powermgr refuses screen-timeout changes fr
 `build-erofs-utils.sh` (mkfs.erofs and fsck.erofs on the PC, for asteroids.img and android.img), `common/m1/super/*` (super),
 `apply-ohos-ipc.sh`, `make-m1-services.py` (M1's service set), `simgdelta.py` (sparse-image delta),
 `gpt_split.py` (the undone userdata split), `adb-keepalive.sh` (Android era), `restore-b.sh` (stock boot chain from
-fastboot, build PC). Switches for M1 and the boot scripts are files in `/data/asteroids/` ([storage.md](storage.md)).
+fastboot, build PC; replaced by `./port flash android`). Switches for M1 and the boot scripts are files in `/data/asteroids/` ([storage.md](storage.md)).
