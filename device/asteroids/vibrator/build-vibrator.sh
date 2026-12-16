@@ -1,9 +1,9 @@
 #!/bin/bash
 # Builds the vibrator pieces on the build PC (see vibrator_vdi.cpp, vibrator_hdi_publisher.cpp, richtap_server.c,
 # haptic_ff.c):
-#   hapticdrv.ko: the Richtek haptic driver from our kernel tree with hapticdrv-chip-init.patch (applied here if it
-#     isn't yet): it waits for its config (firmware/haptic_config.bin) instead of trying once before HarmonyOS's root
-#     is up, and it can be removed and loaded again. prep.sh loads it in place of M1's.
+#   (hapticdrv.ko, the Richtek haptic driver with hapticdrv-chip-init.patch, which waits for its config
+#     (firmware/haptic_config.bin) and can be removed and loaded again, is built by build/build-ext-modules.sh and
+#     shipped in vendor_boot; the patch goes into the kernel tree with build/fetch-sources.sh.)
 #   libasteroids_richtap.so (Bionic, run in /android by start-richtap.sh): Android's RichTap engine
 #     (libaacvibrator) behind a socket, as LineageOS/EvoX's nothing-rt_ics HAL drives it.
 #   libhdi_vibrator_impl.z.so: our vibrator VDI (the RichTap server; force feedback while it isn't up), over Huawei's
@@ -43,10 +43,6 @@ CC="$N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall
 CXX="$N/llvm/bin/clang++ --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -std=c++17
      -fno-exceptions -fno-rtti -nostdlib++ -include $COMMON/include/platform_cpp_config.h -fuse-ld=lld"
 BASE="$L/libutils.z.so $L/libc++.so $L/libipc_single.z.so $L/libipc_common.z.so -Wl,--allow-shlib-undefined"
-K=$HB/src/kernel
-git -C $K apply --check -R $H/hapticdrv-chip-init.patch 2>/dev/null || git -C $K apply $H/hapticdrv-chip-init.patch
-(. $REPO/build/kernel-env.sh && cd $K && make -s O=../out/kernel M=drivers/misc/haptic -j10 modules)
-$N/llvm/bin/llvm-strip --strip-debug -o $O/hapticdrv.ko $K/../out/kernel/drivers/misc/haptic/hapticdrv.ko
 $CC -Wno-unused-command-line-argument -fPIC -c $H/haptic_ff.c -o $O/haptic_ff.o
 $CC -Wno-unused-command-line-argument -fPIC -c $H/richtap_client.c -o $O/richtap_client.o
 $CXX $INC -I$S/drivers_peripheral/vibrator/interfaces/v1_1 -I$H -Wno-unused-parameter -fPIC -fvisibility=hidden -shared \
@@ -60,4 +56,4 @@ $N/llvm/bin/clang --target=aarch64-linux-android33 --sysroot=$N/sysroot -isystem
     -fuse-ld=lld -fPIC -shared -nostdlib -D_GNU_SOURCE -mno-outline-atomics -O2 -Wall -Wextra -Wl,-z,defs \
     -L$WORK/bionic-link -I$H -Wl,-soname,libasteroids_richtap.so $H/richtap_server.c -lc -ldl \
     -o $O/libasteroids_richtap.so
-ls -la $O/hapticdrv.ko $O/libasteroids_richtap.so $O/libhdi_vibrator_impl.z.so $O/native_vibrator_hdi_publisher $O/asteroids_vibrate
+ls -la $O/libasteroids_richtap.so $O/libhdi_vibrator_impl.z.so $O/native_vibrator_hdi_publisher $O/asteroids_vibrate

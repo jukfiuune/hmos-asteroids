@@ -3,12 +3,12 @@
 # sensors process's misc device service looks for it) over our vibrator VDI, which plays everything through Android's
 # RichTap engine (libaacvibrator, as LineageOS/EvoX's nothing-rt_ics HAL) in the RichTap server (android/vibrator,
 # started in the Android root); force feedback (haptic_rt) until it is up. The driver (hapticdrv.ko, patched; built
-# here, shipped in vendor_boot by assemble-boot.sh from the kernel tree) initializes the chip from Android's
+# by build-ext-modules.sh, shipped in vendor_boot) initializes the chip from Android's
 # haptic_config.bin (the RAM sine and its layout) in /vendor/firmware, which the kernel reads under HarmonyOS's root;
 # the preset streams 100/101_Haptic.bin go along. asteroids_vibrate plays from a shell.
 DEPS="tools-hdi sensors gpu"
-SRC="device/asteroids/vibrator common/include build/kernel-env.sh"
-EXT="$WORK/out-sensors/link $WORK/out-zink/link $WORK/bionic-link $HB/src/out/kernel/Module.symvers"
+SRC="device/asteroids/vibrator common/include"
+EXT="$WORK/out-sensors/link $WORK/out-zink/link $WORK/bionic-link"
 build() {
     bash $DEVICE/vibrator/build-vibrator.sh >/dev/null
     mkdir -p $R/system/bin $R/vendor/lib64 $R/bin $R/vendor/firmware
