@@ -27,3 +27,7 @@ tree android-b/vendor_b.img 5f95a37f03310577723c49088c22a3a93dfe039c0766f20b795f
 tree android-b/odm_b.img 232d720a2c70d0be4f66dc15c1be3f4e7d2c52de4c81dd6a3fdbc9c1c27f4309 227602432
 tree fw/bre-al80/update_full_base.zip d1703a5985eccaac8ec1e3a067debb50f0fd23a02ee9d94250c3c2f29ec8e795 7562089827
 tree fw/gapps/dl/MindTheGapps-16.0.0-arm64-20261023_034858.zip 6929593937cd85541228e4e5db9cbb5455338bf33c75eabf610de632ac155810 523923293
+# Not build inputs of the images: the DevEco tools the apps (Telegram, keyboard) were built with, from links shared
+# on 2026-11-14 that have expired or may. Kept here so they travel with the backup.
+tree tools/deveco/commandline-tools-linux-x64-26.0.1.290.zip 9d1f87d246cd515b1f64a95aa345ea1837f7f0fd38d5c559a0690fdf3296916d 2907754156
+tree tools/deveco/devecostudio-mac-26.0.1.290.zip 621dc9dde32784c257225188634bfa27310c6228d611816fe109543eb386b092 4206513750
