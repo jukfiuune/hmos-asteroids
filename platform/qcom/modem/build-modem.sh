@@ -38,7 +38,7 @@ sed -e 's|"/lib/firmware/"|"/vendor/firmware_mnt/image/"|' -e 's|"/var/lib/tqftp
 $CC -I$W/tqftpserv $W/tqftpserv/tqftpserv.c $OUT/translate.c $LQ -o $OUT/tqftpserv
 
 # The AT proxy between the RIL vendor library and the modem (a HarmonyOS service, asteroids-desktop.cfg).
-$CC -Wextra $H/asteroids_atd.c -o $OUT/asteroids_atd
+$CC -Wextra $H/asteroids_atd.c $LQ -o $OUT/asteroids_atd
 
 $CC -Wextra $H/asteroids_uim.c $LQ -o $OUT/asteroids_uim
 $CC -Wextra $H/asteroids_voicelog.c $LQ -o $OUT/asteroids_voicelog

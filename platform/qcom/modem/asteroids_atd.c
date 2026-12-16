@@ -11,8 +11,9 @@
  * strength comes from Qualcomm's $QCRSRP?/$QCRSRQ? and +CSQ, as the modem refuses +CESQ.
  *
  * Reports to the library come from a status watch on slot 1 (see WATCH_MS): SIM state as ^SIMST, registration as
- * +CREG/+CGREG, signal as ^HCSQ, voice calls as ^CCALLSTATE, each on a change. The modem's $QCSIMSTAT reports also
- * become ^SIMST. +CLCC answers lose the modem's data bearers, and ATH becomes +CHUP. Incoming SMS are fetched from
+ * +CREG/+CGREG, signal as ^HCSQ, voice calls as ^CCALLSTATE, each on a change; the modem's QMI voice call events start
+ * a round at once (see VOICE_SERVICE). The modem's $QCSIMSTAT reports also become ^SIMST. +CLCC answers lose the
+ * modem's data bearers, ATH becomes +CHUP, and releasing a ringing call (+CHLD=1x) becomes a rejection. Incoming SMS are fetched from
  * the modem's storage and handed over as +CMT. Data calls (Balong's ^NDISDUP) run asteroids_data (see DataCommand).
  *
  * Two SIM slots: the modem's AT ports each serve one subscription ($QCSIMAPP). Slot 1's commands go to the first port
@@ -44,6 +45,7 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+#include "libqrtr.h"
 
 #define RADIO_UID 1001
 #define RADIO_GID 1001
@@ -133,6 +135,16 @@ static int g_wantImsi, g_wantIccid;
  * reads the call list again; the modem sends nothing of the kind. */
 static char g_lastCalls[128];
 static int g_lastCallId;
+/* The modem sends no unsolicited codes on any AT channel (at_mdm0, smd7, smd11: silent through incoming calls,
+ * 2026-12-16), so without help an incoming call waited for the next idle watch round, up to WATCH_MS. Its voice service
+ * (QMI service 9 over QRTR) does report every call state change at once (ALL_CALL_STATUS_IND): the proxy registers
+ * for those (a per-client setting, nothing global) and runs the watch round on each one. */
+#define VOICE_SERVICE 9
+#define VOICE_INDICATION_REGISTER 0x03
+#define VOICE_ALL_CALL_STATUS_IND 0x2e
+static int g_qrtr = -1;
+static unsigned int g_voiceNode, g_voicePort;
+static int g_voiceUp;
 /* Mobile data: the library speaks Balong's NDIS commands. Its contexts (AT+CGDCONT, with AT^AUTHDATA's credentials)
  * are kept here, away from the modem's own (LTE attach, IMS); AT^NDISDUP=<cid>,1 runs asteroids_data on the
  * context's APN and IP type, which brings up the call's rmnet_data interface and prints the network's settings;
@@ -487,6 +499,17 @@ static int IsVoiceCall(const char *line, int *id, int *stat)
 {
     int dir, mode;
     return sscanf(line, "+CLCC: %d,%d,%d,%d", id, &dir, stat, &mode) == 4 && mode == 0;
+}
+
+/* A call's <stat> from the last watch round's list, or -1. */
+static int CallStat(int want)
+{
+    int id, stat, n;
+    for (const char *p = g_lastCalls; sscanf(p, "%d,%d;%n", &id, &stat, &n) == 2; p += n) {
+        if (id == want)
+            return stat;
+    }
+    return -1;
 }
 
 static void BuildClcc(void)
@@ -1020,6 +1043,18 @@ static void HandleCommand(const char *line)
     /* ATH ends data calls on this modem's AT processor; +CHUP ends voice calls. */
     if (!strcmp(up, "ATH"))
         cmd = "AT+CHUP";
+    /* Declining: the library releases a ringing call like any other (AT+CHLD=1<id>), which this modem refuses for a
+     * call not yet answered (+CME ERROR: 257) and the caller kept hearing it ring. An incoming call (stat 4) is
+     * rejected with +CHUP, a waiting one (stat 5, another call active) with +CHLD=0 (user busy). */
+    int chldId;
+    char chldEnd;
+    if (port == 0 && !strncmp(up, "AT+CHLD=1", 9) && sscanf(up + 9, "%d%c", &chldId, &chldEnd) == 1) {
+        int stat = CallStat(chldId);
+        if (stat == 4 || stat == 5) {
+            cmd = stat == 4 ? "AT+CHUP" : "AT+CHLD=0";
+            Log("call: %s rejects ringing call %d as %s", up, chldId, cmd);
+        }
+    }
     /* Incoming SMS stored, not routed (mt 2 -> 1): see g_smsWaiting. */
     static char cnmi[64];
     if (port == 0 && !strncmp(up, "AT+CNMI=", 8) && isdigit((unsigned char)up[8]) && up[9] == ',' && up[10] == '2' &&
@@ -1348,6 +1383,54 @@ static int MakePty(void)
     return fd;
 }
 
+/* The voice service's call events (see VOICE_SERVICE). The lookup reports the service whenever it (re)appears, after a
+ * modem restart too; the registration goes again then. */
+static void VoiceOpen(void)
+{
+    g_qrtr = qrtr_open(0);
+    if (g_qrtr < 0 || qrtr_new_lookup(g_qrtr, VOICE_SERVICE, 0, 0) < 0) {
+        Log("voice: no QRTR socket (%s); calls only through the watch", strerror(errno));
+        if (g_qrtr >= 0)
+            close(g_qrtr);
+        g_qrtr = -1;
+    }
+}
+
+static void VoiceInput(void)
+{
+    unsigned char buf[4096];
+    struct sockaddr_qrtr sq;
+    socklen_t sl = sizeof(sq);
+    struct qrtr_packet pkt;
+    ssize_t n = recvfrom(g_qrtr, buf, sizeof(buf), 0, (struct sockaddr *)&sq, &sl);
+    if (n <= 0 || qrtr_decode(&pkt, buf, (size_t)n, &sq) < 0)
+        return;
+    if (pkt.type == QRTR_TYPE_NEW_SERVER && pkt.service == VOICE_SERVICE) {
+        /* Call notification events (TLV 0x13) on. */
+        static const unsigned char req[] = { QMI_REQUEST, 1, 0, VOICE_INDICATION_REGISTER, 0, 4, 0, 0x13, 1, 0, 1 };
+        g_voiceNode = pkt.node;
+        g_voicePort = pkt.port;
+        g_voiceUp = 1;
+        Log("voice: service at %u:%u, registering for call events", g_voiceNode, g_voicePort);
+        qrtr_sendto(g_qrtr, g_voiceNode, g_voicePort, req, sizeof(req));
+    } else if (pkt.type == QRTR_TYPE_DEL_SERVER && pkt.service == VOICE_SERVICE) {
+        g_voiceUp = 0;
+        Log("voice: service gone");
+    } else if (pkt.type == QRTR_TYPE_DATA && g_voiceUp && pkt.node == g_voiceNode && pkt.port == g_voicePort &&
+        pkt.data_len >= 7) {
+        const unsigned char *d = pkt.data;
+        unsigned int mid = d[3] | d[4] << 8;
+        if (d[0] == QMI_INDICATION && mid == VOICE_ALL_CALL_STATUS_IND) {
+            /* At once, or as soon as the command in flight is done. */
+            g_nextWatch = 0;
+        } else if (d[0] == QMI_RESPONSE && mid == VOICE_INDICATION_REGISTER) {
+            /* Result TLV 0x02: <result u16><error u16>. */
+            int ok = pkt.data_len >= 14 && d[7] == 0x02 && d[10] == 0 && d[11] == 0;
+            Log("voice: call events %s", ok ? "on" : "refused");
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1)
@@ -1366,10 +1449,11 @@ int main(int argc, char **argv)
         OpenPort(i);
     DataInit();
     DataKillStale();
+    VoiceOpen();
 
     char buf[4096];
     for (;;) {
-        struct pollfd fds[1 + SLOTS + DATA_CALLS];
+        struct pollfd fds[1 + SLOTS + DATA_CALLS + 1];
         int down = 0;
         fds[0] = (struct pollfd){ g_pty, POLLIN, 0 };
         for (int i = 0; i < SLOTS; i++) {
@@ -1378,10 +1462,11 @@ int main(int argc, char **argv)
         }
         for (int i = 0; i < DATA_CALLS; i++)
             fds[1 + SLOTS + i] = (struct pollfd){ g_calls[i].fd, POLLIN, 0 };
+        fds[1 + SLOTS + DATA_CALLS] = (struct pollfd){ g_qrtr, POLLIN, 0 };
         long long untilWatch = g_nextWatch - NowMs();
         int timeout = down ? 1000 : g_state != IDLE ? 500 : untilWatch < 0 ? 0 : untilWatch > WATCH_MS ? WATCH_MS :
             (int)untilWatch;
-        int n = poll(fds, 1 + SLOTS + DATA_CALLS, timeout);
+        int n = poll(fds, 1 + SLOTS + DATA_CALLS + 1, timeout);
         if (n < 0 && errno != EINTR)
             return 1;
 
@@ -1445,6 +1530,8 @@ int main(int argc, char **argv)
         }
         if (n <= 0)
             continue;
+        if (g_qrtr >= 0 && (fds[1 + SLOTS + DATA_CALLS].revents & POLLIN))
+            VoiceInput();
         for (int i = 0; i < DATA_CALLS; i++)
             if (g_calls[i].fd >= 0 && fds[1 + SLOTS + i].fd == g_calls[i].fd &&
                 (fds[1 + SLOTS + i].revents & (POLLIN | POLLHUP | POLLERR)))

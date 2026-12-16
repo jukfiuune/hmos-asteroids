@@ -54,8 +54,16 @@ re-insertion work (2026-11-14). `asteroids_uim powerup <slot>` power-cycles a sl
 
 ## Calls
 
-- Signalling: the library learns of call changes only from Huawei's ^CCALLSTATE, which the proxy now generates from
+- Signalling: the library learns of call changes only from Huawei's ^CCALLSTATE, which the proxy generates from
   +CLCC (polled each second during calls; non-voice entries such as LTE data bearers dropped); ATH is sent as +CHUP.
+  No AT channel carries unsolicited codes (at_mdm0, smd7 and smd11 stayed silent through incoming calls,
+  2026-12-16), so the proxy registers with the modem's QMI voice service for call events (ALL_CALL_STATUS_IND, a
+  per-client registration) and runs its +CLCC round on each: an incoming call reaches the library ~5 ms after the
+  modem's setup event (was up to 5 s, the idle watch). Measured chain then: modem -> library 5 ms, telephony's
+  call_manager -> call screen ~2.8 s, most of it Huawei's spam filter (spamshield cold-starting numberidentity).
+- Declining: the library releases a ringing call with AT+CHLD=1<id>, which the modem refuses (+CME ERROR: 257) for
+  an unanswered call; the proxy sends +CHUP for an incoming call (stat 4) and +CHLD=0 for a waiting one (stat 5,
+  untested: needs a second caller). Decline reaches the caller at once (end reason 146), 2026-12-16.
   Incoming calls ring and connect; outgoing calls connect since CollaborationFwk runs (the call screen's 1.2 s
   lookups of SA 70633 had stalled it). Calls fall back from LTE to 2G (CS fallback; no VoLTE).
 - Audio (2026-11-13/14): the PAL server's voice ops open PAL_STREAM_VOICE_CALL with SUB1's VSID (0x11C05000) when a
@@ -63,6 +71,8 @@ re-insertion work (2026-11-14). `asteroids_uim powerup <slot>` power-cycles a sl
   volume and mic mute. The user heard both ways, earpiece and speakerphone. Slot 2's VSID isn't handled.
 - Far-end hang-up arrives ~20 s late on outgoing calls: the network's disconnect (seen with
   `platform/qcom/modem/asteroids_voicelog.c`, end reason 145), not the phone.
+  On 2026-12-16 (incoming calls, CS fallback to UMTS): the caller hanging up before an answer stopped the ringing
+  0.4 s after the modem's end; hanging up an active call on the phone (AT+CHLD=12) dropped the far end at once.
 
 ## SMS
 
