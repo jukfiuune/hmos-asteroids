@@ -6,8 +6,10 @@
 # status bar shows Wi-Fi 6/7, and sends the hotspot's country code (country_code_v134.c), which the donor's HAL sends
 # as a command qcacld doesn't know. (The SDK's nl80211.h predates Wi-Fi 7: the kernel's
 # NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY is 9.)
-SRC="device/asteroids/wifi platform/qcom/wifi"
+SRC="device/asteroids/wifi platform/qcom/wifi donor/pura70proplus-7.0.0.107/patches/runtime_patches.py"
 build() {
+    # The runtime patch this carries (country_code_v134.c) against the donor.
+    python3 -I $DONORDIR/patches/runtime_patches.py $HB/donor/pura70proplus-7.0.0.107/x $REPO >/dev/null
     mkdir -p $R/vendor/firmware_mnt $R/bin $R/system/lib64 out-services out-framework
     install -D -m 644 $DEVICE/wifi/WCNSS_qcom_cfg.ini $R/vendor/firmware/wlan/qca_cld/qca6750/WCNSS_qcom_cfg.ini
     $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld -static \
