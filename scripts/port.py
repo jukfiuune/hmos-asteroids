@@ -32,15 +32,37 @@ import m0net  # noqa: E402
 
 
 def conf():
-    """BUILD_HOST and BUILD_ROOT from port.conf, overridden by the environment."""
-    c = {"BUILD_HOST": "local", "BUILD_ROOT": "harmony-build"}
+    """BUILD_HOST and BUILD_ROOT from port.conf, overridden by the environment. No defaults: port.conf is required, so
+    nothing builds in (or `port sync` empties the repo/ of) a tree nobody named."""
     p = os.path.join(R, "port.conf")
-    if os.path.exists(p):
-        for line in open(p):
-            k, _, v = line.strip().partition("=")
-            if k in c and v:
-                c[k] = v.strip().strip('"')
-    return {k: os.environ.get(k) or v for k, v in c.items()}
+    if not os.path.exists(p):
+        sys.exit(f"no {p}: copy port.conf.example to port.conf and set BUILD_HOST and BUILD_ROOT")
+    c = {"BUILD_HOST": "", "BUILD_ROOT": ""}
+    for line in open(p):
+        k, _, v = line.strip().partition("=")
+        if k in c and v:
+            c[k] = v.strip().strip('"')
+    c = {k: os.environ.get(k) or v for k, v in c.items()}
+    for k, v in c.items():
+        if not v:
+            sys.exit(f"{k} is not set in {p}")
+    return c
+
+
+# Trees port must never write to: the frozen reference build tree (read-only since 2026-12-16).
+PROTECTED = ("harmony-build-ref",)
+
+
+def guard_root():
+    """Refuses a BUILD_ROOT that is, or resolves to, a protected tree, the home directory or /."""
+    b = CONF["BUILD_ROOT"].rstrip("/")
+    if LOCAL:
+        home = os.path.expanduser("~")
+        path = os.path.realpath(os.path.join(home, b))
+        if path in (home, "/") or os.path.basename(path) in PROTECTED or not os.path.isdir(path):
+            sys.exit(f"refusing BUILD_ROOT {b} ({path}): protected, home, / or not a directory")
+    elif not b or b in ("~", "/", ".") or os.path.basename(os.path.normpath(b)) in PROTECTED:
+        sys.exit(f"refusing BUILD_ROOT {b}")
 
 
 CONF = conf()
@@ -67,6 +89,7 @@ def run(*cmd, **kw):
 
 def on_pc(cmd, check=True, **kw):
     """Runs a shell command on the build machine in BUILD_ROOT, with HARMONY_BUILD set to it."""
+    guard_root()
     cmd = f'cd {B} && export HARMONY_BUILD="$PWD" && {cmd}'
     if LOCAL:
         return subprocess.run(["bash", "-c", cmd], cwd=os.path.expanduser("~"), check=check, **kw)
@@ -78,6 +101,7 @@ def phone(cmd, timeout=30):
 
 
 def sync():
+    guard_root()
     files = subprocess.run(["git", "-C", R, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                            capture_output=True, check=True).stdout
     names = [f for f in files.decode().split("\0") if f and os.path.isfile(os.path.join(R, f))]

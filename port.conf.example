@@ -3,5 +3,7 @@
 #
 # BUILD_HOST  user@host of the build machine (reached with ssh/scp; key login), or "local" to build on this machine.
 # BUILD_ROOT  the build tree on that machine: a path relative to its home, or absolute. README.md lists its layout.
+#             ./port refuses to run without this file, and refuses a BUILD_ROOT that is the frozen reference tree
+#             (harmony-build-ref, the 11-19 tree, kept read-only), the home directory or /.
 BUILD_HOST=local
 BUILD_ROOT=harmony-build
