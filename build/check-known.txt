@@ -1,0 +1,5 @@
+# Findings of ./port check (scripts/check.py) that are reported and left as they are for now, one per line:
+# "<text the finding contains>  # why". Listed ones are printed on every run but don't fail it. Remove a line when
+# its finding is fixed; never add one to make a new failure go away without saying why here.
+patch-insns librender_service_base.z.so: in the patch table, but no component applies it  # 2026-12-16: SetFlags(TF_ASYNC)->TF_SYNC entry; framework.sh's list doesn't include the library. Whether it should is a boot-behaviour question (needs a boot test)
+anco/ path without a label: anco/system  # 2026-12-16: parent directories of the guest's labelled files; the guest mounts its own trees. Untested on the phone

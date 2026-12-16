@@ -1,0 +1,10 @@
+# The images a build of this commit gives (./port check compares; scripts/check.py). boot.img's depends on the builder's
+# kernel signing key (~/.local/share/hmos-asteroids/kernel_signing_key.pem): this one is the build machine's, made
+# 2026-12-16. Update on purpose only: ./port check --accept-hashes after a change meant to alter an image, then commit
+# this file with that change.
+6efcaa3c132aff6126190f21f1af147c490d3d71d57987d534130f21b4460f43  m2/asteroids.img
+e6f2ec3032945e92e05eac738be9969227ceef6a29d33ea6519a89491a277212  android-b/android.img
+c2b2980ea435d8afa765439b55e6effe89e3d4da0dc7559cbf2ce42b58d2c497  src/out/images-m1/boot.img
+ccce2522e0f344aeb1de44b6398c383453316c44084ef9ff277feed4ca7ca466  src/out/images-m1/dtbo.img
+1778e7f56785d95984e2658da6a98c26eca0c18426ba8c08031254141e59be0c  src/out/images-m1/init_boot.img
+17a76b27251e4021246416dcbae7cc1ad1ead870ad9d95c8a7ecaab56d281819  src/out/images-m1/vendor_boot.img

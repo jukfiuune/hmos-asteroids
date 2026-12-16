@@ -21,6 +21,7 @@ The build machine is BUILD_HOST in port.conf (port.conf.example): user@host over
     port screens [N] [out.png]        the newest panel captures, side by side
     port backup <out.tar>             on the build machine (local): the inputs that can't be downloaded again
                                       (build/backup-inputs.txt), checked, into one tar to copy off-disk; no secrets
+    port check                        host-side checks of the built tree (scripts/check.py), no phone
 """
 import os
 import subprocess
@@ -269,6 +270,9 @@ def main():
         screens(*a)
     elif c == "backup" and len(a) == 1:
         backup(a[0])
+    elif c == "check":
+        sys.exit(subprocess.run([sys.executable, "-I", os.path.join(R, "scripts", "check.py"),
+                                 os.path.join(os.path.expanduser("~"), B) if LOCAL else B] + a).returncode)
     else:
         sys.exit(__doc__)
 
