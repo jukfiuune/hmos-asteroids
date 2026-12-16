@@ -1,7 +1,7 @@
 # init/: the HarmonyOS service set, from the donor's configs (build/make-services.py, "critical" removed), with our
 # changes, and asteroids-desktop.cfg. init/ stays root-only (0700), as in the images built so far.
 SRC="build/make-services.py donor/pura70proplus-7.0.0.107/base-services.txt donor/pura70proplus-7.0.0.107/desktop-services.txt
-     donor/pura70proplus-7.0.0.107/ondemand-services.txt common/init/asteroids-desktop.cfg"
+     donor/pura70proplus-7.0.0.107/ondemand-services.txt common/init/asteroids-desktop.cfg common/init/asteroids-dev.cfg"
 build() {
     mkdir -p $R/init
     chmod 700 $R/init
@@ -28,6 +28,10 @@ build() {
     # Once SceneBoard is up: boot completed (powermgr ignores wake requests until then), the boot animation stopped,
     # and the display woken through power-shell run as a service, which gets the native token a shell lacks.
     install -m 644 $COMMON/init/asteroids-desktop.cfg $R/init/asteroids-desktop.cfg
+    # Development aid, must not ship in a user image: asteroids_hsh runs /data/local/tmp/asteroids-hsh.sh as shell with
+    # a native access token (APL system_core, ohos.permission.DUMP), which M1's root shell lacks: power-shell and
+    # hidumper refuse a caller without one. ./port hsh drives it (docs/tooling.md). Leave it out: delete this line.
+    install -m 644 $COMMON/init/asteroids-dev.cfg $R/init/asteroids-dev.cfg
     python3 - $R/init <<'PY'
 import json, sys
 # The sensors service waits for the sensor HDI (asteroids-desktop.cfg starts it when the HDI reports ready).
