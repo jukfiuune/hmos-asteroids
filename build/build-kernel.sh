@@ -3,6 +3,14 @@
 set -e
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/kernel-env.sh"
+# Skipped when the kernel source, these scripts, the banner values and the signing key are unchanged (build/step.sh).
+. "$(dirname "$0")/step.sh"
+key_sha() { local k=${KERNEL_SIGNING_KEY:-$HOME/.local/share/hmos-asteroids/kernel_signing_key.pem}; [ -f "$k" ] && sha256sum < "$k" | cut -c1-64 || true; }
+KEY_SHA=$(key_sha)
+STEP_SRC="build/build-kernel.sh build/kernel-env.sh"; STEP_GIT=src/kernel
+STEP_ENV="KBUILD_BUILD_USER KBUILD_BUILD_HOST KBUILD_BUILD_VERSION KBUILD_BUILD_TIMESTAMP KEY_SHA"
+STEP_OUT="src/out/kernel/arch/arm64/boot/Image.gz src/out/kernel/Module.symvers"
+step_skip kernel
 cd $HB/src/kernel
 O=../out/kernel
 mkdir -p $O
@@ -32,3 +40,5 @@ else
     echo "new kernel signing key saved in $KEY (keep it: the kernel image depends on it)"
 fi
 echo BUILD-OK
+KEY_SHA=$(key_sha)
+step_done kernel

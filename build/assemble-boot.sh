@@ -6,6 +6,17 @@
 set -e
 . "$(dirname "$0")/env.sh"
 . "$(dirname "$0")/kernel-env.sh"
+# Skipped when nothing it takes changed (build/step.sh): the kernel build tree (Image.gz, in-tree modules), the
+# external modules, the DTBs, kstate.ko and hwlog.ko, the firmware, busybox, M1's files and these scripts.
+. "$(dirname "$0")/step.sh"
+STEP_SRC="build/assemble-boot.sh build/kernel-env.sh build/build-dtb.sh common/m1 device/asteroids/wifi/WCNSS_qcom_cfg.ini
+    device/asteroids/android/extract-firmware.sh device/asteroids/vibrator/extract-firmware.sh"
+STEP_GIT="src/device"
+STEP_EXT="src/out/kernel src/out/kernel-modules src/out/dtb m2/out-power/kstate.ko m2/out-kernel/hwlog.ko fw/vendor/tfa98xx.cnt
+    fw/vibrator tools/busybox/x/bin/busybox.static"
+STEP_OUT="src/out/images-m1/boot.img src/out/images-m1/vendor_boot.img src/out/images-m1/init_boot.img
+    src/out/images-m1/dtbo.img"
+step_skip boot
 cd $HB/src
 OUT=$(realpath out); IMG=$OUT/images-m1; W=$OUT/m1-work
 R=$(cat out/kernel/include/config/kernel.release)
@@ -121,3 +132,4 @@ check $IMG/boot.img $((0x6000000)); check $IMG/vendor_boot.img $((0x6000000))
 check $IMG/init_boot.img $((0x800000)); check $IMG/dtbo.img $((0x1800000))
 echo "modules in vendor_boot: $(wc -l < $W/closure.txt)"
 (cd $IMG && ls -la && sha256sum *.img > SHA256SUMS)
+step_done boot

@@ -74,6 +74,15 @@ for c in $ALL; do component $c; done
 
 # The partition's tree from the manifests, then the image: a sorted tar of the tree (tree-tar.py, with the labels as
 # xattrs) with a fixed UUID and timestamps (-T0, all files) and root owners: the same tree gives the same image.
+# Skipped when no manifest, label or assembly script changed since the last image (and the image is there).
+IFP=$( { for c in $ALL; do echo "== $c"; cat $CD/$c/manifest; done
+        (cd $REPO && sha256sum build/build-asteroids.sh build/asteroids/assemble.py build/tree-tar.py build/fetch-sources.sh)
+      } | sha256sum | cut -d' ' -f1 )
+if [ -z "$FORCE" ] && [ -f asteroids.img ] && [ "$(cat $CD/image.stamp 2>/dev/null)" = "$IFP" ]; then
+    echo "asteroids.img: unchanged"
+    exit 0
+fi
+rm -f $CD/image.stamp
 A=$WORK/asteroids-root
 python3 -I $REPO/build/asteroids/assemble.py $CD $A $WORK/asteroids-labels.txt $ALL
 python3 $REPO/build/tree-tar.py $A asteroids-root.tar $WORK/asteroids-labels.txt . >/dev/null
@@ -81,5 +90,6 @@ $HB/tools/erofs-utils/bin/mkfs.erofs -zlz4hc --all-root -T0 -Ua5e70d10-0000-4000
     --tar=f asteroids.img.new asteroids-root.tar
 rm asteroids-root.tar
 mv asteroids.img.new asteroids.img
+echo $IFP > $CD/image.stamp
 ls -l asteroids.img
 echo BUNDLE-OK

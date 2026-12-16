@@ -27,6 +27,15 @@ set -e
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
 B=$HB/android-b
 . "$(dirname "$0")/../../../build/env.sh"
+# Skipped when the Android images, the helpers built by build-asteroids.sh and these scripts are unchanged.
+. $REPO/build/step.sh
+STEP_SRC="platform/qcom/android device/asteroids/android build/tree-tar.py"
+STEP_EXT="android-b/system_b.img android-b/system_ext_b.img android-b/vendor_b.img android-b/odm_b.img
+    m2/out-camera/libcamserver.so m2/out-camera/libpropd.so m2/out-audio/libsheng_pal_server.so
+    m2/out-audio/libsheng_pal_lifecycle.so m2/out-audio/libpal_no_hwbinder.so m2/out-audio/pal_tone
+    m2/out-bluetooth/libsheng_bt_bridge.so m2/out-vibrator/libasteroids_richtap.so"
+STEP_OUT="android-b/android.img"
+step_skip android
 E=$HB/tools/erofs-utils/bin
 H=$(cd "$(dirname "$0")" && pwd)
 X=$B/x
@@ -188,3 +197,4 @@ rm $B/android-root.tar
 mv $B/android.img.new $B/android.img
 rm -rf $X
 ls -l $B/android.img
+step_done android
