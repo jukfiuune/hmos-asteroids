@@ -207,5 +207,17 @@ call; NAS indications off. Incoming call at 1549.6 s woke it, rang (user), filte
 23:35:43, unshared on Wi-Fi at 23:42:47). It logs no call or SMS state changes (it does not get them). Mobile data
 inside the container on cellular not tested this round.
 
-Follow-up in the tree (68ae1215, built, not deployed): with the radio off every +CLCC fails; the retry is now skipped
-when no call is known and slows to 1 s after three failures (48 fast retries were logged during airplane mode).
+Follow-up (68ae1215, deployed 2026-12-18): with the radio off every +CLCC fails; the retry is now skipped when no call
+is known and slows to 1 s after three failures (48 fast retries were logged during airplane mode). Verified without a
+caller: airplane on 60 s (CFUN=0), then off: no +CLCC sent at all; registered 1.7 s and data up 2.8 s after CFUN=1, then
+ended by telephony as Wi-Fi reconnected. The slow-rate branch (a call known while +CLCC fails) needs a call.
+
+**Android side on cellular (2026-12-18).** Wi-Fi off, data on: the guest's interface (named rmnet_data0, NAT
+172.17.0.2) routes out through the host's rmnet_data0; Android shows MOBILE[LTE] CONNECTED and validated, DNS by name
+and ping work, a 92 KB HTTP fetch works, and NetworkMonitor's HTTPS probe returned 204 in 139 ms (busybox wget cannot
+do HTTPS on host or guest, so Android's own probe is the HTTPS test). anco_vrild: "data call (phone's on
+rmnet_data0)", OnData; Android's ServiceState voice and data IN_SERVICE (LTE), data state CONNECTED, signal unset
+(level 0). Wi-Fi on: the guest moved to WIFI (wlan0, 172.17.1.2) within 30 s, one ping lost; anco_vrild "phone on
+Wi-Fi: data call no longer shared". Wi-Fi off and data off: no default network, data DISCONNECTED, no interface, DNS
+fails at once; anco_vrild "phone's data call down" 10 s after the switch. Call, SMS and signal state never reach the
+guest: by design, docs/gaps.md Q11.
