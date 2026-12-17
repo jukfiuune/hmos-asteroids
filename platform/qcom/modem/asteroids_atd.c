@@ -677,37 +677,31 @@ static void BuildNothing(void)
 /* STATE_PATH, key=value lines (raw= the watch's answer lines, data= each call that is up: cid, APN, ^DHCP answer). */
 static void WriteState(int sim)
 {
-    /* Written only when it changed (a round without news leaves the file alone). */
-    static char *last;
-    static size_t lastSize;
-    char *text = NULL;
-    size_t size = 0;
-    FILE *f = open_memstream(&text, &size);
-    if (f == NULL)
-        return;
-    fprintf(f, "sim=%d\nimsi=%s\niccid=%s\nimei=%s\nname=%s\ncs=%s\nps=%s\n", sim, g_imsi, g_iccid, g_imeiValue,
-        g_opLong, g_lastCs, g_lastPs);
-    for (int i = 0; i < g_lineCount; i++)
+    /* Written only when it changed (a round without news leaves the file alone). Built in a plain buffer:
+     * open_memstream in the OHOS static libc returns -9 from fclose and an empty buffer (2026-12-17). */
+    static char text[8192], last[8192];
+    static int lastLen = -1;
+    int n = snprintf(text, sizeof(text), "sim=%d\nimsi=%s\niccid=%s\nimei=%s\nname=%s\ncs=%s\nps=%s\n", sim, g_imsi,
+        g_iccid, g_imeiValue, g_opLong, g_lastCs, g_lastPs);
+    for (int i = 0; i < g_lineCount && n < (int)sizeof(text); i++)
         if (g_lines[i][0] == '+' || g_lines[i][0] == '$')
-            fprintf(f, "raw=%s\n", g_lines[i]);
-    for (int i = 0; i < DATA_CALLS; i++)
+            n += snprintf(text + n, sizeof(text) - n, "raw=%s\n", g_lines[i]);
+    for (int i = 0; i < DATA_CALLS && n < (int)sizeof(text); i++)
         if (g_calls[i].pid > 0 && g_calls[i].up)
-            fprintf(f, "data=%d,%s,%s\n", g_calls[i].cid, g_ctxApn[g_calls[i].cid], g_calls[i].dhcp);
-    if (fclose(f) != 0 || (last != NULL && size == lastSize && !memcmp(text, last, size))) {
-        free(text);
+            n += snprintf(text + n, sizeof(text) - n, "data=%d,%s,%s\n", g_calls[i].cid, g_ctxApn[g_calls[i].cid],
+                g_calls[i].dhcp);
+    if (n < 0 || n >= (int)sizeof(text) || (n == lastLen && !memcmp(text, last, n)))
         return;
-    }
-    free(last);
-    last = text;
-    lastSize = size;
     char tmp[sizeof(STATE_PATH) + 4];
     snprintf(tmp, sizeof(tmp), "%s.new", STATE_PATH);
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
     if (fd < 0)
         return;
-    ssize_t w = write(fd, text, size);
-    if (close(fd) == 0 && w == (ssize_t)size)
-        rename(tmp, STATE_PATH);
+    ssize_t w = write(fd, text, n);
+    if (close(fd) == 0 && w == n && rename(tmp, STATE_PATH) == 0) {
+        memcpy(last, text, n);
+        lastLen = n;
+    }
 }
 
 static void BuildWatch(void)
