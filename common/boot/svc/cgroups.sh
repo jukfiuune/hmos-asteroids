@@ -36,20 +36,40 @@ for t in 1 $S; do
             { mkdir -p ${h#*:} && mount -t cgroup -o ${h%%:*} none ${h#*:}; }" || log "mount ${h#*:} in $t's namespace failed"
     done
 done
-n=0; failed=0
+n=0; failed=0; same=0; : > /tmp/cgroup-failed; rm -f /tmp/cgroup-unexpected
 while read -r op a b c; do
     case $op in
     mkdir) nsenter -t 1 -m /system/bin/mkdir -p "$a" ;;
     write) nsenter -t 1 -m /system/bin/sh -c "PATH=/system/bin; echo '$b' > '$a'" 2>/dev/null ;;  # Kirin-only nodes just fail
     chown) nsenter -t 1 -m /system/bin/chown "$a:$b" "$c" 2>/dev/null ;;
     chmod) nsenter -t 1 -m /system/bin/chmod "$a" "$b" 2>/dev/null ;;
-    esac || failed=$((failed + 1))
+    esac || {
+        # A refused write that left the wanted value (the root cpuset refuses even an identical value) is not a failure.
+        if [ $op = write ] && [ "$(nsenter -t 1 -m /system/bin/cat "$a" 2>/dev/null)" = "$b" ]; then same=$((same + 1))
+        else failed=$((failed + 1)); echo "$op $a $b $c" >> /tmp/cgroup-failed; fi; }
     n=$((n + 1))
 done < /tmp/cgroup-cmds
+# Failures by class. Expected: nodes only Huawei's kernel has (2026-12-17: cgroup_id 24, cpu.boost 28,
+# cpu.timer_slack_* 39, cpu.top_task 2, load.smartio_group 1 = 94 of the 96 then counted; one more was a
+# refused write whose value was already there). Anything else is listed in full: e.g. a
+# cpuset.cpus value refused because a CPU was offline at that moment (key-background 0-4 stayed 0-3 on 2026-12-17).
+classes=$(awk '{ p = ($1 == "chown") ? $4 : ($1 == "chmod") ? $3 : $2; n = p; sub(/.*\//, "", n)
+    if (n ~ /^(cgroup_id|cpu\.boost|cpu\.timer_slack_.*|cpu\.top_task|load\.smartio_group)$/) { sub(/timer_slack_.*/, "timer_slack_*", n); c[n]++ }
+    else print "UNEXPECTED: " $0 > "/tmp/cgroup-unexpected" }
+    END { for (k in c) printf "%s %d ", k, c[k] }' /tmp/cgroup-failed)
+[ -s /tmp/cgroup-unexpected ] && while read -r l; do log "$l"; done < /tmp/cgroup-unexpected
+# Read back what the cpusets ended up with: a refused write leaves the group on other CPUs without saying so.
+cpus=$(grep '^write /dev/cpuset/[^ ]*/cpuset.cpus ' /tmp/cgroup-cmds | while read -r op path want; do
+    have=$(nsenter -t 1 -m /system/bin/cat "$path" 2>/dev/null)
+    [ "$have" = "$want" ] || { g=${path%/cpuset.cpus}; echo "${g##*/} ${have:-?} (wanted $want)"; }
+done | tr '\n' ';')
 # Replayed/total per verb; failures are nodes this kernel lacks (cpu.boost, cpu.timer_slack_*, Kirin's devfreq).
-log "init.sched.cfg: $n commands replayed for cpuset/cpuctl ($(cat /tmp/cgroup-counts)); $failed failed;" \
+log "init.sched.cfg: $n commands replayed for cpuset/cpuctl ($(cat /tmp/cgroup-counts)); $same refused but already set;" \
+    "$failed failed:" \
+    "expected (Huawei-only nodes) ${classes:-none}, unexpected $(wc -l < /tmp/cgroup-unexpected 2>/dev/null || echo 0);" \
     "$(nsenter -t 1 -m /system/bin/find /dev/cpuset -mindepth 1 -maxdepth 1 -type d | wc -l) cpuset groups;" \
     "top-app tasks owner $(nsenter -t 1 -m /system/bin/stat -c %U /dev/cpuset/top-app/tasks)"
+[ -n "$cpus" ] && log "UNEXPECTED: cpuset.cpus not as written: $cpus"
 # The scheduler opened the old plain files at start: a new one opens the groups (init restarts it).
 p=$(ps -ef | grep "[r]esource_schedule_service" | awk '{print $1}' | head -1)
 [ -n "$p" ] && kill $p && log "resource_schedule_service restarted"
