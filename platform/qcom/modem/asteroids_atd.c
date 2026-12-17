@@ -1801,6 +1801,13 @@ static void QmiInput(void)
     } else if (pkt.type == QRTR_TYPE_NEW_SERVER && pkt.service == WMS_SERVICE) {
         /* New MT message indicator on; then what is stored already. */
         static const unsigned char report[] = { 0x10, 1, 0, 1 };
+        g_wmsNode = pkt.node;
+        g_wmsPort = pkt.port;
+        g_wmsUp = 1;
+        g_wmsQueued = g_wmsKnownCount = 0;
+        g_wmsReading = g_wmsReady = -1;
+        Log("sms: WMS at %u:%u", g_wmsNode, g_wmsPort);
+        WmsSend(WMS_EVENT_REPORT, report, sizeof(report));
         WmsList();
     } else if (pkt.type == QRTR_TYPE_DEL_SERVER && pkt.service == WMS_SERVICE) {
         g_wmsUp = 0;
