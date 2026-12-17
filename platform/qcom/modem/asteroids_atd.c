@@ -10,7 +10,7 @@
  * parses, with LTE's packet registration (+CEREG) as +CGREG and 27.007 access technologies as the library's; signal
  * strength comes from Qualcomm's $QCRSRP?/$QCRSRQ? and +CSQ, as the modem refuses +CESQ.
  *
- * Reports to the library come from a status watch on slot 1 (see WATCH_MS): SIM state as ^SIMST, registration as
+ * Reports to the library come from a status watch on slot 1 (see SAFETY_WATCH_MS): SIM state as ^SIMST, registration as
  * +CREG/+CGREG, signal as ^HCSQ, voice calls as ^CCALLSTATE, each on a change; the modem's QMI voice call events start
  * a round at once (see VOICE_SERVICE). The modem's $QCSIMSTAT reports also become ^SIMST. +CLCC answers lose the
  * modem's data bearers, ATH becomes +CHUP, and releasing a ringing call (+CHLD=1x) becomes a rejection. Incoming SMS are fetched from
@@ -97,12 +97,27 @@ static int g_queryIndex, g_queryCount;
 static char g_lines[MAX_LINES][512]; /* an SMS PDU line is up to ~380 hex digits */
 static int g_lineCount;
 static void (*g_build)(void);
-/* The status watch on slot 1: every WATCH_MS while idle the proxy queries the modem itself and sends the library the
+/* The status watch on slot 1: in each round the proxy queries the modem itself and sends the library the
  * reports it knows, on a change only. The modem's own reports don't cover it: it has no ^SIMST, reports LTE's packet
  * registration only in +CEREG, sends no signal reports, and a card reset (the modem does one after activating a SIM,
- * as it loads the carrier's configuration) clears its report settings. */
-#define WATCH_MS 5000
+ * as it loads the carrier's configuration) clears its report settings. The modem's QMI indications (voice, SMS,
+ * network, SIM) start a round when something changed; the timer is a safety net behind them (SAFETY_WATCH_MS) while
+ * telephony wants signal or network reports and off when it wants neither (see g_filter); during a call it is
+ * CALL_WATCH_MS. */
+#define SAFETY_WATCH_MS 60000
 #define CALL_WATCH_MS 1000
+#define NEVER (1LL << 62)
+/* Telephony's notification filter, from the library as AT^ASTFILTER=<filter> (core_service's DeviceStateHandler,
+ * set on screen, charging and power-save changes): bit 0 signal strength, bit 1 network state. -1 until told: as if
+ * both were wanted. */
+#define FILTER_SIGNAL 1
+#define FILTER_NETWORK 2
+static int g_filter = -1;
+static int WatchWanted(void)
+{
+    return g_filter < 0 || (g_filter & (FILTER_SIGNAL | FILTER_NETWORK)) != 0;
+}
+
 static int g_watch; /* the internal query in flight is the watch's: nothing goes to the library but its reports */
 static long long g_nextWatch;
 static int g_lastSim = -1, g_lastLevel = -1;
@@ -209,7 +224,7 @@ static int g_wantImsi, g_wantIccid;
 static char g_lastCalls[128];
 static int g_lastCallId;
 /* The modem sends no unsolicited codes on any AT channel (at_mdm0, smd7, smd11: silent through incoming calls,
- * 2026-12-16), so without help an incoming call waited for the next idle watch round, up to WATCH_MS. Its voice service
+ * 2026-12-16), so without help an incoming call waited for the next idle watch round, up to 5 s. Its voice service
  * (QMI service 9 over QRTR) does report every call state change at once (ALL_CALL_STATUS_IND): the proxy registers
  * for those (a per-client setting, nothing global) and runs the watch round on each one. */
 #define VOICE_SERVICE 9
@@ -237,6 +252,14 @@ static int g_nasUp;
 #define QMI_SUMMARY_MS (15 * 60 * 1000)
 static int g_evVoice, g_evWms, g_evNas, g_evSig, g_watchRounds;
 static long long g_nextSummary;
+static void NasIndications(int on);
+/* The SIM's state from the modem's card service (UIM, QMI service 11): its card status indication starts a round,
+ * which reads +CPIN? as before. asteroids_uim, the card's activator, is another client of the same service. */
+#define UIM_SERVICE 11
+#define UIM_REGISTER_EVENTS 0x2e
+#define UIM_STATUS_CHANGE_IND 0x32
+static unsigned int g_uimNode, g_uimPort;
+static int g_uimUp, g_evSim;
 /* Mobile data: the library speaks Balong's NDIS commands. Its contexts (AT+CGDCONT, with AT^AUTHDATA's credentials)
  * are kept here, away from the modem's own (LTE attach, IMS); AT^NDISDUP=<cid>,1 runs asteroids_data on the
  * context's APN and IP type, which brings up the call's rmnet_data interface and prints the network's settings;
@@ -653,16 +676,14 @@ static void BuildNothing(void)
 /* STATE_PATH, key=value lines (raw= the watch's answer lines, data= each call that is up: cid, APN, ^DHCP answer). */
 static void WriteState(int sim)
 {
-    char tmp[sizeof(STATE_PATH) + 4];
-    snprintf(tmp, sizeof(tmp), "%s.new", STATE_PATH);
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    if (fd < 0)
+    /* Written only when it changed (a round without news leaves the file alone). */
+    static char *last;
+    static size_t lastSize;
+    char *text = NULL;
+    size_t size = 0;
+    FILE *f = open_memstream(&text, &size);
+    if (f == NULL)
         return;
-    FILE *f = fdopen(fd, "w");
-    if (f == NULL) {
-        close(fd);
-        return;
-    }
     fprintf(f, "sim=%d\nimsi=%s\niccid=%s\nimei=%s\nname=%s\ncs=%s\nps=%s\n", sim, g_imsi, g_iccid, g_imeiValue,
         g_opLong, g_lastCs, g_lastPs);
     for (int i = 0; i < g_lineCount; i++)
@@ -671,7 +692,20 @@ static void WriteState(int sim)
     for (int i = 0; i < DATA_CALLS; i++)
         if (g_calls[i].pid > 0 && g_calls[i].up)
             fprintf(f, "data=%d,%s,%s\n", g_calls[i].cid, g_ctxApn[g_calls[i].cid], g_calls[i].dhcp);
-    if (fclose(f) == 0)
+    if (fclose(f) != 0 || (last != NULL && size == lastSize && !memcmp(text, last, size))) {
+        free(text);
+        return;
+    }
+    free(last);
+    last = text;
+    lastSize = size;
+    char tmp[sizeof(STATE_PATH) + 4];
+    snprintf(tmp, sizeof(tmp), "%s.new", STATE_PATH);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return;
+    ssize_t w = write(fd, text, size);
+    if (close(fd) == 0 && w == (ssize_t)size)
         rename(tmp, STATE_PATH);
 }
 
@@ -1075,6 +1109,22 @@ static void HandleCommand(const char *line)
         g_libraryUp = 1;
         g_lastSim = g_lastLevel = -1;
         g_lastCs[0] = g_lastPs[0] = g_lastRat[0] = g_lastCalls[0] = '\0';
+        g_nextWatch = 0;
+    }
+    /* Telephony's notification filter (see g_filter): the proxy's own, not the modem's. */
+    if (port == 0 && !strncmp(up, "AT^ASTFILTER=", 13)) {
+        int was = WatchWanted();
+        g_filter = atoi(up + 13);
+        Log("filter: %d (signal %s, network %s)", g_filter, g_filter & FILTER_SIGNAL ? "on" : "off",
+            g_filter & FILTER_NETWORK ? "on" : "off");
+        if (WatchWanted() != was)
+            NasIndications(WatchWanted());
+        if (WatchWanted() && !was)
+            g_nextWatch = 0; /* the library hears what changed meanwhile */
+        else if (!WatchWanted() && g_lastCalls[0] == '\0')
+            g_nextWatch = NEVER;
+        ToClient("OK");
+        return;
     }
     /* Call control: the watch looks at the call list right after it. */
     if (up[0] == 'A' && up[1] == 'T' && (up[2] == 'D' || up[2] == 'A' || up[2] == 'H' || !strncmp(up, "AT+CHLD", 7) ||
@@ -1497,7 +1547,8 @@ static void QmiOpen(void)
 {
     g_qrtr = qrtr_open(0);
     if (g_qrtr < 0 || qrtr_new_lookup(g_qrtr, VOICE_SERVICE, 0, 0) < 0 ||
-        qrtr_new_lookup(g_qrtr, WMS_SERVICE, 0, 0) < 0 || qrtr_new_lookup(g_qrtr, NAS_SERVICE, 0, 0) < 0) {
+        qrtr_new_lookup(g_qrtr, WMS_SERVICE, 0, 0) < 0 || qrtr_new_lookup(g_qrtr, NAS_SERVICE, 0, 0) < 0 ||
+        qrtr_new_lookup(g_qrtr, UIM_SERVICE, 0, 0) < 0) {
         Log("qmi: no QRTR socket (%s); calls, SMS and network only through the watch", strerror(errno));
         if (g_qrtr >= 0)
             close(g_qrtr);
@@ -1551,12 +1602,22 @@ static void WmsSend(unsigned int mid, const unsigned char *tlvs, unsigned int le
     QmiSend(g_wmsNode, g_wmsPort, mid, tlvs, len);
 }
 
-/* NAS indications on (system info 0x18, signal info 0x19, PLMN name 0x1E; serving system is on by default) and the
- * signal thresholds: RSSI (GSM, WCDMA) and LTE RSRP at core_service's 5-bar edges (GSM -109 -103 -97 -91 -85, WCDMA
- * -112 -105 -99 -93 -87, LTE -120 -115 -110 -105 -97 dBm). Both per client. */
+/* NAS indications (serving system 0x13, system info 0x18, signal info 0x19, PLMN name 0x1E), on while telephony
+ * wants signal or network reports, off otherwise: then the modem doesn't wake the AP for them at all. Per client. */
+static void NasIndications(int on)
+{
+    unsigned char reg[] = { 0x13, 1, 0, 1, 0x18, 1, 0, 1, 0x19, 1, 0, 1, 0x1e, 1, 0, 1 };
+    if (!g_nasUp)
+        return;
+    for (unsigned int i = 3; i < sizeof(reg); i += 4)
+        reg[i] = on != 0;
+    QmiSend(g_nasNode, g_nasPort, NAS_REGISTER_INDICATIONS, reg, sizeof(reg));
+}
+
+/* The signal thresholds: RSSI (GSM, WCDMA) and LTE RSRP at core_service's 5-bar edges (GSM -109 -103 -97 -91 -85,
+ * WCDMA -112 -105 -99 -93 -87, LTE -120 -115 -110 -105 -97 dBm). Per client. */
 static void NasRegister(void)
 {
-    static const unsigned char reg[] = { 0x13, 1, 0, 1, 0x18, 1, 0, 1, 0x19, 1, 0, 1, 0x1e, 1, 0, 1 };
     static const signed char rssi[] = { -112, -109, -105, -103, -99, -97, -93, -91, -87, -85 };
     static const short rsrp[] = { -120, -115, -110, -105, -97 };
     unsigned char t[64];
@@ -1575,7 +1636,7 @@ static void NasRegister(void)
         t[n++] = (unsigned short)rsrp[i] & 0xff;
         t[n++] = (unsigned short)rsrp[i] >> 8;
     }
-    QmiSend(g_nasNode, g_nasPort, NAS_REGISTER_INDICATIONS, reg, sizeof(reg));
+    NasIndications(WatchWanted());
     QmiSend(g_nasNode, g_nasPort, NAS_CONFIG_SIG_INFO, t, n);
 }
 
@@ -1589,7 +1650,9 @@ static void WatchSoon(long long delay)
 static void NasMessage(const unsigned char *d, size_t n)
 {
     unsigned int mid = d[3] | d[4] << 8;
-    if (d[0] == QMI_INDICATION) {
+    if (d[0] == QMI_INDICATION && !WatchWanted()) {
+        return; /* in flight when the filter changed */
+    } else if (d[0] == QMI_INDICATION) {
         if (mid == NAS_SIG_INFO_IND) {
             g_evSig++;
             g_lastLevel = -1; /* a bar edge was crossed: report even a small change */
@@ -1600,7 +1663,7 @@ static void NasMessage(const unsigned char *d, size_t n)
         }
     } else if (d[0] == QMI_RESPONSE && (mid == NAS_REGISTER_INDICATIONS || mid == NAS_CONFIG_SIG_INFO)) {
         Log("nas: %s %s", mid == NAS_REGISTER_INDICATIONS ? "indications" : "signal thresholds",
-            QmiOk(d, n) ? "on" : "refused");
+            !QmiOk(d, n) ? "refused" : mid == NAS_REGISTER_INDICATIONS && !WatchWanted() ? "off" : "on");
     }
 }
 
@@ -1687,7 +1750,27 @@ static void QmiInput(void)
     ssize_t n = recvfrom(g_qrtr, buf, sizeof(buf), 0, (struct sockaddr *)&sq, &sl);
     if (n <= 0 || qrtr_decode(&pkt, buf, (size_t)n, &sq) < 0)
         return;
-    if (pkt.type == QRTR_TYPE_NEW_SERVER && pkt.service == NAS_SERVICE) {
+    if (pkt.type == QRTR_TYPE_NEW_SERVER && pkt.service == UIM_SERVICE) {
+        static const unsigned char mask[] = { 0x01, 4, 0, 1, 0, 0, 0 }; /* card status */
+        g_uimNode = pkt.node;
+        g_uimPort = pkt.port;
+        g_uimUp = 1;
+        Log("uim: at %u:%u", g_uimNode, g_uimPort);
+        QmiSend(g_uimNode, g_uimPort, UIM_REGISTER_EVENTS, mask, sizeof(mask));
+    } else if (pkt.type == QRTR_TYPE_DEL_SERVER && pkt.service == UIM_SERVICE) {
+        g_uimUp = 0;
+        Log("uim: gone");
+    } else if (pkt.type == QRTR_TYPE_DATA && g_uimUp && pkt.node == g_uimNode && pkt.port == g_uimPort &&
+        pkt.data_len >= 7) {
+        const unsigned char *d = pkt.data;
+        unsigned int mid = d[3] | d[4] << 8;
+        if (d[0] == QMI_INDICATION && mid == UIM_STATUS_CHANGE_IND) {
+            g_evSim++;
+            WatchSoon(0);
+        } else if (d[0] == QMI_RESPONSE && mid == UIM_REGISTER_EVENTS) {
+            Log("uim: card events %s", QmiOk(d, pkt.data_len) ? "on" : "refused");
+        }
+    } else if (pkt.type == QRTR_TYPE_NEW_SERVER && pkt.service == NAS_SERVICE) {
         g_nasNode = pkt.node;
         g_nasPort = pkt.port;
         g_nasUp = 1;
@@ -1782,9 +1865,12 @@ int main(int argc, char **argv)
         for (int i = 0; i < DATA_CALLS; i++)
             fds[1 + SLOTS + i] = (struct pollfd){ g_calls[i].fd, POLLIN, 0 };
         fds[1 + SLOTS + DATA_CALLS] = (struct pollfd){ g_qrtr, POLLIN, 0 };
-        long long untilWatch = g_nextWatch - NowMs();
-        int timeout = down ? 1000 : g_state != IDLE ? 500 : untilWatch < 0 ? 0 : untilWatch > WATCH_MS ? WATCH_MS :
-            (int)untilWatch;
+        /* Asleep until the next round, the summary line or an unacknowledged message's deadline. */
+        long long now = NowMs(), wake = g_nextWatch < g_nextSummary ? g_nextWatch : g_nextSummary;
+        if (g_smsIndex >= 0 && g_smsDeadline < wake)
+            wake = g_smsDeadline;
+        long long until = wake - now;
+        int timeout = down ? 1000 : g_state != IDLE ? 500 : until < 0 ? 0 : until > 3600000 ? 3600000 : (int)until;
         /* A message read from WMS goes to the library at the first idle moment, not after the next timeout. */
         if (g_wmsReady >= 0 && g_smsIndex < 0 && g_libraryUp && g_state == IDLE && g_queueHead == g_queueTail &&
             g_pduPort < 0 && g_ports[0].fd >= 0 && g_ports[0].bound)
@@ -1858,7 +1944,8 @@ int main(int argc, char **argv)
         }
         if (g_state == IDLE && g_queueHead == g_queueTail && g_pduPort < 0 && g_ports[0].fd >= 0 &&
             g_ports[0].bound && NowMs() >= g_nextWatch) {
-            g_nextWatch = NowMs() + (g_lastCalls[0] != '\0' ? CALL_WATCH_MS : WATCH_MS);
+            g_nextWatch = g_lastCalls[0] != '\0' ? NowMs() + CALL_WATCH_MS : WatchWanted() ? NowMs() + SAFETY_WATCH_MS :
+                NEVER;
             g_watch = 1;
             g_watchRounds++;
             StartInternal(0, BuildWatch, 10, "AT+CPIN?", "AT+CREG?", "AT+CGREG?", "AT+CEREG?", "AT+COPS?",
@@ -1872,9 +1959,9 @@ int main(int argc, char **argv)
         }
         if (NowMs() >= g_nextSummary) {
             if (g_nextSummary != 0)
-                Log("qmi: in %d min: watch rounds %d, events voice %d, sms %d, network %d, signal %d",
-                    QMI_SUMMARY_MS / 60000, g_watchRounds, g_evVoice, g_evWms, g_evNas, g_evSig);
-            g_watchRounds = g_evVoice = g_evWms = g_evNas = g_evSig = 0;
+                Log("qmi: in %d min: watch rounds %d, events voice %d, sms %d, network %d, signal %d, sim %d; filter %d",
+                    QMI_SUMMARY_MS / 60000, g_watchRounds, g_evVoice, g_evWms, g_evNas, g_evSig, g_evSim, g_filter);
+            g_watchRounds = g_evVoice = g_evWms = g_evNas = g_evSig = g_evSim = 0;
             g_nextSummary = NowMs() + QMI_SUMMARY_MS;
         }
         if (n <= 0)

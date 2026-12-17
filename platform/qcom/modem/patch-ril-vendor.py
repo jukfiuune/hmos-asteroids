@@ -17,6 +17,9 @@ from source for two things it lacks:
     size.
   - The IMSI: reported with length 0, which the donor's libhril takes for no answer. Telephony had no IMSI, so no
     MCC/MNC, no operator key and none of the carrier's APNs, and never started a data call.
+  - Telephony's notification filter (notification_filter): which reports it wants (signal, network state), by
+    screen and charging state. The library dropped it; it now goes to asteroids_atd as AT^ASTFILTER=<filter>, which
+    stops its timer and the modem's network and signal indications while nobody wants them.
   - A removed SIM (sim_absent): the "SIM not inserted" error never became the not-inserted state.
   - Slot 2's radio power (radio_slot2): only recorded; the modem's radio is slot 1's to set.
   - Data calls through asteroids_atd (see data_routes and data_free_cid below): several at once, each on its own
@@ -469,3 +472,26 @@ def radio_slot2(s):
 
 
 edit("at_modem.c", radio_slot2)
+
+
+def notification_filter(s):
+    # core_service's DeviceStateHandler sets the filter on each screen, charging, power-save and Wi-Fi change:
+    # signal strength (1) while the screen is on or the phone charges, network state (2) and the rest unless both are
+    # off. asteroids_atd decides from it when to look at the modem (see its g_filter).
+    if "AT^ASTFILTER=" in s:
+        return s
+    old = """    TELEPHONY_LOGD("ReqSetNotificationFilter success");"""
+    new = """    if (requestInfo->slotId == 0) {
+        char cmd[MAX_CMD_LENGTH] = {0};
+        ResponseInfo *pResponse = NULL;
+        if (GenerateCommand(cmd, MAX_CMD_LENGTH, "AT^ASTFILTER=%d", *newFilter) >= 0) {
+            SendCommandLock(cmd, NULL, 0, &pResponse);
+            FreeResponseInfo(pResponse);
+        }
+    }
+""" + old
+    assert s.count(old) == 1
+    return s.replace(old, new, 1)
+
+
+edit("at_network.c", notification_filter)
