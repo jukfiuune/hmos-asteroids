@@ -17,8 +17,12 @@ while sleep 15; do
     # name old-pid new-pid, for services whose pid changed or went
     awk 'NR == FNR { n[$1] = $2; next } { print $1, $2, ($1 in n) ? n[$1] : "-" }' $S/new $S/old | while read -r name old new; do
         [ "$old" = "$new" ] && continue
-        # A vanished pid is often an on-demand service unloading when idle; a new pid is a restart.
-        if [ "$new" = - ] || [ "$new" = 0 ]; then log "service $name exited (pid $old)"
+        # A vanished pid is often an on-demand service unloading when idle, a pid from 0 a start; a pid that changed
+        # is a restart, expected when one of our scripts asked for it (/dev/asteroids-expect-restart.<name>).
+        if [ "$new" = - ] || [ "$new" = 0 ]; then log "service $name stopped (pid $old gone)"
+        elif [ "$old" = 0 ]; then log "service $name started (pid $new)"
+        elif [ -e /dev/asteroids-expect-restart.$name ]; then
+            rm -f /dev/asteroids-expect-restart.$name; log "service $name restarted as asked (pid $old -> $new)"
         else log "service $name restarted (pid $old -> $new)"; fi
     done
     mv $S/new $S/old

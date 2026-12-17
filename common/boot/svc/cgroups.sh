@@ -72,4 +72,5 @@ log "init.sched.cfg: $n commands replayed for cpuset/cpuctl ($(cat /tmp/cgroup-c
 [ -n "$cpus" ] && log "UNEXPECTED: cpuset.cpus not as written: $cpus"
 # The scheduler opened the old plain files at start: a new one opens the groups (init restarts it).
 p=$(ps -ef | grep "[r]esource_schedule_service" | awk '{print $1}' | head -1)
-[ -n "$p" ] && kill $p && log "resource_schedule_service restarted"
+# svc/service-watch.sh logs this restart as expected, not as a crash.
+[ -n "$p" ] && : > /dev/asteroids-expect-restart.resource_schedule_service && kill $p && log "resource_schedule_service restarted"

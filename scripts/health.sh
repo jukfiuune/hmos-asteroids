@@ -67,7 +67,7 @@ else
 fi
 # Service exits and crashes since boot, as svc/service-watch.sh logged them (restarts by service, crashes by
 # process and signal).
-r=$(grep "service-watch: service .* restarted" $T/asteroids-boot.log | awk "{print \$4}" | sort | uniq -c | tr -s " \n" " ")
+r=$(grep "service-watch: service .* restarted (pid" $T/asteroids-boot.log | awk "{print \$4}" | sort | uniq -c | tr -s " \n" " ")
 [ -z "$r" ] && ok "no service restarts" || bad "service restarts: $r"
 c=$(grep "service-watch: crash: " $T/asteroids-boot.log | cut -d" " -f4-5 | sort | uniq -c | tr -s " \n" " ")
 [ -z "$c" ] || bad "crashes logged: $c"
