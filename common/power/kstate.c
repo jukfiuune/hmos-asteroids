@@ -232,7 +232,12 @@ static void input(struct sk_buff *skb)
 
 static int __init kstate_init(void)
 {
-	struct netlink_kernel_cfg cfg = { .input = input };
+	/*
+	 * lowpower_manager (in resource_schedule_service, mask 80: binder calls into the frozen container) binds its socket
+	 * to multicast group 1, which an unprivileged process may only do with NL_CFG_F_NONROOT_RECV; without it the bind
+	 * failed (EPERM) and it logged "netlink channel is not init" at every action. Nothing is multicast here.
+	 */
+	struct netlink_kernel_cfg cfg = { .input = input, .groups = 1, .flags = NL_CFG_F_NONROOT_RECV };
 	int ret;
 
 	nl = netlink_kernel_create(&init_net, KSTATE_UNIT, &cfg);
