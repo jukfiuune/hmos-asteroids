@@ -44,7 +44,7 @@ HarmonyOS's `/data`, nothing else: M1 mounts it at `/data` and binds it into the
 `/data/asteroids/`: `android/` (the Android helpers' `/data`: the Bluetooth address, the sensor registry copy, audio),
 `modem/` (the modem's read-write files, tqftpserv), `clock-offset`, and the switches `hold` (M1 waits for
 `/tmp/m1-go` before the handoff), `blackbox` (start common/boot/blackbox.sh, logs in `blackbox/`), `no-capture` (no panel
-captures), `sharefs` (load sharefs.ko for /mnt/share, [hmdfs-plan.md](hmdfs-plan.md) stage 1; off by default) and
+captures), `no-sharefs` (don't load sharefs.ko, [hmdfs-plan.md](hmdfs-plan.md) stage 1) and
 `m2-test.sh` (sourced by prep.sh). All of it is made again when missing.
 
 A blank userdata (its first 8 KiB zeros and no filesystem found, as after `fastboot erase userdata`) is formatted
