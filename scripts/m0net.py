@@ -54,14 +54,20 @@ def put(local, remote):
     sh("rm -f '%s'; (nc -l %s-p 2324 > '%s') </dev/null >/dev/null 2>&1 &" % (remote, BIND, remote), 10)
     time.sleep(0.5)
     s = connect(2324, 60)
+    s.settimeout(None)  # a slow link (the phone forwarded over USB/IP) may take minutes; the hash decides, not a timer
     s.sendall(data)
     s.shutdown(socket.SHUT_WR)
     s.recv(1)
     s.close()
     time.sleep(0.3)
     want = hashlib.sha256(data).hexdigest()
+    # On a slow link the tail is still arriving when the socket closes here: wait for the size before hashing.
+    for _ in range(600):
+        if sh("stat -c %%s '%s' 2>/dev/null" % remote).strip().split("\n")[-1] == str(len(data)):
+            break
+        time.sleep(0.5)
     # Synced before the check: HarmonyOS's reboot doesn't flush, and an unsynced bundle came back empty after one.
-    got = sh("sync; sha256sum '%s'" % remote).split(" ")[0].strip()
+    got = sh("sync; sha256sum '%s'" % remote, 300).split(" ")[0].strip()
     if got != want:
         sys.exit("m0net: sha256 mismatch on the phone: %s, expected %s" % (got, want))
     print("%s -> %s (%d bytes, sha256 ok)" % (local, remote, len(data)))
