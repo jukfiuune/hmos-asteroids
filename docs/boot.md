@@ -105,7 +105,8 @@ capabilities):
 | asteroids_android | post-fs-data | mounts the Android root, sets asteroids.android.ready |
 | asteroids_adsprpcd, _pal, _sscrpcd, _bt_bridge, _richtap | asteroids.android.ready=true | the Android daemons and sheng's servers; they set asteroids.audio/sensors/bluetooth.start for asteroids-desktop.cfg |
 | asteroids_cgroups | bootevent.samgr.ready=true | the scheduling cgroups ([performance.md](performance.md)) |
-| asteroids_booted | bootevent.boot.completed=true | CPU tuning, Wi-Fi wake, video nodes, user Docs, display wake, capture loop, slot success |
+| asteroids_bootevents | init.sceneboard.finish=true | waits for init's own `bootevent.boot.completed` (set once every boot event in `/asteroids/etc/bootevents.txt` reported) and logs when it came; after 120 s logs the missing events and starts asteroids_booted without it (the flag is never set by hand) |
+| asteroids_booted | bootevent.boot.completed=true (or asteroids_bootevents) | CPU tuning, Wi-Fi wake, video nodes, user Docs, display check (wake only as a logged fallback), capture loop, slot success |
 | asteroids_capture | started by booted.sh | panel captures |
 
 Their log lines go to the kernel log and `/data/local/tmp/asteroids-boot.log`; prep.sh also saves the kernel log at the
@@ -151,3 +152,14 @@ The PMIC RTC (rtc-pm8xxx) can't be set from Linux and reads ~1970. `common/boot/
 the asteroids_clock service keeps (now - RTC) in `/data/asteroids/clock-offset`, prep.sh adds it back before the handoff (checked:
 the root's first mounts carry the right time 9 s into boot). Network time then syncs over Wi-Fi; the zone is the
 donor's Asia/Shanghai.
+
+## Boot completed (2026-12-17)
+
+HarmonyOS init sets `bootevent.boot.completed` once every installed service's `bootevents` have reported: 19 events
+(`build/asteroids/services.sh` lists them in `/asteroids/etc/bootevents.txt`). Until 2026-12-17 asteroids-desktop.cfg
+set the flag itself on `init.sceneboard.finish` and stopped the boot animation. On the boot measured that day 18 of the
+19 had reported: `bootevent.bootanimation.finished` never did, because the animation sets it only after its last frame
+(241 frames, about 11 s at the 21.6 fps it gets) and was stopped after 177; `lockscreen.ready` (51.1 s) and
+`launcher.ready` (57.1 s) came after the forced flag (46.2 s). Now nothing is forced: the animation plays out, sets
+`finished`, and exits when init's boot completed comes. svc/bootevents.sh logs the time, or the events still missing
+after 120 s; `scripts/health.sh` names any missing event and flags the display-wake fallback.

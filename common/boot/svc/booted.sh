@@ -1,4 +1,5 @@
-# Once the desktop is up (HarmonyOS init service asteroids_booted, once, on bootevent.boot.completed=true):
+# Once the desktop is up (HarmonyOS init service asteroids_booted, once, on bootevent.boot.completed=true, or from
+#   svc/bootevents.sh 120 s after SceneBoard finished if init never set it):
 #   - Android's CPU and memory-bus tuning (cpu-tuning.sh): WALT instead of the command line's performance governor.
 #   - Wake-on-WLAN triggers on the Wi-Fi device (wifi/wowlan.c): without them every suspend disconnects Wi-Fi, and
 #     the driver's teardown aborts the suspend.
@@ -10,16 +11,20 @@
 #     kernel lacks, leaving an empty directory (Files showed only the gallery), or makes nothing at all. Both get a bind
 #     of the real Docs, the paths made first when storage_daemon hasn't made them within 2 minutes. sharefs would also
 #     have limited each app to its own share; a bind shows all of Docs.
-#   - The panel on: the display wake asteroids-desktop.cfg sends with boot-completed can reach powermgr before
-#     powermgr has acted on boot-completed, which drops it, leaving the panel off. Woken again until the panel is on
-#     (the power-shell service, which has powermgr's permission; a root shell hasn't).
+#   - The panel on, if it isn't: the boot animation keeps it on until boot completed, so this should find it on.
+#     When it is off, it is woken through the power-shell service (powermgr's permission; a root shell hasn't),
+#     up to 10 times, and logged as a fallback: until 2026-12-17 a forced boot completed sent a wake powermgr
+#     dropped, and this loop was what turned the panel on.
 #   - The panel capture loop (capture.sh), unless /data/asteroids/no-capture exists.
 #   - A minute later, with SceneBoard still the same process, the running slot marked successful (slot_success), so
 #     the bootloader stops spending its retries. HarmonyOS init panics and reboots when SceneBoard keeps crashing, so a
 #     slot that gets this far boots.
 TAG=after-boot
 . /asteroids/boot/lib.sh
-log "desktop up"
+# Started by init on boot completed, or by svc/bootevents.sh when init never set it: whichever comes first runs.
+[ -e /dev/asteroids-booted ] && { log "already ran this boot"; exit 0; }
+: > /dev/asteroids-booted
+log "desktop up (boot completed: $(param get bootevent.boot.completed 2>/dev/null | tr -d " \n"))"
 sh /asteroids/boot/svc/cpu-tuning.sh
 (
     until_ 1200 [ -d /sys/class/ieee80211/phy0 ] && log "$(/asteroids/bin/wowlan 0)"
@@ -55,12 +60,15 @@ chmod 666 $VIDEO_NODES
     done
 ) &
 on() { grep -A1 '^plane\[' /sys/kernel/debug/dri/0/state | grep -q 'crtc=crtc'; }
-for i in 1 2 3 4 5 6 7 8 9 10; do
-    on && break
-    /system/bin/begetctl start_service asteroids_display_wake >/dev/null 2>&1
-    sleep 3
-done
-on && log "display on" || log "display still off"
+if on; then log "display on"
+else
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        /system/bin/begetctl start_service asteroids_display_wake >/dev/null 2>&1
+        sleep 3
+        on && break
+    done
+    on && log "display was off after boot completed; on after $i wake(s) (fallback)" || log "display still off after 10 wakes"
+fi
 [ -e /data/asteroids/no-capture ] || /system/bin/begetctl start_service asteroids_capture >/dev/null 2>&1
 scene=$(pidof com.ohos.sceneboard)
 sleep 60

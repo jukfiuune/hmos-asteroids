@@ -29,8 +29,10 @@ build() {
     python3 $REPO/build/make-services.py $DONOR/etc/init $R/init \
         ../../../../chip_prod/etc/init/hdf_devhost.cfg:composer_host,allocator_host,user_auth_host,pin_auth_host,wifi_host,wpa_host,hostapd_host,riladapter_host,location_host \
         >/dev/null
-    # Once SceneBoard is up: boot completed (powermgr ignores wake requests until then), the boot animation stopped,
-    # and the display woken through power-shell run as a service, which gets the native token a shell lacks.
+    # Ours: the jobs and services the desktop needs (the HDI publishers, audio and Bluetooth once their bridges are up,
+    # the display wake through power-shell run as a service, which gets the native token a shell lacks). Boot
+    # completed is HarmonyOS init's own: it sets bootevent.boot.completed once every service's "bootevents" have
+    # reported; asteroids-desktop.cfg only starts svc/bootevents.sh, which logs them (etc/bootevents.txt, below).
     install -m 644 $COMMON/init/asteroids-desktop.cfg $R/init/asteroids-desktop.cfg
     # Development aid, must not ship in a user image: asteroids_hsh runs /data/local/tmp/asteroids-hsh.sh as shell with
     # a native access token (APL system_core, ohos.permission.DUMP), which M1's root shell lacks: power-shell and
@@ -70,4 +72,17 @@ for cfg_name, service, preload in (("accountmgr.cfg", None, "libsheng_account_hm
             svc["env"] = [{"name": "LD_PRELOAD", "value": "/system/lib64/" + preload}]
     json.dump(cfg, open(path, "w"), indent=4)
 PY
+    # The boot events HarmonyOS init waits for before it sets bootevent.boot.completed: every "bootevents" entry of
+    # the installed services, one "<event> <service> <cfg>" per line, for svc/bootevents.sh and scripts/health.sh.
+    # Nothing here sets or removes one; an event whose service can't report is dealt with in that service's config.
+    mkdir -p $R/etc
+    python3 - $R/init > $R/etc/bootevents.txt <<'PY'
+import glob, json, os, sys
+for path in sorted(glob.glob(sys.argv[1] + "/*.cfg")):
+    for svc in json.load(open(path)).get("services", []):
+        events = svc.get("bootevents", [])
+        for event in [events] if isinstance(events, str) else events:
+            print(event, svc["name"], os.path.basename(path))
+PY
+    [ -s $R/etc/bootevents.txt ] || { echo "services: no bootevents found in init/" >&2; exit 1; }
 }

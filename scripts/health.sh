@@ -4,6 +4,7 @@
 #     their exits since boot are counted from the boot log)
 #   - HarmonyOS's services for audio, Bluetooth, sensors, vibration and the camera
 #   - audio: the PAL server's failed writes and the VDI's lost links and recoveries
+#   - boot completed (set by init itself) and any boot event still missing, the display-wake fallback
 #   - native crashes since boot, and anything a test left running (the camera test root)
 #   - cellular: asteroids_atd's QMI registrations, SIM, registration and modem-state (scripts/cellular-check.sh)
 # Each line starts with ok or a "!" for something to look at.
@@ -49,6 +50,20 @@ c=$(for f in /data/log/faultlog/temp/cppcrash-* /data/log/faultlog/faultlogger/c
         [ -f "$f" ] || continue; t=$(stat -c %Y "$f"); [ $((now - t)) -lt $up ] && basename "$f"; done | sort -u)
 [ -z "$c" ] && ok "no native crashes since boot" || bad "native crashes since boot, by process: $(for f in $c; do
     grep -h -o "\"PNAME\":\"[^\"]*\"" /data/log/faultlog/*/$f 2>/dev/null | head -1 | cut -d\" -f4; done | sort | uniq -c | tr -s " \n" " ")"
+# Boot completed: HarmonyOS init sets it once the boot events of every installed service (etc/bootevents.txt) reported.
+BL=/asteroids/etc/bootevents.txt
+bp() { chroot /hmos-root /system/bin/param get "$1" 2>/dev/null | tr -d " \n"; }
+if [ -f $BL ]; then
+    m=$(while read -r e s c; do [ "$(bp $e)" = true ] || echo "$e($s)"; done < $BL | tr "\n" " ")
+    if [ "$(bp bootevent.boot.completed)" = true ]; then
+        bt=$(bp ohos.boot.time.boot.completed); ok "boot completed at $((${bt:-0} / 1000000)) s, $(grep -c . $BL) boot events"
+    else bad "boot completed not set"; fi
+    [ -z "$m" ] || bad "boot events missing: $m"
+    grep -q "boot completed NOT set" $T/asteroids-boot.log && bad "$(grep "boot completed NOT set" $T/asteroids-boot.log | tail -1 | cut -d" " -f2-)"
+    grep -q "(fallback)\|display still off" $T/asteroids-boot.log && bad "display needed the wake fallback: $(grep "fallback\|display still off" $T/asteroids-boot.log | tail -1 | cut -d" " -f3-)"
+else
+    bad "no $BL (image older than the boot-events check)"
+fi
 grep -q " /camroot " /proc/mounts && bad "the camera test root is up (sh /data/local/tmp/camtest/camx-test.sh stop)" || ok "no test roots left up"
 pgrep -f powerlog-phone >/dev/null && echo "    (powerlog is running)"
 ' 40
