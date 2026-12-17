@@ -28,6 +28,7 @@ On the phone these merge again: the asteroids partition's `boot/` is the three l
 |---|---|---|
 | Boot chain, M1 init | works; cold boot to desktop alone | [boot.md](boot.md) |
 | Partitions, super, data | everything that boots in super; userdata is /data only and is formatted when blank (2026-11-15) | [storage.md](storage.md) |
+| sharefs, hmdfs | study only (2026-12-17): sharefs and hmdfs build as modules; plan in stages; /mnt/user and /mnt/data causes found | [hmdfs-plan.md](hmdfs-plan.md) |
 | Kernel, modules | NullDebris 6.6 with our changes | [kernel.md](kernel.md) |
 | Display | works, 120 Hz, direct scanout | [display.md](display.md) |
 | GPU (Vulkan, GLES) | works | [gpu.md](gpu.md) |

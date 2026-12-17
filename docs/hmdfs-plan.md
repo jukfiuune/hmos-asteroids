@@ -1,0 +1,270 @@
+# sharefs and hmdfs on the 6.6 kernel: feasibility and plan (2026-12-17)
+
+A study only: no kernel was built for the phone, nothing was deployed, and the phone was only read. What exists today
+is in [storage.md](storage.md), "Encryption and user storage" (the `distributed_file_property=false` switch and
+booted.sh's Docs binds).
+
+## Verdict
+
+| Filesystem, use | Verdict |
+|---|---|
+| sharefs at `/mnt/share/<id>` (per-app share dirs, `user_id=` only) | **Feasible as is**: OpenHarmony's code as a module, two one-line build fixes |
+| sharefs over Docs (`/mnt/user/<id>/currentUser/other`, `override_support_delete`) | **Not without implementing the override semantics ourselves**: the open code parses the option and ignores it, and its level-based permission model is wrong for Docs (below). About a 150-line patch to sharefs, our design |
+| sharefs on appdata (`sniffer,...`) | **Not without reimplementing `sniffer`**: an unknown Huawei option that the open code rejects (EINVAL). Not needed: storage_daemon tolerates the failure |
+| hmdfs, local (single-device) mode | **Feasible with listed patches**: four build fixes, one unexported symbol avoided, and the Huawei mount option `no_delete_name=` added. Without that last one the account mount fails, and with `distributed_file_property=true` the user's storage then doesn't mount at all |
+| hmdfs, cross-device mode | Not needed here (no peer devices); untested; the donor also uses an ioctl the open code lacks |
+
+Two findings outside the kernel matter more for Files and the Android container than either filesystem. They
+need no kernel change (section 3): storage_daemon's `PrepareAppdataDir` never runs after the first boot, and init's
+`/mnt` has no `/mnt/data`.
+
+## 1. Source and build
+
+**Where.** `~/harmony-build/ref/ohos-kernel-6.6`: gitee `openharmony/kernel_linux_6.6`, commit `05abe5cb2815`
+(2025-09-04, "6.0 Release" branch, shallow). It is the OpenHarmony 6.6 tree, not ours. `fs/hmdfs` and `fs/sharefs` are
+self-contained there. Outside those two directories the only references are `fs/Kconfig:33-34` and
+`fs/Makefile:67-68`. The master branch's `super.c` of both and `hmdfs.h` were also read on gitee: they have the same
+option tables and ioctls as this tree. The 5.10 tree differs only by an extra hmdfs option, `developer`.
+
+| | sharefs | hmdfs |
+|---|---|---|
+| Files / lines | 12 / 2,221 | 57 / 31,628 |
+| Kconfig | `SHARE_FS` (tristate), `SHAREFS_SUPPORT_OVERRIDE`, `SHAREFS_SUPPORT_WRITE` (depends on OVERRIDE) | `HMDFS_FS` (tristate), `HMDFS_FS_PERMISSION`, `HMDFS_FS_ENCRYPTION` (depends on `TLS`), `HMDFS_FS_DEBUG` |
+| Kernel features used | configfs (`/config/sharefs/<bundle>/appid`) | configfs (`/config/hmdfs/<bundle>/appid`), sysfs `/sys/fs/hmdfs/<dev>/cmd`, TCP sockets (comm/), kTLS only with `HMDFS_FS_ENCRYPTION`, user xattrs on the lower fs (`user.hmdfs.perm`, `user.hmdfs_cache`) |
+| fscrypt | not used | not used |
+| Hooks outside fs/ (mm, security, include) | none | none |
+
+Our kernel already has every dependency (`src/out/kernel/.config` and the phone's `/proc/config.gz`):
+`CONFIGFS_FS=y`, `TLS=m`, `NET=y`, `FS_ENCRYPTION=y`, `MODULE_SIG_FORCE` not set. `CONFIG_FORTIFY_SOURCE=y` and
+`CONFIG_WERROR` are what break the build as it stands.
+
+**Build test (done, scratch only).** Both were built as external modules against `src/out/kernel` with
+`build/kernel-env.sh` (clang 23.1.3): `make O=../out/kernel M=<dir> modules`. Neither needs a built-in change. vermagic
+`6.6.142-android15-8-4k-g5b57d0b0722e-dirty` is the phone's `uname -r`. Module sizes unstripped: sharefs.ko 824 KB,
+hmdfs.ko 6.7 MB. These are the patch-sized items:
+
+| # | Item | Fix | Why |
+|---|---|---|---|
+| S1 | `fs/sharefs/main.c:191` `MODULE_LICENSE("GPL V2")` | `"GPL v2"` | the capital V is not a GPL string to modpost, so the GPL-only symbols are refused |
+| S2 | sharefs main.c | `MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver)` | GKI puts VFS exports in that namespace (`fs/Makefile:10` of our tree). In-tree builds get it for free |
+| H1 | hmdfs main.c | the same `MODULE_IMPORT_NS` | as S2 |
+| H2 | `fs/hmdfs/comm/protocol.h` | the 19 `char x[0];` become flexible arrays `x[]` | FORTIFY_SOURCE: `__write_overflow_field` at `hmdfs_client.c:378` (memcpy into `buf[0]`) is an error under WERROR, and a runtime warning without WERROR |
+| H3 | `fs/hmdfs/hmdfs_trace.h:588` | drop the stray `__entry->ret` argument from `TP_printk` | `-Wformat-extra-args` |
+| H4 | `fs/hmdfs/inode_local.c:191` | `__maybe_unused` on `__lookup_nosensitive` | `-Wunused-function` |
+| H5 | `fs/hmdfs/file_cloud.c:178` `filemap_remove_folio()` | in the readahead error path, leave the folio `!uptodate` and unlock it (the VFS rereads it through `read_folio`), as other filesystems do | not exported by our kernel (only `__filemap_remove_folio` is). The alternative is a one-line `EXPORT_SYMBOL` in `mm/filemap.c`, a boot-image change for a cloud-view error path |
+| H6 | the module's Kbuild | `ccflags-y += -DCONFIG_HMDFS_FS_PERMISSION` (and for sharefs `-DCONFIG_SHAREFS_SUPPORT_*` if used) | in an external build the Kconfig bools don't reach `autoconf.h` |
+
+With these, `modinfo` shows `depends:` empty, license GPL v2, import_ns as above. The modules would be built like
+kstate and hwlog (built with the asteroids partition, staged into vendor_boot by `build/assemble-boot.sh:45-57`, unsigned; the kernel doesn't force signatures) and loaded by M1 before
+the handoff. They must be loaded before init's `storage_daemon.cfg` job, which does `mount configfs none /config`
+and `chown foundation system /config/hmdfs` and `/config/sharefs`. BMS (`libbms.z.so`) then writes
+`/config/{hmdfs,sharefs}/<bundle>/appid`, the layout both modules' configfs code expects.
+
+## 2. What the donor expects, against the open code
+
+Sources: the donor's `/system/etc/storage_daemon/storage_mount_info.json` (the mount table storage_daemon runs),
+`storage_user_path.json`, `distributed_file.para`, `appdata-sandbox.json`, `strings` of `/system/bin/storage_daemon`,
+`appspawn`, `libappspawn_*.z.so`, `hmos_bindfs`, and OpenHarmony's storage_service master on gitee
+(`services/storage_daemon/user/src/mount_manager.cpp`, `ipc/src/storage_daemon.cpp`, `crypto/src/key_manager.cpp`).
+The donor's storage_daemon is newer than OpenHarmony master: its mounts are table-driven (`UserPathResolver`,
+`MountNodeInfo::MountDir`) where master hard-codes them. The paths and options are the same.
+
+### Mount calls (all `MS_NODEV`, type strings `"hmdfs"` and `"sharefs"`)
+
+| Source to target | Type | Data | Open code |
+|---|---|---|---|
+| `/data/service/el2/<id>/hmdfs/account` to `/mnt/hmdfs/<id>/account` | hmdfs | `local_dst=/mnt/hmdfs/<id>/account,user_id=<id>,ra_pages=512,cache_dir=/data/service/el2/<id>/hmdfs/cache/account_cache/,cloud_dir=/mnt/data/<id>/cloud,merge,no_delete_name=.remote_share` | **`no_delete_name=` not parsed: `hmdfs_parse_options` returns -EINVAL** (`fs/hmdfs/super.c:165`), so the mount fails. Everything else is parsed |
+| `.../hmdfs/non_account` to `/mnt/hmdfs/<id>/non_account` | hmdfs | the same without `no_delete_name` | all parsed |
+| `/mnt/data/<id>/cloud_fuse` to `/mnt/hmdfs/<id>/cloud` | hmdfs | `local_dst=...,user_id=,ra_pages=512,cache_dir=.../hmdfs/cloud/,cloud_disk` | all parsed; options `no_return` (failure tolerated). Needs cloudfiledaemon's FUSE at the source |
+| `/data/service/el2/<id>/share` to `/mnt/share/<id>` | sharefs | `user_id=<id>` (from code, `SharefsMount`) | parsed; semantics match (bundle/`r`/`rw` levels) |
+| `/storage/media/<id>/local/files/Docs` to `/mnt/user/<id>/currentUser/other` | sharefs | `override_support_delete,user_id=<id>` | parsed, **flag unused**: `sbi->override_support_delete` is set (`super.c:69`) and never read |
+| `/mnt/user/<id>/nosharefs/appdata` to `.../currentUser/{other,filemgr}/appdata` | sharefs | `sniffer,override_support_delete,user_id=<id>` | **`sniffer` not parsed: -EINVAL** (`super.c` default case) |
+
+After hmdfs mounts, binds: `account/device_view/` to `/storage/media/<id>`, `account/cloud_merge_view/` to
+`/storage/cloud/<id>/`, `device_view/local/files/Docs` to `/storage/cloud/<id>/files/Docs`. With hmdfs off
+(`SupportHmdfs()` false, our case) only `local_hmdfs` binds of `.../hmdfs/account` to `/storage/media/<id>/local/` and
+`/storage/cloud/<id>/` are made. `nosharefs/docs/currentUser` is a **plain bind** of `currentUser/filemgr`, which is a
+plain bind of Docs, on the donor too. So booted.sh's nosharefs bind is what HarmonyOS does. Only
+`sharefs/docs/currentUser`, the path for ordinary apps, is a sharefs view.
+
+**appspawn** mounts no hmdfs or sharefs itself. It binds `/mnt/user/<id>/{sharefs,nosharefs}/docs` (by
+FILE_ACCESS_COMMON_DIR, FILE_ACCESS_MANAGER, FILE_CROSS_APP), `/mnt/hmdfs/<id>/account/merge_view/data/<bundle>/`
+to an app's `el2/distributedfiles`, `/mnt/hmdfs/<id>/cloud/data/<bundle>/` to `el2/cloud`, and `/mnt/share/<id>/<bundle>`
+to `el2/share`. `const.startup.appspawn_support_nosharefs.enable` is unset on the phone.
+
+### ioctls, sysfs, xattrs
+
+| | Donor | Open code |
+|---|---|---|
+| `HMDFS_IOC_SET_SHARE_PATH` `_IOW(0xf2,1,{u32 src_fd; char cid[]})`, `GET_WRITEOPEN_CNT` `_IOR(0xf2,2,u32)`, `GET_DST_PATH` `_IOR(0xf2,3,u32)` | dfs/file-share libraries | present. The struct sizes were not compared with the donor binaries (stripped; cross-device use only) |
+| `HMDFS_IOC_FORBID_OPEN` `_IO(0xf2,12)` | storage_daemon `ForbidOpen` before unmounting a user ("forbid ioctl success/fail") | **absent**: returns ENOTTY, which storage_daemon only logs. Matters only at user stop |
+| `_IOR(0xAC,77,int)` | storage_daemon `IsSysFsInUse`, on the hmdfs paths at unmount | absent (not an hmdfs number) |
+| `/sys/fs/hmdfs/<st_dev>/cmd` | storage_daemon chowns it to dfs:system; libdistributedfiledaemon and libdfsutils use `/sys/fs/hmdfs/` | created (`comm/device_node.c:1402`). The cmd protocol for peers was not compared |
+| `user.hmdfs.perm` | libcloudfiledaemon | the same name (`authority/authentication.h:35`) |
+| `user.cloud.*` (cloudid, location, ...) | cloud daemons and media | not hmdfs: they live on cloudfiledaemon's FUSE |
+
+### The Docs view: why the open sharefs doesn't fit
+
+The open sharefs assigns permissions by depth (`authentication.c:fixup_perm_from_level`). Its root's children are
+taken as bundle names: owner `user_id*200000 + appid` from configfs, mode 0550. Their children named `r` and `rw`
+become read-only and read-write dirs. That is the `/mnt/share` layout. Mounted over Docs, `Desktop`, `Download` and
+the rest would show as `20000000:20000000 0550`. With `SHAREFS_SUPPORT_OVERRIDE` (compile-time, meant for 2in1),
+`sharefs_permission()` returns 0 for everyone. Lookups and creates then run with fsuid and fsgid set to that synthetic
+owner, so new files in Docs would be owned by uid 20000000 on ext4. OVERRIDE also applies to every sharefs mount,
+`/mnt/share` included. Huawei evidently made override a per-mount option (`override`, `override_support_delete`),
+but the open code never acts on it.
+
+Patch **S3** (our design): act on `sbi->override || sbi->override_support_delete` at run time instead of
+`CONFIG_SHAREFS_SUPPORT_OVERRIDE`. In override mounts: copy the lower inode's owner and mode (no levels), let any
+caller that has the mount pass `permission()` (the sandbox bind is the access control, as appspawn's flags already
+decide who gets `sharefs/docs`), and run create/mkdir/unlink/rmdir/rename with fsuid and fsgid of the lower parent's
+owner (Docs is `20001006:file_manager` with setgid). `_support_delete` allows unlink/rmdir/rename, plain `override`
+doesn't. Build with `SHAREFS_SUPPORT_WRITE`'s code paths always compiled. Mounts without these options keep today's
+behaviour. This can't be checked against Huawei's implementation: the HongMeng kernel is not Linux code.
+
+`sniffer` (appdata views for the file manager) stays unsupported: storage_daemon logs the failure and goes on
+(`MountAppdata` returns success). Accepting it as a no-op would be a workaround with unknown semantics.
+
+### `no_delete_name=` for hmdfs
+
+Patch **H7**: parse `no_delete_name=%s` into `sbi`, and in the local and merge-view unlink, rmdir and rename paths
+return `-EPERM` when the victim's name equals it (`.remote_share`: the dfs share root inside the account tree). That
+meaning is inferred from the name and the path. An alternative is to accept and ignore it, but that would be a loud
+workaround. Without H7, hmdfs can't be enabled at all: the account mount is the first one, and `MountFileSystem`
+returns on its failure, skipping non_account, sharefs and appdata.
+
+## 3. Why storage_daemon made nothing under `/mnt/user/100` after the first boot
+
+Found in the previous boot's kernel log in pstore (`/sys/fs/pstore/console-ramoops-0`): storage_daemon logs to kmsg.
+Lines 1020-1254 and 4108-4540 of that file:
+
+1. `11.85 s` init: `LoadFscryptPolicy: buf or fscrypt policy is empty`, `Init fscrypt failed, not enable fscrypt`
+   (our fstab has no `fscrypt=`). `init_global_key` execs nothing.
+2. `11.92 s` init runs `init_main_user` (sync `sdc`). In the donor's sdc that calls
+   `InitGlobalUserKeys`, then `CheckServiceStatus serviceFlags=2`: `samgr is nullptr, retry`, 1000 tries over 20 s.
+   `32.05 s`: `samgr retry failed`, `InitGlobalUserKeys: service check failed, err=13600012`, and init logs
+   `bootfail DataSecretKey name: init_main_user, ret: 12` and `Execute command "init_main_user" took 20213 ms`.
+   samgr isn't up yet at that point in our boot, so sdc can never succeed there.
+3. `InitGlobalUserKeys` is the per-boot caller of `MountManager::PrepareAppdataDir`. It creates the `appdata`
+   group of `storage_user_path.json` (all of `/mnt/user/<id>/...`) for every user found under `/data/app/el1`.
+   OpenHarmony master shows the same: storage_daemon.cpp `InitGlobalUserKeys` returns before `PrepareAppdataDir` on
+   any error. The only other caller is `StorageDaemon::PrepareUserDirs`, run when a user is created. That is why the
+   first boot after the wipe (user 100 created by the wizard) had `/mnt/user/100` and later boots don't.
+4. `35.16 s` `MountByUser(100)`: `CreateVirtualDirs` fails on `/mnt/data/100/...` (errno 2, see below). `LocalMount`
+   succeeds, `MountSharefs` fails on `/mnt/share/100` with **errno 19 (ENODEV, no sharefs)**, and `MountAppdata`'s
+   `MountDir` gets "dst path invalid" for every `/mnt/user/100/...` target (they were never made) yet returns success.
+
+The fix belongs in the boot order, not the kernel: let `init_main_user` run once samgr is up, or re-run
+`sdc filecrypt init_main_user` after samgr starts. The second would be a registered workaround in the boot scripts. It
+also gives back 20 s of boot time. Test without a reboot (a phone write; needs the go-ahead): run
+`nsenter -t 1 -m -- /system/bin/sdc filecrypt init_main_user` (as root, in init's namespace) and check that
+`/mnt/user/100/{nosharefs/appdata,currentUser}` appear. One logged boot then confirms the order: the same pstore
+lines, with `InitGlobalUserKeys` reaching `PrepareAppdataDir: >>> ENTER <<< userId=0`. booted.sh's Docs binds stay
+needed until then. They are what HarmonyOS does for nosharefs either way.
+
+**`/mnt/data` is missing.** Init's `/mnt` is M1's fresh tmpfs (`common/m1/init:169-171`, `hmos-mnt`). The donor's
+init binary creates `/mnt/data` in a stage M1 replaces (`strings /system/bin/init`: "mkdir /mnt/data failed").
+storage_daemon.cfg's `mkdir /mnt/data/external` and the rest aren't recursive and fail too. Nothing under
+`/mnt/data/<id>` exists (`cloud`, `cloud_fuse`, `media_fuse`, `hmdfs`, `HO_MEDIA`), so `MountMediaFuse` fails
+(errno 2, pstore). A one-line `mkdir` in M1 (mode as the donor's init sets it, to be checked) fixes it. It is a
+prerequisite for hmdfs's `cloud_dir` and the cloud mount, and for the container's A2O mounts (section 4).
+
+## 4. The Android container
+
+The anco session's notes (shared notes folder, `anco-notes.md`) describe the install chain only, not the storage
+symptom. The user's description was not available to this study. What the config and the phone show:
+
+- iSulad's container config (`anco_override_hostconfig.json`) binds no hmdfs or sharefs path. The storage glue is
+  `virt_device_broker.cfg`, `/system/etc/virt_service/xbind_server/xbind-mount.json` and `/system/bin/hmos_bindfs`,
+  which runs `/system/bin/bindfs` (FUSE, libfuse).
+- **O2A (HarmonyOS to Android)**, bind mounts from `/storage/media/<id>/local/files/{Photo,Docs}`, read-only, into
+  `anco_hmos_data/media/0/{Pictures/oh_pictures, MyHarmonyOSDevice, 我的手机(鸿蒙)}`: present on the phone. They read
+  through the LocalMount bind, so they work without hmdfs. With hmdfs they would read the `device_view` and see the
+  same files.
+- **A2O (Android to HarmonyOS)**: `anco_hmos_data/media/<ancoUser>/` bound to `/mnt/data/<id>/HO_MEDIA`, then a FUSE
+  bindfs (uid mapping to user_data_rw/file_manager) onto `.../hmdfs/account/files/Docs/HO_DATA_EXT_MISC`. **Missing**:
+  `Docs/HO_DATA_EXT_MISC` is an empty directory, not a mount, and there is no FUSE mount at all. The first step can't
+  work without `/mnt/data`.
+- **Media DB** `oh_mldb` (FUSE bindfs of medialibrary's rdb into the guest's MediaProvider): **missing**, no FUSE mount.
+- `/dev/fuse` is `root:root 0660` in init's `/dev`. Whether hmos_bindfs runs as root was not checked.
+
+So a real sharefs/hmdfs would fix none of the container's visible storage gaps. The A2O direction (Android files in
+HarmonyOS's Docs) and the media DB need `/mnt/data` (section 3) and a working FUSE bindfs (its log and `/dev/fuse`
+access), and these are the likely culprits for "Android storage" trouble. hmdfs would make `/storage/media/<id>` the
+device view the O2A binds expect, with the same contents.
+
+## 5. Encryption, `/dev/code_sign`, keys
+
+- **fscrypt is in the kernel** (`CONFIG_FS_ENCRYPTION=y`, also `FS_ENCRYPTION_INLINE_CRYPT`). [kernel.md](kernel.md) and
+  [storage.md](storage.md) say "no fscrypt", which is wrong for the kernel. What is missing is HarmonyOS's side:
+  our fstab has no `fscrypt=` policy, so init logs "not enable fscrypt", the ext4 `/data` (sda13) is mounted without
+  it, and storage_daemon logs `FscryptSyspara has not enabled` and skips every key
+  (`ActiveCeSceSeceUserKey: ... skipping`). The donor's key path is Huawei's FBEX: `ioctl` on `/dev/fbex_cmd` and
+  `/dev/fbex_uece` (strings: `InstallKeyToKernel: ioctl fbex_cmd failed`), keys from HUKS in the TEE. Neither device
+  exists here, and the TEE is parked. The donor's own `/data` is `hmfs` with
+  `fscrypt=1:aes-256-cts:aes-256-xts` (`fstab.Kirin9010`). Encryption is therefore not reachable through fscrypt alone.
+- **hmdfs and sharefs need no encryption.** Both stack on any lower directory. Local mode on our unencrypted ext4
+  works as far as the code shows: it needs user xattrs (ext4's default) and does case-insensitive lookups by scanning
+  directories, since the donor mounts without `sensitive` and our ext4 has no casefold (the donor's hmfs has
+  `fscasefold`). That costs lookups in large directories.
+- **With `distributed_file_property.enabled=true` again**, storage_daemon's `MountByUser` checks `GetFileEncryptStatus`
+  first. With no fscrypt policy that passes, as it does now, and only `MountFileSystem` changes branch (`HmdfsMount`
+  account, `HmdfsTwiceMount`, non_account, cloud). No key handling changes. The risk is the hmdfs mounts themselves:
+  if the account mount fails (H7 missing), `MountByUser` returns an error, the user's storage is not mounted, and the
+  "App data is being decrypted" state that apply-storage-local-v1 got rid of comes back.
+- **`/dev/code_sign`** is OpenHarmony's code-signing driver (`fs/code_sign`, not in the shallow tree: Kconfig
+  references it at `fs/Kconfig:132`, it hooks `fs/verity`). It is unrelated to hmdfs and sharefs.
+
+## 6. Staged plan
+
+Every stage starts with a runtime test: `insmod` from `/data/local/tmp`, a manual mount on scratch directories,
+`rmmod`. That needs no image and no reboot, only the user's go-ahead for phone writes.
+
+### Stage 0: no kernel (do first)
+- Change: create `/mnt/data` in M1 (common/m1/init, next to the `hmos-mnt` tmpfs), and get `init_main_user` to run
+  after samgr (or re-run it from the boot scripts, registered as a workaround).
+- Image: init_boot (`common/m1/init` is in its ramdisk, `build/assemble-boot.sh:2`) for `/mnt/data`, a boot-chain
+  deploy (`port deploy init_boot`); asteroids for a script or cfg change.
+- Test: after a boot, `/proc/1/root/mnt/user/100/{nosharefs/appdata/el2/base,currentUser/filemgr}` exist and are
+  mounted, pstore shows `PrepareAppdataDir` for user 100, `MountMediaFuse` succeeds, `init_main_user` no longer takes
+  20 s, and anco's `HO_DATA_EXT_MISC` becomes a mount once the broker runs. booted.sh then logs that it found
+  storage_daemon's mounts.
+- Rollback: the previous boot or asteroids image (`images/`). Data risk: none (tmpfs directories and mounts only).
+
+### Stage 1: sharefs for `/mnt/share/<id>` (stands alone)
+- Kernel: sharefs.ko with S1, S2, built like hwlog.ko, no Kconfig change in the kernel, loaded by
+  M1 with kstate and hwlog (vendor_dlkm list).
+- Image: vendor_boot, a boot-chain deploy (`port deploy vendor_boot`). The modules go where kstate.ko and hwlog.ko
+  go (`build/assemble-boot.sh:45-57`, the `want` list). The kernel and boot.img are unchanged.
+- Test: `grep sharefs /proc/filesystems`; storage_daemon's `MountSharefs` succeeds (no errno 19); `/mnt/share/100` is
+  a sharefs mount; `/config/sharefs/<bundle>/appid` is populated by BMS; an app's `/data/storage/el2/share` resolves
+  to its bundle dir with the bundle's uid.
+- Rollback: drop the module from the list (the mount then fails as today). Data risk: low. It is a view over
+  `/data/service/el2/100/share`, and without OVERRIDE the module never writes the lower fs.
+
+### Stage 2: sharefs Docs view for ordinary apps (S3)
+- Kernel: S3 in sharefs.ko (per-mount override).
+- Image: as stage 1.
+- Test: needs stage 0, so storage_daemon makes `currentUser/other`. An app with FILE_ACCESS_COMMON_DIR and no
+  file_manager gid lists and creates files in `/storage/Users/currentUser/Download`; new files on ext4 are owned
+  `20001006:1006` (Docs' owner); the file manager still lists them. Then booted.sh's sharefs bind can go.
+- Rollback: an S1+S2 module (override options ignored; the Docs mount gets level semantics, so booted.sh must bind
+  over it again) or no module. Data risk: medium. Writes from many apps to the user's real Docs, with ownership
+  decided by our code. Test first on a scratch lower dir with insmod.
+
+### Stage 3: hmdfs local mode
+- Kernel: hmdfs.ko with H1-H7 and `-DCONFIG_HMDFS_FS_PERMISSION`; no ENCRYPTION (no peers).
+- Image: as stage 1, plus asteroids for dropping prep.sh's `distributed_file.para` bind (back to the donor's `true`).
+- Test, in order: (a) insmod, manual mount on a copy under `/data/local/tmp` with the donor's exact data string, then
+  list and write through `device_view/local` and `merge_view`; (b) a boot with the property true: pstore shows
+  `MountHmdfs ... EXIT SUCCESS` for account and non_account, `/storage/media/100` is hmdfs's `device_view`, apps get
+  `el2/distributedfiles`, no `*_preunlock` sandboxes; Files and the container's O2A binds still see Photo and Docs.
+- Rollback: the property back to `false` (prep.sh bind) and the module out. Data risk: medium. hmdfs sets
+  `user.hmdfs.perm` and `user.hmdfs_cache` xattrs on the real directories and creates files as `user_data_rw` (1008)
+  on the lower fs. After a rollback to plain binds, files made during the hmdfs period are owned 1008, and Docs'
+  group (file_manager) may not reach them. The rollback needs a recorded `chown` pass (a script in the repo) over
+  `hmdfs/account/files`, or test (a) on a copy only until (b) is settled.
+
+### Not planned
+Cross-device hmdfs (sockets, TLS, `/sys/fs/hmdfs` cmd protocol, FORBID_OPEN), the cloud view (Huawei account,
+cloudfiledaemon's FUSE), sharefs `sniffer`, FBEX encryption.
