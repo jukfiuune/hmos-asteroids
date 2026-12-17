@@ -13,8 +13,11 @@ ok() { echo "ok  cellular: $*"; }
 bad() { echo "!   cellular: $*"; }
 pid=$(pidof asteroids_atd)
 [ -n "$pid" ] || { bad "asteroids_atd not running"; exit 0; }
-n=$(grep -n "slot 1: /dev/at_mdm0 open" $L | tail -1 | cut -d: -f1)
-B=$(tail -n +${n:-1} $L)
+# This boot: from the last "slot 1 ... open" line, on a copy without NUL bytes (the log runs on across boots and can hold them from
+# a reset mid-write, on which grep -n and tail -n count lines differently).
+tr -d "\000" < $L > $T/atd-clean.log
+n=$(grep -n "slot 1: /dev/at_mdm0 open" $T/atd-clean.log | tail -1 | cut -d: -f1)
+B=$(tail -n +${n:-1} $T/atd-clean.log); rm -f $T/atd-clean.log
 reg() { # <name> <pattern of the answer line>
     a=$(echo "$B" | grep -E "$2" | tail -1 | cut -d" " -f2-)
     case "$a" in "") bad "$1: no registration on this boot";; *refused*) bad "$1: $a";; *) ok "$1: $a";; esac

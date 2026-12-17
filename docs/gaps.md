@@ -67,7 +67,7 @@ Counts (rows below): PROPER 30 (plus 9 rows retired by those), KEEP 43, REMOVE 1
 |---|---|---|---|---|---|---|---|
 | D1 | libmemmgrservice: `ReclaimStrategyManager::Init` failure ignored (`patch-insns.py:89`) | no `memory.app_score`, `memory.name`, per-app memcg | memmgr SA 1909 (IME waits 1.2 s without it), reclaim policy | S · - | yes | n/c | PROPER: `OK66/mm/memcg_control.c:409,423`, `mm/memcg_reclaim.c`, `mm/zswapd*.c` (`CONFIG_HYPERHOLD_MEMCG`) |
 | D2 | No per-app memcg, no lmkd, no zram/swap: only the kernel OOM killer (`docs/baseline/2026-12-16.md:83-90`) | as D1 | background app management | S · - | - | n/c | retires with D1 |
-| D3 | `/dev/memcg` and `/dev/blkio` lines of init.sched.cfg deliberately not replayed (`svc/cgroups.sh:25`) | as D1 | memmgr | S · - | yes | n/c | retires with D1 (+ blkio mount) |
+| D3 | `/dev/memcg` and `/dev/blkio` are mounted by init's own cfgs since F1 (2026-12-18), without the Huawei memcg files | as D1 | memmgr | S · - | yes | ok (mounted in init, samgr, foundation) | retires with D1 |
 
 ### E. Scheduling (RTG, qos_ctrl, Huawei cgroup knobs)
 
@@ -82,8 +82,8 @@ Counts (rows below): PROPER 30 (plus 9 rows retired by those), KEEP 43, REMOVE 1
 
 | id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
 |---|---|---|---|---|---|---|---|
-| F1 | cpuset/cpu mounted in init's and samgr's namespaces, init.sched.cfg replayed, rss restarted (`svc/cgroups.sh`) | init.sched.cfg's mounts stay in M1's namespace; no mount propagation (grep finds no `rshared`) | all cgroup placement, freezer | L (per-verb counts) · - | yes | ok (371 replayed, 18 groups, top-app owner system) | PROPER: make the root `rshared` before the handoff (`common/m1/init`), as a first-stage init does; then only the chown/chmod replay question remains (test whether init's own commands then land) |
-| F2 | tracefs mounted before the handoff, `trace_marker` 0222 (`prep.d/50-devices.sh:6-7`) | same propagation gap | hitrace | L · - | yes | n/c | retires with F1 |
+| F1 | ~~cgroups.sh replay~~ removed 2026-12-18: M1 makes the root rshared before `mount --rbind $ROOT /` (`common/m1/init`), so init's pre-init/init mounts (configfs, /dev cgroup hierarchies, /dev/shm, /module_update, /mnt/sandbox/shm) reach every namespace; prep's configfs mount removed too. `$ROOT/sys` is kept rprivate: shared, netsysnative.cfg's `mount cgroup2 none /sys/fs/cgroup` lands over iSulad.cfg's tmpfs tree there (boot job runs first here) and the Android container gets no cgroup (`0::/`, test boot 1) | (was: no propagation at the handoff) | all cgroup placement, BMS's /config | S (M1 logs if propagation is not set) · - | yes | ok (health.sh "early mounts") | DONE; /sys: KEEP private until the /sys/fs/cgroup order is understood (donor order unknown) |
+| F2 | tracefs mounted before the handoff, `trace_marker` 0222 (`prep.d/50-devices.sh:6-7`) | `/sys` stays private at the handoff (F1) | hitrace | L · - | yes | n/c | KEEP while `/sys` is private (F1) |
 | F3 | `/system` = overlay over a 1.5 GiB tmpfs upper, `asteroids/system` copied in each boot (`common/m1/init:160-163`, `prep.d/20-overlays.sh:12`) | no rebuilt system image | everything | S · - | yes | ok (13.5 MB in the upper) | PROPER: read-only overlay with our files as a lower layer (Part 3) |
 | F4 | `/proc/cmdline` and `/proc/bootconfig` replaced by bound RAM files: `ohos.boot.hardware`, selinux, chip name with NBSPs, `reboot_reason=normal` (`common/m1/init:199-204`, `30-configs.sh:28-37`, `65-anco.sh:11-16`) | params a Huawei bootloader would pass | init, deviceInfo, fusion manager | S · - | yes | ok | PROPER: put them in vendor_boot's bootconfig / boot cmdline (`build/assemble-boot.sh`) |
 | F5 | Every partition's `etc/init` hidden, allowlisted set installed (`common/m1/init:189-194`, `20-overlays.sh:9`) | Kirin services | all | S · - | yes | ok | CONFIG (design) |
@@ -362,7 +362,7 @@ Ranked by (stability gained × components depending) against (risk × effort).
    drop each owner. Test: three boots, boot-completed without the forced line, display on, no gap in the
    graphics boot trace (`scripts/gfx-boot-phone.sh`). Rollback: the forced line back (one cfg). Everything keyed on
    boot-completed depends on it; risk low, effort small to medium.
-2. **Mount propagation at the handoff (F1, F2).** Goal: init's own mounts (cgroups, tracefs) reach every service
+2. **Mount propagation at the handoff (F1, F2): done 2026-12-18 except `/sys` (F1).** Goal: init's own mounts (cgroups, tracefs) reach every service
    namespace, as on a real first stage. Files: `common/m1/init` (`mount --make-rshared /` on the root before the
    rbind), `common/boot/svc/cgroups.sh`, `prep.d/50-devices.sh`. Test: with the replay disabled, `/dev/cpuset` mounted in
    samgr's namespace and top-app tasks owned by system from init.sched.cfg alone; frame rates unchanged

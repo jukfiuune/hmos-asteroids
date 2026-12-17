@@ -104,7 +104,6 @@ capabilities):
 | asteroids_clock | post-init | saves (now - RTC) every 10 min |
 | asteroids_android | post-fs-data | mounts the Android root, sets asteroids.android.ready |
 | asteroids_adsprpcd, _pal, _sscrpcd, _bt_bridge, _richtap | asteroids.android.ready=true | the Android daemons and sheng's servers; they set asteroids.audio/sensors/bluetooth.start for asteroids-desktop.cfg |
-| asteroids_cgroups | bootevent.samgr.ready=true | the scheduling cgroups ([performance.md](performance.md)) |
 | asteroids_bootevents | init.sceneboard.finish=true | waits for init's own `bootevent.boot.completed` (set once every boot event in `/asteroids/etc/bootevents.txt` reported) and logs when it came; after 120 s logs the missing events and starts asteroids_booted without it (the flag is never set by hand) |
 | asteroids_booted | bootevent.boot.completed=true (or asteroids_bootevents) | CPU tuning, Wi-Fi wake, video nodes, user Docs, display check (wake only as a logged fallback), capture loop, slot success |
 | asteroids_capture | started by booted.sh | panel captures |

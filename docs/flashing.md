@@ -85,10 +85,10 @@ signing key, `~/.local/share/hmos-asteroids/kernel_signing_key.pem`; super.img i
 | Image | sha256 |
 |---|---|
 | boot.img | `7e423689dcd3dd68ea5561d8995519b6380dcf5334ef99dba3f7937ea878c776` |
-| vendor_boot.img | `17a76b27251e4021246416dcbae7cc1ad1ead870ad9d95c8a7ecaab56d281819` |
-| init_boot.img | `1778e7f56785d95984e2658da6a98c26eca0c18426ba8c08031254141e59be0c` |
+| vendor_boot.img | `e70497e47216bc0ce11ce793a50b25977b9e302fd30ea53aa0e746db4d2c5d1c` (kstate.ko with MODULE_VERSION, df22f4a; the phone's vendor_boot_b is still the older 17a76b27, and prep.d/15-kstate.sh loads asteroids' kstate over it) |
+| init_boot.img | `5d4a5c0ef60b7b2245c83f6b1bcff9d5cc1f042c09eed4e760ddc55ba2e41230` (M1 shares the root at the handoff; deployed 2026-12-18. Previous 1778e7f5) |
 | dtbo.img | `ccce2522e0f344aeb1de44b6398c383453316c44084ef9ff277feed4ca7ca466` |
-| asteroids.img | `68ae12157eeaa1687cdd46ac24b60e5a03f9c61ddc0bc3678acf416d1eb5f53c` |
+| asteroids.img | `f2b385df0c7e1cb4aae07193595c05cb7d253d98b5d05e46cd0a2915a6e16ffe` (deployed 2026-12-18; needs init_boot 5d4a5c0e or later: prep no longer mounts configfs. Previous 68ae1215) |
 | android.img | `e6f2ec3032945e92e05eac738be9969227ceef6a29d33ea6519a89491a277212` |
 | super.img (sparse) | `c81a2977e99883860766758ed81bf9e39cac9bf936e74ce955159dc65d0680db` (made with the previous asteroids.img, b65cf94d; not remade since) |
 

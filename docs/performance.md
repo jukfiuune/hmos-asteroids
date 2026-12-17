@@ -10,13 +10,13 @@ placement, the 120 ms touch boost, bus DCVS, LPM. Idle ~716/633/633 MHz. Checked
 ## Scheduling cgroups (2026-11-14)
 
 Every task sat in the root cpuset and cpu group. HarmonyOS's init.sched.cfg mounts /dev/cpuset and /dev/cpuctl in
-pre-init, but here those mounts stay in M1's namespace and the groups became plain directories. `common/boot/svc/cgroups.sh`
-(init service asteroids_cgroups, on bootevent.samgr.ready) mounts both hierarchies in both namespaces, replays init.sched.cfg (106 commands, 18
-cpuset groups; background 0-3 is the silver cluster, system-default 0-6 leaves out prime) and restarts
-resource_schedule_service while it still sees boot complete. Until 2026-12-17 the replay dropped every chown/chmod line, so
-the group files stayed root-only and resource_schedule_service could place no app (only render_service was in a group);
-fixed in cgroups.sh, not yet on the phone ([baseline/2026-12-16-graphics.md](baseline/2026-12-16-graphics.md), task 5/6). Checked: apps go to top-app on launch and to background
-(cores 0-3) ~30 s after going home; render_service in graphic-high. Commands inside HarmonyOS's namespaces need
+pre-init, but those mounts stayed in M1's tree, on the far side of the handoff, and the groups became plain
+directories. Until 2026-12-18 `svc/cgroups.sh` mounted both hierarchies in both namespaces and replayed init.sched.cfg.
+Since then M1 shares the root before the handoff ([gaps.md](gaps.md) F1), so init's own mounts and commands reach every
+namespace and the replay is gone. On the test boots: 23 cpuset groups, `top-app/tasks` owned by system 0664, apps
+placed in top-app by resource_schedule_service, with no restart. health.sh's "early mounts" line checks it.
+Before that, apps went to top-app on launch and to background (cores 0-3) about 30 s after going home, and
+render_service was in graphic-high. Commands inside HarmonyOS's namespaces need
 `/system/bin` (M1's PATH isn't there).
 
 ## SocPerf interaction boosts (2026-11-14)

@@ -391,7 +391,7 @@ self-binds made shared, `appdata/el1/base`). The fix keeps HarmonyOS's own order
   `/dev/workingset`, `/dev/frz`), appspawn's `/dev/pids`, memmgrservice's `/dev/memcg`, `/dev/shm`,
   `/mnt/sandbox/shm`, and init.cfg's pstore. This probably explains why cgroups.sh has to replay init.sched.cfg. The
   general fix is in M1 (make the chroot tree and the rbind copy one, e.g. `mount --make-rshared $ROOT` before the
-  rbind, or a real switch_root). It is an init_boot change and was not made here.
+  rbind, or a real switch_root). Done on 2026-12-18 (gaps.md F1): M1 shares the root, except `/sys`. prep.d no longer mounts configfs.
 - **Result (asteroids.img efc8e2a9, deployed 2026-12-17):** prep logs "storage: configfs on /config" and "storage:
   sharefs loaded". storage-check: `/mnt/share/100` is sharefs, 202 ids, bundle dirs owned per app, configfs visible to
   foundation. An app's `/data/storage/el2/share` is now its sharefs dir (owned by the app, 0550, as on HarmonyOS;
