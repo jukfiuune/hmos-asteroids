@@ -2,7 +2,7 @@
 # kernel signing key (~/.local/share/hmos-asteroids/kernel_signing_key.pem): this one is the build machine's, made
 # 2026-12-16. Update on purpose only: ./port check --accept-hashes after a change meant to alter an image, then commit
 # this file with that change.
-efc8e2a99edfa8868fd56d0464aa2b1de5fb647935bdccd9a79ea93640a6cb70  m2/asteroids.img
+98a9be15db1df3c16f3675a77cb1859af4f956c3f08817defbb74c0fcd30786f  m2/asteroids.img
 e6f2ec3032945e92e05eac738be9969227ceef6a29d33ea6519a89491a277212  android-b/android.img
 7e423689dcd3dd68ea5561d8995519b6380dcf5334ef99dba3f7937ea878c776  src/out/images-m1/boot.img
 ccce2522e0f344aeb1de44b6398c383453316c44084ef9ff277feed4ca7ca466  src/out/images-m1/dtbo.img

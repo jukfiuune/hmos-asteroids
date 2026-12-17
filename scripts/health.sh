@@ -83,16 +83,24 @@ if [ -f /asteroids/etc/thermal/sensors.tsv ]; then
         bad "thermal HDI not published: $(tail -1 $T/asteroids-thermal-hdi.txt 2>/dev/null)"
     l=$(grep "thermal: .* level " $T/asteroids-boot.log | tail -1 | cut -d" " -f3-); [ -n "$l" ] && echo "    last level change: $l"
 fi
-# Keyboard (Celia, com.huawei.hmos.inputmethod; docs/apps.md): its process, which HAP it runs (the donor copy, or a
-# copy bound over /system/app/CeliaKeyboard), the languages seed-celia.sh enabled and their dictionaries, and IME crashes.
+# Keyboard (Celia, com.huawei.hmos.inputmethod; docs/apps.md): its process; the donor HAP (expected hash) and whether
+# prep.d/25-celia.sh bound the Bulgarian copy over it this boot (and that copy is what init sees); the languages
+# seed-celia.sh enabled (Bulgarian is code fil in the patched HAP) and their dictionaries; IME crash logs.
 CB=/hmos-root/data/app/el1/100/base/com.huawei.hmos.inputmethod
 check "Celia Keyboard" "$(pgrep -f "com.huawei.hmos.inputmethod:inputMethod" | head -1)"
-h=$(sha256sum /hmos-root/system/app/CeliaKeyboard/CeliaKeyboard.hap | cut -c1-8)
-[ "$h" = 13f0e24f ] && ok "Celia HAP: the donor copy" || bad "Celia HAP: $h (not the donor copy; bound copy?)"
+h=$(sha256sum /hmos/system/system/app/CeliaKeyboard/CeliaKeyboard.hap | cut -c1-8)  # the donor system image itself, under any bind
+[ "$h" = 13f0e24f ] && ok "Celia donor HAP: expected (13f0e24f)" || bad "Celia donor HAP: $h, not the one the patch is for"
+b=$(grep "prep: celia: " $T/asteroids-boot.log | tail -1 | cut -d" " -f4-)
+if nsenter -t 1 -m -- /asteroids/bin/busybox grep -q " /system/app/CeliaKeyboard " /proc/self/mountinfo; then
+    ok "Celia: patched (Bulgarian) HAP active: $b"
+else
+    bad "Celia: donor HAP active (no Bulgarian): ${b:-no prep line}"
+fi
 l=$(grep -o "&quot;language&quot;:&quot;[a-zA-Z_]*" $CB/preferences/setting.xml 2>/dev/null | sed "s/.*;//" | tr "\n" " ")
 d=$(cd $CB/files/dict 2>/dev/null && ls -d */*_0/*_0 2>/dev/null | cut -d/ -f1 | tr "\n" " ")
-ok "Celia languages: ${l:-none}; dictionaries: en_us (bundled) ${d}"
-for x in $l; do case $x in ru|bg) echo " $d " | grep -q " $x " || bad "Celia: $x enabled without its dictionary";; esac; done
+ok "Celia languages: ${l:-none} (fil = Bulgarian); dictionaries: en_us (bundled) ${d}"
+for x in $l; do case $x in ru|fil) echo " $d " | grep -q " $x " || bad "Celia: $x enabled without its dictionary";; esac; done
+echo " $l " | grep -q " fil " || bad "Celia: Bulgarian not enabled (common/apps/celia/seed-celia.sh)"
 c=$(ls /hmos-root/data/log/faultlog/faultlogger/ 2>/dev/null | grep -c inputmethod)
 [ "$c" = 0 ] && ok "no IME crash logs" || bad "IME crash logs: $c in /data/log/faultlog/faultlogger"
 grep -q " /camroot " /proc/mounts && bad "the camera test root is up (sh /data/local/tmp/camtest/camx-test.sh stop)" || ok "no test roots left up"

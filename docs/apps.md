@@ -55,18 +55,35 @@ credential: the attestation wall), so it fails; the region params don't gate the
   `pref_active_language_list`) with `common/apps/celia/seed-celia.sh`. English predicts from the dictionary bundled in
   the HAP, Russian from AOSP's `main_ru.dict` (`build-dicts.sh`). Switch with a long press on the globe key. Search
   fields get no suggestions (Celia commits letters directly there). `scripts/health.sh` shows the state.
-- Bulgarian phonetic inside Celia: not working, stopped for a decision. `patch-celia.py` adds bg (`bg-phonetic.json`:
-  our keyboard's ЯВЕРТЪ rows, ѝ as the 31st key and on long press of и, digits on the top row's long press) and
-  `build-dicts.sh` builds a dictionary with AOSP's dicttool from hermitdave/FrequencyWords' bg list (CC-BY-SA-4.0).
-  With the patched HAP bound over /system/app (`stage-celia.sh --bind`, runtime only), Celia lists Български in Settings
-  > Manage but its language switcher leaves it out: the bytecode has per-subtype tables (SubType, SettingConfigData)
-  and language lists (LanguageCloneUtils) without bg, even with the subtype id borrowed from Filipino. Installing the
-  re-signed packages through BMS (which would also register the new subtype) is refused: error 9568344, "signature
-  verify failed in capability list" (install_list_capability.json pins Celia to Huawei's signature). Ways on, each a
-  decision: patch modules.abc's tables (bytecode edit, then the same bind or install question); add our signature to
-  Celia's entry in install_list_capability.json and reinstall it (data reset, privileges keyed to the signature);
-  or our own keyboard (above), which has Bulgarian phonetic now and lacks prediction (LatinIME could be ported as
-  Huawei did).
+- Bulgarian phonetic (on the phone since 2026-12-17), in place of Filipino. `patch-celia.py` changes only rawfile
+  data in Celia's main HAP, no bytecode: Filipino's language code "fil" and its subtype id InputFilService become
+  Bulgarian (fil.json: Български, layout bg_phonetic, Cyrillic patterns, dictionary resource fil_0; the list item
+  renamed; inputMethodLayoutById's InputFilService rows replaced by bg_phonetic, labelled Български) plus the new
+  bg_phonetic layouts. Why borrow: the switcher (long press on the globe key) lists only subtypes the input method
+  framework knows (from BMS at install), and pairs each with a language by title: SubTypeMapper's label for the
+  subtype id (inputMethodLayoutById "label") must equal the language's languageName. A new id can't be registered
+  (BMS refuses the re-signed install: 9568344, "signature verify failed in capability list", install_list_capability.json
+  pins Celia to Huawei's signature). Filipino can't be used while this runs; the space bar still says Русский (a label
+  in the bytecode keyed by the 31-key template).
+  - Layout (`bg-phonetic.json`): our keyboard's rows я в е р т ъ у и о п ч / а с д ф г х й к л ш щ / з ь ц ж б н м ю,
+    ѝ as the 9th key of the bottom row (Celia's 31-key Cyrillic template has one more than ours) and on long press of
+    и, digits 1-0 on long press of the top row's first ten keys.
+  - Dictionary: `build-dicts.sh` compiles AOSP's dicttool (LatinIME 127336e9) and builds it from hermitdave/FrequencyWords'
+    bg 50k list (OpenSubtitles counts, CC-BY-SA-4.0; Bulgarian-alphabet words only), deterministic, sha checked;
+    installed as el1 files/dict/fil/fil_0/fil_0. Russian is AOSP's own main_ru.dict.
+  - Loading: `sign-celia.sh` re-signs all four Celia packages with our identity (contents of the three unchanged ones
+    byte for byte); `stage-celia.sh` copies them to /data/asteroids/celia with the donor HAP's hash; prep.d/25-celia.sh
+    binds them over /system/app/CeliaKeyboard each boot before HarmonyOS starts (about 0.6 s to hash the donor HAP),
+    only over that donor HAP, logging every branch; /data/asteroids/no-celia switches it off. BMS keeps Celia's install
+    record on reboot (same version), so data and privileges stay; nothing re-verifies the bound HAP (code signing is
+    off on this port, C1/C2 in gaps.md). Cost: redo per Celia version (the patch is checked against 13f0e24f).
+  - Rollback: `stage-celia.sh --remove` (or `touch /data/asteroids/no-celia`) and a reboot; `--unbind` at once.
+    `seed-celia.sh` re-enables en_US, ru, bg and reinstalls the dictionaries after a wipe (after stage-celia.sh).
+  - Checked 2026-12-17 on screen, before and after a reboot: Български in the switcher, the layout as above, "Здраве"
+    typed with suggestions здраве/здравей, ѝ types; English, Russian (with suggestions) and Chinese pinyin still work;
+    no IME crash logs. Not checked: Filipino's leftovers anywhere else (Settings shows it nowhere), a wipe.
+- The proper alternative: our own keyboard (above) with the LatinIME engine ported (Apache-2.0, as Huawei did), which
+  needs no patching of a closed app.
 
 ## Walls
 

@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-# Adds Bulgarian (phonetic layout, bg-phonetic.json) to Celia Keyboard's main HAP (com.huawei.hmos.inputmethod,
-# /system/app/CeliaKeyboard/CeliaKeyboard.hap). Celia reads its language list, per-language subtype files and key
-# layouts only from the HAP's rawfile resources, so Bulgarian needs:
-#   rawfile/subtype/base/language_list_config.json  + the bg item (what Settings > Manage > Add keyboard offers)
-#   rawfile/subtype/base/bg.json                    new, modelled on ru.json (engine multi_language = the HAP's AOSP
-#                                                   LatinIME port; dictionary resource bg_0 -> files/dict/bg/bg_0/bg_0)
+# Bulgarian (phonetic layout, bg-phonetic.json) in Celia Keyboard's main HAP (com.huawei.hmos.inputmethod,
+# /system/app/CeliaKeyboard/CeliaKeyboard.hap), in place of Filipino. Celia reads its language list, per-language
+# subtype files and key layouts from the HAP's rawfile resources, but its language switcher only offers languages the
+# input method framework has a subtype for (the framework learns them from BMS at install, which refuses a re-signed
+# Celia: docs/apps.md), matched through tables in its bytecode by language code. So Bulgarian takes over Filipino's
+# language code "fil" and subtype id InputFilService wholesale, and the bytecode stays as it is:
+#   rawfile/subtype/base/fil.json                   Bulgarian: name Български, layout bg_phonetic, Cyrillic patterns,
+#                                                   engine multi_language (the HAP's AOSP LatinIME port), dictionary
+#                                                   resource fil_0 -> el1 files/dict/fil/fil_0/fil_0 (our bg dictionary)
+#   rawfile/subtype/base/language_list_config.json  the fil item renamed and pointed at bg_phonetic
+#   rawfile/config/subtype/inputMethodLayoutById.json  the InputFilService layouts (fil_*) replaced by bg_phonetic,
+#                                                   labelled Български (SubTypeMapper's title for the switcher)
 #   rawfile/config/<device>/0/<mode>/bg_phonetic.json  new, one per Russian compact layout variant, on the same
 #                                                   31-letter template with every letter key overridden
-#   rawfile/config/subtype/inputMethodLayoutById.json, inputMethodSubtypeParam.json, base/profile/
-#   input_method_config.json                        + InputBgService next to InputRuService (the profile reuses the
-#                                                   Russian label and icon resources: the index can't gain strings)
-# Everything else stays byte for byte: the original is copied and only these entries are replaced or added (zip -0,
-# stored like the originals). module.json is untouched (same version, so BMS keeps its install record).
-# Not enough on its own (tested 2026-12-17, docs/apps.md): with this HAP running, Bulgarian shows in Celia's
-# Settings > Manage but not in the keyboard's language switcher, because the ArkTS bytecode (ets/modules.abc) holds
-# its own per-subtype tables (@ime/base keyboard/subtype/SubType, bottomPanel/SettingConfigData) and language lists
-# (@ime/sync LanguageCloneUtils) without bg; and BMS only learns the new subtype from an install, which it refuses.
+# The framework's record for InputFilService (label "Filipino", locale fil) stays; Celia's switcher shows its own
+# name. Filipino can't be used while this HAP runs. Everything else stays byte for byte: the original is copied and
+# only these entries are replaced or added (zip -0, stored like the originals). module.json and the bytecode are
+# untouched.
 #   patch-celia.py <CeliaKeyboard.hap> <out.hap>
-import copy
 import json
 import os
 import shutil
@@ -45,11 +45,12 @@ def insert_before_last(text, closing, item):
 
 
 files = {}
+CODE, SUBTYPE = "fil", "InputFilService"
 
-# Subtype file, from ru.json.
+# Filipino's subtype file becomes Bulgarian, modelled on ru.json.
 ru = json.loads(read(R + "subtype/base/ru.json"))
 bg = {
-    "language": "bg",
+    "language": CODE,
     "languageName": "Български",
     "local": "Bulgarian",
     "localId": "",
@@ -57,33 +58,28 @@ bg = {
     "isShadowSelect": False,
     "enterLongPressContent": "Нов ред",
     "defaultLayouts": [{
-        "locale": "bg", "languageName": "Български", "layout": "bg_phonetic", "layoutName": "Фонетична",
-        "shadowLocale": "bg", "subtypeId": "InputBgService"}],
+        "locale": CODE, "languageName": "Български", "layout": "bg_phonetic", "layoutName": "Фонетична",
+        "shadowLocale": CODE, "subtypeId": SUBTYPE}],
     "engineTypeKey": ru["engineTypeKey"],
-    "subtypeRes": {"resName": "bg", "childResList": [{"resId": "bg_0"}]},
+    "subtypeRes": {"resName": CODE, "childResList": [{"resId": CODE + "_0"}]},
     "regExpInfo": {"pattern": "[^А-Яа-яЍѝ]", "flags": "g"},
     "hardInputRegExpInfo": {"pattern": "^[А-Яа-яЍѝ]+$"},
 }
-files[R + "subtype/base/bg.json"] = json.dumps(bg, ensure_ascii=False, indent=2) + "\n"
+files[R + "subtype/base/%s.json" % CODE] = json.dumps(bg, ensure_ascii=False, indent=2) + "\n"
 
-item = {k: bg[k] for k in ("language", "languageName", "local", "localId", "layout")}
-files[R + "subtype/base/language_list_config.json"] = insert_before_last(
-    read(R + "subtype/base/language_list_config.json"), "]",
-    "\n  " + json.dumps(item, ensure_ascii=False, indent=2).replace("\n", "\n  ") + "\n")
+name = R + "subtype/base/language_list_config.json"
+langs = json.loads(read(name))
+for x in langs:
+    if x["language"] == CODE:
+        x.update({k: bg[k] for k in ("languageName", "local", "localId", "layout")})
+files[name] = json.dumps(langs, ensure_ascii=False, indent=2) + "\n"
 
 name = R + "config/subtype/inputMethodLayoutById.json"
-files[name] = insert_before_last(read(name), "]", "\n  " + json.dumps(
-    {"isDefault": True, "layout": "bg_phonetic", "locale": "bg", "subtypeId": "InputBgService"},
-    ensure_ascii=False) + "\n")
-name = R + "config/subtype/inputMethodSubtypeParam.json"
-files[name] = insert_before_last(read(name), "]", "\n  " + json.dumps(
-    {"name": "com.huawei.hmos.inputmethod", "id": "InputBgService", "locale": "bg", "language": "Bulgarian",
-     "mode": "lower", "extra": "Български"}, ensure_ascii=False) + "\n")
-name = "resources/base/profile/input_method_config.json"
-prof = json.loads(read(name))
-ru_sub = next(s for s in prof["subtypes"] if s["id"] == "InputRuService")
-bg_sub = dict(ru_sub, id="InputBgService", locale="bg", extra="Български")
-files[name] = insert_before_last(read(name), "]", json.dumps(bg_sub, ensure_ascii=False, separators=(",", ":")))
+ids = [x for x in json.loads(read(name)) if x.get("subtypeId") != SUBTYPE]
+# The label is the switcher's key: it lists a subtype only when this label equals the language's languageName.
+ids.append({"isDefault": True, "layout": "bg_phonetic", "label": bg["languageName"], "locale": CODE,
+            "subtypeId": SUBTYPE})
+files[name] = json.dumps(ids, ensure_ascii=False, indent=2) + "\n"
 
 # Layouts: one per Russian compact variant, same template, every letter key set. Keys are matched by their Russian
 # letter at the same position (the split thumb templates repeat some keys and number them differently): the template
