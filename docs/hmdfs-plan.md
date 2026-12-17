@@ -346,6 +346,20 @@ self-binds made shared, `appdata/el1/base`). The fix keeps HarmonyOS's own order
   app's dir shows its own uid; it survives a reboot (unmount, load, mount again). Sharing a file between two apps by
   URI grant through `el2/share` needs a sender that uses the share route. The Files-to-DroiTong route doesn't
   (section 4).
+- **Result (2026-12-17, asteroids.img dba1b915: faf9e69 + 2f9116b): rolled back.** prep logged "storage: sharefs
+  loaded" at 8.64 s. storage_daemon mounted `/mnt/share/100` as sharefs (`rw`), and the Docs sharefs at
+  `currentUser/other` mounted too (booted.sh bound Docs over it, "over storage_daemon's mount of /"). But
+  **`/config/sharefs` stayed empty** (owned foundation:system by storage_daemon.cfg, 0 bundle entries), so every bundle
+  dir showed as `20000000 0550` and apps lost their own `el2/share`. The phone was put back on 7696d31f the same hour
+  (share dirs per-app again, desktop at 36.4 s). The donor's libbms does have the writes: three sites (0x1cb7ec,
+  0x1cb958, 0x1cbb5c) pass `/config/hmdfs/`, then `/config/sharefs/`, then `/config/hmdfs/` to one helper
+  (0x4154f4), the shape of OpenHarmony's `RestoreUidAndGid`. Not yet known: whether those sites run at boot on the
+  donor build (they may be the install and clone paths only), or whether the helper fails here (configfs mkdir as uid
+  5523; ordering against storage_daemon.cfg's chown). Next step, no deploy: insmod at runtime, chown `/config/sharefs`
+  as storage_daemon.cfg does, install or update one app, and see whether its `appid` appears (BMS's
+  "make bundle dir error"/"open file ... failed" in hilog if not). Stage 1 stays off until BMS's appids appear at
+  boot. Writing them from our own script would stand in for BMS and is not the plan. The two-app URI-grant test was
+  not reached.
 - Rollback: redeploy the previous asteroids.img. Without the module the mount fails as before (ENODEV). Data risk:
   low. It is a view over `/data/service/el2/100/share`, and without OVERRIDE the module doesn't write as anyone
   but the caller.
