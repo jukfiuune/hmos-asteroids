@@ -223,7 +223,6 @@ static int g_wantImsi, g_wantIccid;
 /* Voice calls as "id,stat;" from +CLCC: the library learns of call changes from Huawei's ^CCALLSTATE, on which it
  * reads the call list again; the modem sends nothing of the kind. */
 static char g_lastCalls[128];
-static int g_lastCallId;
 /* The modem sends no unsolicited codes on any AT channel (at_mdm0, smd7, smd11: silent through incoming calls,
  * 2026-12-16), so without help an incoming call waited for the next idle watch round, up to 5 s. Its voice service
  * (QMI service 9 over QRTR) does report every call state change at once (ALL_CALL_STATUS_IND): the proxy registers
@@ -642,12 +641,40 @@ static int CallStat(int want)
     return -1;
 }
 
+/* How many voice calls the last watch round listed. */
+static int CallCount(void)
+{
+    int id, stat, n, count = 0;
+    for (const char *p = g_lastCalls; sscanf(p, "%d,%d;%n", &id, &stat, &n) == 2; p += n)
+        count++;
+    return count;
+}
+
+/* The modem's +CLCC can fail while a call is disconnecting and another stays up (2026-12-17, a conference: the data
+ * bearer's line, then +CME ERROR: 100): that is no answer, not an empty list. Telephony took the empty list for "all
+ * calls ended" and the remaining call for a new one. The last good voice lines stand in for a failed answer, and the
+ * watch asks again shortly. */
+#define CLCC_CACHE 8
+static char g_clccCache[CLCC_CACHE][128];
+static int g_clccCached, g_clccFailed;
+
 static void BuildClcc(void)
 {
     int id, stat;
+    if (g_clccFailed) {
+        Log("call: the modem's +CLCC failed; the last good list (%d) answers", g_clccCached);
+        for (int i = 0; i < g_clccCached; i++)
+            ToClient(g_clccCache[i]);
+        ToClient("OK");
+        return;
+    }
+    g_clccCached = 0;
     for (int i = 0; i < g_lineCount; i++) {
-        if (IsVoiceCall(g_lines[i], &id, &stat))
+        if (IsVoiceCall(g_lines[i], &id, &stat)) {
             ToClient(g_lines[i]);
+            if (g_clccCached < CLCC_CACHE)
+                snprintf(g_clccCache[g_clccCached++], sizeof(g_clccCache[0]), "%s", g_lines[i]);
+        }
     }
     ToClient("OK");
 }
@@ -657,7 +684,13 @@ static void BuildClcc(void)
 static void WatchCalls(void)
 {
     char calls[128] = "", item[16], line[64];
-    int id, stat, audio = 0;
+    int id, stat, audio = 0, n;
+    if (g_clccFailed) {
+        Log("watch: the modem's +CLCC failed; calls kept as \"%s\", asked again", g_lastCalls);
+        if (g_nextWatch > NowMs() + 300)
+            g_nextWatch = NowMs() + 300;
+        return;
+    }
     for (int i = 0; i < g_lineCount; i++) {
         if (IsVoiceCall(g_lines[i], &id, &stat) && strlen(calls) < sizeof(calls) - sizeof(item)) {
             snprintf(item, sizeof(item), "%d,%d;", id, stat);
@@ -666,14 +699,26 @@ static void WatchCalls(void)
                 snprintf(line, sizeof(line), "^CCALLSTATE: %d,%d,0", id, stat);
                 ToClient(line);
             }
-            g_lastCallId = id;
             /* Active, held, dialing or alerting: an incoming call gets audio once answered, as on Android. */
             audio |= stat <= 3;
         }
     }
-    if (calls[0] == '\0' && g_lastCalls[0] != '\0') {
-        snprintf(line, sizeof(line), "^CCALLSTATE: %d,6,0", g_lastCallId);
-        ToClient(line);
+    /* Each call that left the list ended (not only the last one when all are gone: in a conference the one that
+     * hung up was never reported, 2026-12-17). */
+    for (const char *p = g_lastCalls; sscanf(p, "%d,%d;%n", &id, &stat, &n) == 2; p += n) {
+        char key[16];
+        int gone = 1;
+        snprintf(key, sizeof(key), "%d,", id);
+        for (const char *q = calls; *q; q = strchr(q, ';') + 1) {
+            if (!strncmp(q, key, strlen(key)))
+                gone = 0;
+            if (strchr(q, ';') == NULL)
+                break;
+        }
+        if (gone) {
+            snprintf(line, sizeof(line), "^CCALLSTATE: %d,6,0", id);
+            ToClient(line);
+        }
     }
     if (strcmp(calls, g_lastCalls))
         Log("watch: calls \"%s\"", calls);
@@ -1213,14 +1258,16 @@ static void HandleCommand(const char *line)
         cmd = "AT+CHUP";
     /* Declining: the library releases a ringing call like any other (AT+CHLD=1<id>), which this modem refuses for a
      * call not yet answered (+CME ERROR: 257) and the caller kept hearing it ring. An incoming call (stat 4) is
-     * rejected with +CHUP, a waiting one (stat 5, another call active) with +CHLD=0 (user busy). */
+     * rejected with +CHUP, a waiting one (stat 5, another call active) with +CHLD=0 (user busy). The same refusal
+     * hit an outgoing call cancelled before the far end answered (dialing 2, alerting 3; 2026-12-17: the other phone
+     * kept ringing): +CHUP too, when it is the only call (+CHUP ends them all). */
     int chldId;
     char chldEnd;
     if (port == 0 && !strncmp(up, "AT+CHLD=1", 9) && sscanf(up + 9, "%d%c", &chldId, &chldEnd) == 1) {
         int stat = CallStat(chldId);
-        if (stat == 4 || stat == 5) {
-            cmd = stat == 4 ? "AT+CHUP" : "AT+CHLD=0";
-            Log("call: %s rejects ringing call %d as %s", up, chldId, cmd);
+        if (stat == 4 || stat == 5 || ((stat == 2 || stat == 3) && CallCount() == 1)) {
+            cmd = stat == 5 ? "AT+CHLD=0" : "AT+CHUP";
+            Log("call: %s ends call %d (stat %d, not connected) as %s", up, chldId, stat, cmd);
         }
     }
     /* Incoming SMS stored, not routed (mt 2 -> 1): see g_smsWaiting. */
@@ -1335,6 +1382,8 @@ static void ModemLine(int port, const char *line)
         if (IsFinal(line)) {
             if (!g_watch)
                 Log("<-%d %s", port + 1, line);
+            if (!strcmp(g_queries[g_queryIndex], "AT+CLCC"))
+                g_clccFailed = strcmp(line, "OK") != 0;
             if (++g_queryIndex < g_queryCount) {
                 ToModem(port, g_queries[g_queryIndex]);
                 return;
@@ -1973,8 +2022,10 @@ int main(int argc, char **argv)
                 NEVER;
             g_watch = 1;
             g_watchRounds++;
-            StartInternal(0, BuildWatch, 10, "AT+CPIN?", "AT+CREG?", "AT+CGREG?", "AT+CEREG?", "AT+COPS?",
-                "AT$QCRSRP?", "AT$QCRSRQ?", "AT+CSQ", "AT+CLCC", "AT+CPMS?");
+            /* No +CPMS?: incoming SMS come from WMS's event reports alone since 2026-12-17 (the S1 round: WMS reported
+             * every message, the stored-message poll delivered none). Its fetch path below stays unused until removed. */
+            StartInternal(0, BuildWatch, 9, "AT+CPIN?", "AT+CREG?", "AT+CGREG?", "AT+CEREG?", "AT+COPS?",
+                "AT$QCRSRP?", "AT$QCRSRQ?", "AT+CSQ", "AT+CLCC");
         }
         /* The next reported message, read ahead while the library has none outstanding. */
         if (g_wmsUp && g_wmsReading < 0 && g_wmsReady < 0 && g_smsIndex < 0 && g_wmsQueued > 0) {
