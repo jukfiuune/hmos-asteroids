@@ -221,6 +221,12 @@ nohup sh -c 'U=/proc/1/root/sys/fs/cgroup/unified; i=0; while [ $i -lt 240 ]; do
                     echo THAWED > $g/freezer.state && n=$((n + 1))
             done
             echo "$(date "+%m-%d %T") thawed ${C#$U/} and $n app groups" >> /data/local/tmp/anco-thaw.txt
+            # The first thaw leaves the lxc state at FROZEN, which refuses every later pause: the guest keeps running
+            # (a kept workaround, docs/gaps.md Q7). Logged once per container.
+            if [ "$first" != "${C}" ]; then first=${C}
+                m="anco: first pause thawed behind lxc: lxc state stays FROZEN, later pauses are refused, the guest keeps running (gaps.md Q7)"
+                echo "hmos-prep: $m" > /dev/kmsg; echo "$(cut -d" " -f1 /proc/uptime) prep: $m" >> /data/local/tmp/asteroids-boot.log
+            fi
         done
         sleep 5
     done' </dev/null >/dev/null 2>&1 &

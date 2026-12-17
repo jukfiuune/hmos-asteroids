@@ -29,6 +29,20 @@ if [ -n "$stuck" ]; then
 else
     say "broker round-trip" "ok (no broker call outstanding for 5 s)"
 fi
+# The container pause is blocked, a kept workaround (docs/gaps.md Q7): the first pause after boot freezes the guest,
+# fails, and 65-anco.sh's watcher thaws the cgroup behind lxc, whose state stays FROZEN, so lowpower_manager's later
+# pauses (every ~6 s with no Android app in front) are refused at once (iSulad -205) and the guest keeps running.
+# "!" if the guest's cgroup is frozen at two looks 10 s apart (a pause that went through: nothing resumes it yet).
+C=$(ls -d /proc/1/root/sys/fs/cgroup/unified/isulad/*/ 2>/dev/null | head -1)
+f0=$(grep -c "frozen 1" ${C}cgroup.events 2>/dev/null); sleep 10; f1=$(grep -c "frozen 1" ${C}cgroup.events 2>/dev/null)
+n=$(chroot $R /system/bin/hilog -x 2>/dev/null | grep -c "Pause container .* failed -205")
+if [ "$f0$f1" = 11 ]; then
+    say "container pause" "! guest frozen for 10 s or more: a pause went through and nothing resumes it (gaps.md Q7)"
+elif [ "$n" -gt 0 ]; then
+    say "container pause" "ok: blocked (lxc state FROZEN, guest running; $n refused attempts in the live log)"
+else
+    say "container pause" "ok: guest running, no refused attempt in the live log; first thaw: $(grep "first pause" /data/local/tmp/asteroids-boot.log 2>/dev/null | tail -1 | cut -c1-80)"
+fi
 
 echo "== 65-anco.sh"
 grep ' prep: anco' /data/local/tmp/asteroids-boot.log 2>/dev/null | sed 's/^/  /'
