@@ -30,8 +30,9 @@ sets `t->from_pid` for one-way calls and reports it as sender_pid ([kernel.md](k
 
 - Keyboard (`common/keyboard`, built on the PC with hvigor 6.26 and the 6.1 SDK, `build.sh`): English QWERTY, Bulgarian
   phonetic, symbols, digits on long press, system colors and HM Symbol icons; keys follow raw touch events so
-  overlapping presses keep order (2026-11-13). Enabled in Settings > System > Input methods. Celia Keyboard's English
-  pack needs a Huawei app credential (the attestation wall below); its 英 key types English without it.
+  overlapping presses keep order (2026-11-13). Enabled in Settings > System > Input methods. Not built
+  into the current image or installed. Celia Keyboard's language packs need a Huawei app credential (the attestation
+  wall below); English and Russian work without them (Celia Keyboard languages, below).
 - Petrelgram (Telegram with forum topics, English UI): `common/apps/build-petrelgram.sh` builds v1.5.9's ArkTS side on the
   PC with Huawei's Command Line Tools 26.0.1.290 (PC `~/harmony-build/tools/hmos-cli-26`, API 26), takes TDLib, tgcalls and libentry.so
   from the release, packs the user's api_id/api_hash (on the PC only) and applies `common/apps/petrelgram-*.patch`:
@@ -40,6 +41,32 @@ sets `t->from_pid` for one-way calls and reports it as sender_pid ([kernel.md](k
   `sign-petrelgram.sh` (the earlier path: sign the upstream release) is superseded.
 - Harlgram (`common/apps/build-harlgram.sh`, TDLib via Node-API, API lowered to 21): starts to its welcome screen, Chinese
   UI; superseded by Petrelgram.
+
+## Celia Keyboard languages (2026-12-17)
+
+Celia (com.huawei.hmos.inputmethod 1.2.6.467, /system/app/CeliaKeyboard: main HAP, previewscanHap, clipboardHap, skin
+HSP) defines 29 languages in its HAP (rawfile/subtype/base/language_list_config.json; no Bulgarian), with JSON key
+layouts on templates (rawfile/config/<device>/0/<mode>/*.json, config/template/). Latin and Cyrillic prediction is an
+AOSP LatinIME port (libimeengine.so); it opens a language's dictionary at el1 `files/dict/<lang>/<lang>_0/<lang>_0`
+(AOSP binary format; version 202 is read). Its "Add keyboard" downloads that pack from Huawei's cloud (UCS
+credential: the attestation wall), so it fails; the region params don't gate the list.
+
+- Working (on the phone): English (US) and Russian, enabled by writing Celia's active list (el1 preferences/setting.xml,
+  `pref_active_language_list`) with `common/apps/celia/seed-celia.sh`. English predicts from the dictionary bundled in
+  the HAP, Russian from AOSP's `main_ru.dict` (`build-dicts.sh`). Switch with a long press on the globe key. Search
+  fields get no suggestions (Celia commits letters directly there). `scripts/health.sh` shows the state.
+- Bulgarian phonetic inside Celia: not working, stopped for a decision. `patch-celia.py` adds bg (`bg-phonetic.json`:
+  our keyboard's ЯВЕРТЪ rows, ѝ as the 31st key and on long press of и, digits on the top row's long press) and
+  `build-dicts.sh` builds a dictionary with AOSP's dicttool from hermitdave/FrequencyWords' bg list (CC-BY-SA-4.0).
+  With the patched HAP bound over /system/app (`stage-celia.sh --bind`, runtime only), Celia lists Български in Settings
+  > Manage but its language switcher leaves it out: the bytecode has per-subtype tables (SubType, SettingConfigData)
+  and language lists (LanguageCloneUtils) without bg, even with the subtype id borrowed from Filipino. Installing the
+  re-signed packages through BMS (which would also register the new subtype) is refused: error 9568344, "signature
+  verify failed in capability list" (install_list_capability.json pins Celia to Huawei's signature). Ways on, each a
+  decision: patch modules.abc's tables (bytecode edit, then the same bind or install question); add our signature to
+  Celia's entry in install_list_capability.json and reinstall it (data reset, privileges keyed to the signature);
+  or our own keyboard (above), which has Bulgarian phonetic now and lacks prediction (LatinIME could be ported as
+  Huawei did).
 
 ## Walls
 

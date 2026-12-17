@@ -134,6 +134,7 @@ Counts (rows below): PROPER 30 (plus 9 rows retired by those), KEEP 43, REMOVE 1
 | J6 | Software PIN (OpenHarmony pin_auth), `PinAuth::Init` wrapper, 96→64-byte pinData patch (`common/pinauth/*`) | TEE PIN | lock screen | L · - | yes | ok | PROPER already (`DP/pin_auth/hdi_service`); a newer pin may drop the patch and the wrapper |
 | J7 | Guest keymaster software-only: `const.tee.hwkeymaster.enable=false` (`65-anco.sh:85-89`), keystore_anco removed (`build-anco-adreno.sh:46`) | no iTrustee | Android apps' keys | L (bind failure) · - | yes | n/c | KEEP (closed TEE) |
 | J8 | Huawei attestation, AppGallery, store apps | TEE-signed TA and keys | Weather, Maps, DroiTong download | - | - | - | KEEP-parked (`STATE.md`) |
+| J9 | Celia Keyboard languages enabled by writing its `pref_active_language_list` and dropping AOSP LatinIME dictionaries into its el1 `files/dict` (`common/apps/celia/seed-celia.sh`, docs/apps.md) | language packs download behind attestation (J8) | Celia: en_US, ru | L (`health.sh` keyboard lines) · - | yes | ok (2026-12-17: both switch and predict) | KEEP until packs can be obtained; Bulgarian: DECIDE (docs/apps.md) |
 
 ### K. SceneBoard and framework client patches (donor binaries)
 

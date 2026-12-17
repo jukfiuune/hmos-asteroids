@@ -1,0 +1,10 @@
+{
+  "comment": "Bulgarian phonetic for Celia Keyboard, key for key the arrangement of our own keyboard (hmos-asteroids-apps common/keyboard, Keyboard.ets BG_ROWS): 11/11/8 letters. Celia's 31-letter Cyrillic template (Key31, Russian compact) has 9 keys in the bottom row; the 9th is ѝ, which our keyboard lacks (it is also on long press of и). Long press on the first ten keys of the top row gives 1..0 as in our keyboard; ч has none.",
+  "rows": [
+    ["я", "в", "е", "р", "т", "ъ", "у", "и", "о", "п", "ч"],
+    ["а", "с", "д", "ф", "г", "х", "й", "к", "л", "ш", "щ"],
+    ["з", "ь", "ц", "ж", "б", "н", "м", "ю", "ѝ"]
+  ],
+  "digits": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+  "extra": {"и": ["ѝ"]}
+}
