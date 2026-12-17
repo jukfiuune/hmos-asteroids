@@ -9,14 +9,15 @@ booted.sh's Docs binds).
 | Filesystem, use | Verdict |
 |---|---|
 | sharefs at `/mnt/share/<id>` (per-app share dirs, `user_id=` only) | **Feasible as is**: OpenHarmony's code as a module, two one-line build fixes |
-| sharefs over Docs (`/mnt/user/<id>/currentUser/other`, `override_support_delete`) | **Not without implementing the override semantics ourselves**: the open code parses the option and ignores it, and its level-based permission model is wrong for Docs (below). About a 150-line patch to sharefs, our design |
+| sharefs over Docs (`/mnt/user/<id>/currentUser/other`, `override_support_delete`) | **Not without implementing the override semantics ourselves**, plus a DEC stand-in for per-token grants to match HarmonyOS. This is the stage that fixes DroiTong's 660 APK install (section 4): the open code parses the option and ignores it, and its level-based permission model is wrong for Docs (below). About a 150-line patch to sharefs, our design |
 | sharefs on appdata (`sniffer,...`) | **Not without reimplementing `sniffer`**: an unknown Huawei option that the open code rejects (EINVAL). Not needed: storage_daemon tolerates the failure |
 | hmdfs, local (single-device) mode | **Feasible with listed patches**: four build fixes, one unexported symbol avoided, and the Huawei mount option `no_delete_name=` added. Without that last one the account mount fails, and with `distributed_file_property=true` the user's storage then doesn't mount at all |
 | hmdfs, cross-device mode | Not needed here (no peer devices); untested; the donor also uses an ioctl the open code lacks |
 
-Two findings outside the kernel matter more for Files and the Android container than either filesystem. They
-need no kernel change (section 3): storage_daemon's `PrepareAppdataDir` never runs after the first boot, and init's
-`/mnt` has no `/mnt/data`.
+Two findings outside the kernel come first (section 3) and need no kernel change: storage_daemon's
+`PrepareAppdataDir` never runs after the first boot, and init's `/mnt` has no `/mnt/data`. The one container symptom
+the kernel side does fix is the 660 APK that DroiTong can't read (section 4). It needs stage 0 plus the sharefs Docs
+override (stage 2), and a DEC stand-in to keep HarmonyOS's per-grant limits.
 
 ## 1. Source and build
 
@@ -171,8 +172,9 @@ prerequisite for hmdfs's `cloud_dir` and the cloud mount, and for the container'
 
 ## 4. The Android container
 
-The anco session's notes (shared notes folder, `anco-notes.md`) describe the install chain only, not the storage
-symptom. The user's description was not available to this study. What the config and the phone show:
+The storage symptom measured by the anco session is in [anco.md](anco.md) (commit 4059111): an APK from Files >
+Download installs only when it is world-readable. Its read path is traced at the end of this section. First, the
+container's own storage mounts, as the config and the phone show them:
 
 - iSulad's container config (`anco_override_hostconfig.json`) binds no hmdfs or sharefs path. The storage glue is
   `virt_device_broker.cfg`, `/system/etc/virt_service/xbind_server/xbind-mount.json` and `/system/bin/hmos_bindfs`,
@@ -188,10 +190,48 @@ symptom. The user's description was not available to this study. What the config
 - **Media DB** `oh_mldb` (FUSE bindfs of medialibrary's rdb into the guest's MediaProvider): **missing**, no FUSE mount.
 - `/dev/fuse` is `root:root 0660` in init's `/dev`. Whether hmos_bindfs runs as root was not checked.
 
-So a real sharefs/hmdfs would fix none of the container's visible storage gaps. The A2O direction (Android files in
-HarmonyOS's Docs) and the media DB need `/mnt/data` (section 3) and a working FUSE bindfs (its log and `/dev/fuse`
-access), and these are the likely culprits for "Android storage" trouble. hmdfs would make `/storage/media/<id>` the
-device view the O2A binds expect, with the same contents.
+### Installing an APK from Files (the user's symptom, [anco.md](anco.md) "Installing an Android app")
+
+An APK in Files > Download with mode 660 (owner 20001006, group 1006 file_manager, as Docs files are created) fails
+in DroiTong's FileTransformPage with `fileUri catch failed! {"code":13900012}`. `chmod 644` fixes it. The read path:
+
+- It is **DroiTong's own HarmonyOS process** that reads the file, not the guest. DroiTong (`com.droi.tong`, uid
+  20020201 on this phone, the owner of `/data/service/el2/100/share/com.droi.tong`) requests no file permission at all
+  (module.json: INTERNET, GET_NETWORK_INFO, KEEP_BACKGROUND_RUNNING, ACCESS_FUSION_MANAGER). It gets the file as a
+  `file://docs/storage/Users/currentUser/Download/...` URI that Files grants when it opens the APK. OpenHarmony's
+  file URI code returns the sandbox path itself for the `docs` authority, and the app opens it there.
+- 13900012 is EACCES. A missing path would be 13900002, ENOENT. So `/storage/Users` exists in DroiTong's sandbox.
+  Without FILE_ACCESS_MANAGER, that is appspawn's FILE_ACCESS_COMMON_DIR bind of `/mnt/user/100/sharefs/docs`
+  (`appdata-sandbox.json:802-811`). Other apps that request no file permission have the same bind on the phone
+  (`/proc/<pid>/mountinfo`: com.huawei.hmos.files, `com.ohos.sceneboard:AodSettingsAbility`,
+  `privacycenter:sys/commonUI`, all `/user/100/sharefs/docs`). On this port that path is booted.sh's plain bind of
+  Docs, so ext4 modes decide. DroiTong's uid isn't the owner and it has no gid 1006 (no FILE_ACCESS_MANAGER), so a
+  660 file is refused and a 644 one is readable (directories are `drwxrws--x`, so others can traverse). Not checked
+  live: DroiTong wasn't running during this check, so its groups and mountinfo are inferred from the error code and
+  the config.
+- Not the other two routes. The `/mnt/share/100/<bundle>` file-share route: `share/com.droi.tong` is empty, no `r/`
+  entry was made, and storage_daemon's sharefs mount there fails anyway (ENODEV). The guest's `MyHarmonyOSDevice`
+  bind: the guest isn't involved until DroiTong has copied the APK, and that bind is a plain read-only bind on the
+  donor too (`xbind-mount.json` O2A), so its modes are the same as here.
+- What HarmonyOS presents there: `sharefs/docs/currentUser` is a bind of `currentUser/other`, a sharefs mount of Docs
+  with `override_support_delete` (`storage_mount_info.json`). Its job is to let a 660 file through to apps that are
+  neither owner nor group. Per-file access is then decided by the token's grant, not by modes. The donor's
+  sandbox_manager and appspawn hold that per-token policy in the kernel through `/dev/dec`
+  (`libsandbox_manager_service.z.so`: `/dev/dec`, `dec_permission`; `libappspawn_sandbox.z.so`: `/dev/dec`;
+  `libappspawn_dec_util.z.so`: `dec-paths`, `/storage/Users/currentUser`). This kernel has no `/dev/dec`, and the
+  open 6.6 tree has no DEC code. OpenHarmony's DEC module lives outside the kernel tree (not located in this study).
+- Which stage fixes it: **stage 2 (S3, sharefs override over Docs)**, which needs **stage 0** so storage_daemon makes
+  and mounts `currentUser/other` itself. Stage 1 (`/mnt/share`) isn't on this path. Stage 3 (hmdfs) only changes the
+  view below sharefs (the lower is `/storage/media/100/local/files/Docs`); its permission mapping doesn't reach
+  DroiTong. **The catch:** S3 without DEC lets every app that has the `sharefs/docs` bind read and write all of
+  Docs, not just the granted file. That is wider than HarmonyOS. Parity needs a DEC stand-in (a small LSM-style
+  check of path against token, as kstate and hwlog stand in for Huawei devices), or S3 limited to read-only
+  for non-owners (registered as a workaround). The narrow alternative anco.md names, a mode rule for Download, is a
+  workaround in userspace and leaves HarmonyOS's design aside.
+
+So stage 0 and stage 2 fix the APK install. The other container gaps (A2O, media DB) need `/mnt/data` (section 3) and
+a working FUSE bindfs (its log and `/dev/fuse` access). hmdfs would make `/storage/media/<id>` the device view the
+O2A binds expect, with the same contents.
 
 ## 5. Encryption, `/dev/code_sign`, keys
 
@@ -248,6 +288,9 @@ Every stage starts with a runtime test: `insmod` from `/data/local/tmp`, a manua
 - Test: needs stage 0, so storage_daemon makes `currentUser/other`. An app with FILE_ACCESS_COMMON_DIR and no
   file_manager gid lists and creates files in `/storage/Users/currentUser/Download`; new files on ext4 are owned
   `20001006:1006` (Docs' owner); the file manager still lists them. Then booted.sh's sharefs bind can go.
+  The user's case: a 660 APK in Files > Download (`20001006:1006`, no chmod) opens from Files in DroiTong and
+  installs, with no `fileUri catch failed! {"code":13900012}` in hilog. Check also that an app that has the bind but
+  no grant can't read it: without a DEC stand-in it can, and the stage must say so.
 - Rollback: an S1+S2 module (override options ignored; the Docs mount gets level semantics, so booted.sh must bind
   over it again) or no module. Data risk: medium. Writes from many apps to the user's real Docs, with ownership
   decided by our code. Test first on a scratch lower dir with insmod.
