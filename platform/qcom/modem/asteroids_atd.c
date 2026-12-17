@@ -1678,6 +1678,10 @@ static void WmsDelete(int index)
                           index >> 16 & 0xff, index >> 24 & 0xff, 0x12, 1, 0, WMS_MODE_GW };
     Log("sms: deleting message %d (WMS)", index);
     WmsSend(WMS_DELETE, t, sizeof(t));
+    /* The modem gives the next message the same index: it must count as new again (until 2026-12-17 every message
+     * after a boot's first was ignored by both paths). */
+    IndexDel(g_wmsKnown, &g_wmsKnownCount, index);
+    PollSeenForget(index);
 }
 
 /* What is stored already: unread received messages (tag 1), then read ones (tag 0: a read the proxy didn't finish;
@@ -1879,6 +1883,10 @@ int main(int argc, char **argv)
         /* A message read from WMS goes to the library at the first idle moment, not after the next timeout. */
         if (g_wmsReady >= 0 && g_smsIndex < 0 && g_libraryUp && g_state == IDLE && g_queueHead == g_queueTail &&
             g_pduPort < 0 && g_ports[0].fd >= 0 && g_ports[0].bound)
+            timeout = 0;
+        /* Nor does a reported message wait for the next wake-up to be read (the read starts below, before the QMI
+         * input of the same pass: with no timer that was up to a minute, 13.8 s on 2026-12-17). */
+        if (g_wmsUp && g_wmsReading < 0 && g_wmsReady < 0 && g_smsIndex < 0 && g_wmsQueued > 0)
             timeout = 0;
         int n = poll(fds, 1 + SLOTS + DATA_CALLS + 1, timeout);
         if (n < 0 && errno != EINTR)

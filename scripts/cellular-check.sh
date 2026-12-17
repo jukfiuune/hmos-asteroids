@@ -24,8 +24,9 @@ reg "SMS (WMS)" "sms: WMS reports (on|refused)"
 reg "network (NAS)" "nas: indications"
 reg "signal (NAS)" "nas: signal thresholds"
 reg "SIM (UIM)" "uim: card events"
-l=$(echo "$B" | grep "sms: WMS lists" | tail -1 | cut -d" " -f2-)
-case "$l" in "") bad "SMS (WMS): no stored-message list on this boot";; *failed*) bad "$l";; *) ok "$l";; esac
+# Two lists per round (unread, read); the read one answers an error when there are none: one good answer is enough.
+l=$(echo "$B" | grep "sms: WMS lists" | grep -v failed | tail -1 | cut -d" " -f2-)
+case "$l" in "") bad "SMS (WMS): no successful stored-message list on this boot";; *) ok "$l";; esac
 s=$(echo "$B" | grep "watch: SIM" | tail -1 | cut -d" " -f2-)
 case "$s" in *ready*) case "$s" in *not*) bad "$s";; *) ok "$s";; esac;; *) bad "no SIM state on this boot";; esac
 r=$(echo "$B" | grep -E "<< \+CREG: (2,)?[0-9]" | tail -1 | sed -E "s/.*\+CREG: (2,)?([0-9]).*/\2/")

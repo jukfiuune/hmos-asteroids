@@ -88,7 +88,7 @@ signing key, `~/.local/share/hmos-asteroids/kernel_signing_key.pem`; super.img i
 | vendor_boot.img | `17a76b27251e4021246416dcbae7cc1ad1ead870ad9d95c8a7ecaab56d281819` |
 | init_boot.img | `1778e7f56785d95984e2658da6a98c26eca0c18426ba8c08031254141e59be0c` |
 | dtbo.img | `ccce2522e0f344aeb1de44b6398c383453316c44084ef9ff277feed4ca7ca466` |
-| asteroids.img | `efc8e2a99edfa8868fd56d0464aa2b1de5fb647935bdccd9a79ea93640a6cb70` |
+| asteroids.img | `1280be86eae39e5fd776868417ba7d0ee85f8473d9b69715415e3147a14887a5` |
 | android.img | `e6f2ec3032945e92e05eac738be9969227ceef6a29d33ea6519a89491a277212` |
 | super.img (sparse) | `c81a2977e99883860766758ed81bf9e39cac9bf936e74ce955159dc65d0680db` (made with the previous asteroids.img, b65cf94d; not remade since) |
 
