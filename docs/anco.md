@@ -135,3 +135,63 @@ From the laptop, the phone running HarmonyOS:
    to check the -205 path and the 2 s thaw wait.
 6. TTL rules: enable `CONFIG_NETFILTER_XT_TARGET_HL` only if tethering-style TTL checks matter; nothing here needed it.
 7. Small: the guest's blkio/schedtune/timerslack warnings at app start; the engine plugin copy's label (works unlabelled).
+
+## Container pause: design (2026-12-17, not built; docs/gaps.md Q7)
+
+**What pause is on the donor** (strings of isulad, lxc-start, librgm_engine_plugin_server, liblowpower_manager_service,
+and `/system/etc/anco/outer/res_sched_config.xml`). lowpower_manager (in resource_schedule_service) decides by its
+policy file: `pauseAncoScene` 2, `chargeAllowPause` 0, `perceptibleAllowPause` 1, `unPauseTimer` 300 s,
+`netpackagetUnfrzSwitch` true, a quota of guest load per time window. It sends PRE_FREEZE to every broker, then
+hmos_fusion_manager's PauseContainer goes through rgm_manager to isulad (`do_pause_container`, `lcr_pause`) and lxc:
+1. cgroup2 freeze: `cgroup.freeze` = 1 on `/sys/fs/cgroup/unified/isulad/<id>`, wait for `frozen 1` in cgroup.events.
+2. "deep freeze", HongMeng's: mkdir `/dev/frz/isulad/<id>/anco_deep_frozen` in the v1 freezer (iSulad.cfg binds
+   `/dev/frz` at `/sys/fs/cgroup/freezer`), write FROZEN to its `freezer.state` and to `hm.freezer.pin_state`.
+   isulad also reads `/dev/frz/isulad/<id>/freezer.state`. libmemmgrservice knows `anco_deep_frozen` too, presumably
+   to reclaim the frozen guest's memory. "Pin" exists only on HongMeng: Linux's freezer has no such file.
+Resume runs the other way, on: an Android app opened, a binder call into the guest (lowpower_manager gets kstate's
+mask-16 events through its mask 80 and checks "calledPid in anco"), a network packet for the guest (Huawei's
+`/proc/net/proc_netstat/ctrl`, absent here), and `unPauseTimer`.
+
+**What fails here.** lxc returns -205 within 5 ms. In November the cgroup2 freeze was seen to happen and be undone
+(the freeze watcher's story), so step 1 works and step 2 fails: `/dev/frz/isulad/` doesn't exist (resource_schedule_service's
+cfg `rm -rf`s and remounts `/dev/frz` with only Frozen/Thawed/DeepFrozen*, and cgroups.sh restarts it), and
+`hm.freezer.pin_state` can't exist. Which of the two lxc trips on first is the first test below (lxc's `[DHDEBUG]` lines).
+
+**Kernel.** Nothing to add: `CONFIG_CGROUP_FREEZER=y` (v1), cgroup2's `cgroup.freeze` (always there in 6.6),
+`CONFIG_MEMCG=y`, `CONFIG_PSI=y`. One kstate gap: its `is_frozen()` sees v1-frozen tasks (TASK_FROZEN, `freezing()`)
+but not cgroup2-frozen ones (they sit in the freezer trap with `task->frozen` set), so a call into a paused guest
+would not be reported. That is a module change, which ships in asteroids.img.
+
+**Fix (all in asteroids.img, no boot partition):**
+1. 65-anco.sh's helper (where the watcher runs) makes `/dev/frz/isulad/<id>` in init's namespace when a container
+   appears, and again after a resource_schedule_service restart wipes `/dev/frz`.
+2. lxc-start's pin_state write: a bound, byte-patched copy that treats its failure as success, old bytes checked
+   first (as for librgm_engine_plugin_server). The v1 FROZEN then holds the guest as on the donor minus pinning.
+3. kstate: `is_frozen()` also checks `task->frozen` (cgroup2), with a new MODULE_VERSION so prep swaps it in.
+4. The freeze watcher: once pauses succeed it would undo every one. It becomes a guard: it thaws only when isulad
+   reports the container running (not paused) and the cgroup has stayed frozen over 10 s, and logs it.
+5. Memory: Linux has no HongMeng reclaim of a frozen guest. After a pause, measure first; if worth it, push
+   anco_memcg to swap/zram with a temporary limit and lift it on resume (zram presence to be checked).
+
+**Calls into a paused guest.** Brokers: PRE_FREEZE/FreezeCancel already queue or cancel. Binder from the host into the
+guest (bms_broker, AMS, notifications, alarms through the brokers): kstate with fix 3 reports the call to
+lowpower_manager, which resumes (RequestAncoRunning). The virtual RIL (anco_vrild to the guest's socket) is not
+binder: a message queues in the socket until resume. So an incoming call or SMS for the guest waits for the next
+`unPauseTimer` (5 min) unless anco_vrild asks for a resume first (its own small change: a resume request through
+hmos_fusion_manager before writing). Push notifications over the network wait the same, because the
+netpacket-unfreeze path needs Huawei's proc_netstat hook.
+
+**Meanwhile, to stop the failing attempts:** `persist.sys.pause_anco_enabled=false` did not (tested). The candidate
+is the policy file: a copy with `pauseAncoScene` 0, bound over `/system/etc/anco/outer/res_sched_config.xml` by
+65-anco.sh (it is read through config-policy; the cloud copy under /data/service/el1/public/ressched/anco/outer/ is
+absent). The meaning of 0 is inferred and must be checked: no "Pre-Freeze" in 2 minutes with the screen on and off.
+
+**Test plan** (phone, after "phone free"; each with freezer-check, anco-check, health.sh before and after):
+1. Capture lxc's `[DHDEBUG]` lines for one pause (isulad's log fifo) to name the failing step; then fixes 1-2.
+2. Screen off, no Android app in front: the container pauses (isulad state paused, cgroup.events frozen 1, v1
+   anco_deep_frozen FROZEN); no PRE_FREEZE loop; the watcher logs nothing.
+3. Thaw latency: open an Android app (F-Droid) from the home screen: first frame, target under 1 s. Post a notification
+   to a guest app from the host side, and the same through an incoming SMS or call via the virtual RIL (SIM in):
+   time to resume and delivery.
+4. Idle cost, screen off 10 min, before and after: guest CPU (cgroup2 cpu.stat), host helpers (virt_device,
+   anco_service_broker), anco_memcg usage and RSS, battery drain from the fuel gauge.
