@@ -12,8 +12,11 @@
  *   mask 8:  "[PID %d KILLED][SIG %d]"                           a signal sent to a frozen process
  *   mask 16: "[TPID %d CALLED][PID %d][1][0][%u][0][%u][%s]"     a synchronous binder call to a frozen process
  *            (called, caller, isFreeze, binder type, transaction flags, level, code, interface)
- * Asynchronous calls aren't reported: they queue in binder and are read on thaw, as on Android. The format was read
- * from libsuspend_manager_service.z.so (netlink_manager.cpp, kstate_callback.cpp).
+ * One-way calls are reported too, with TF_ONE_WAY in the flags: the suspend manager has its own policy for them
+ * ("async wakeup is not allowed ...", "this binder call thaw pid ..."), and AMS starts an ability with one-way calls
+ * (ScheduleAcceptWant, the lifecycle transactions), so a frozen app being launched again is only thawed by this report.
+ * Without it AMS's 10 s lifecycle timeout fired and killed the app (2026-12-17). The format was read from
+ * libsuspend_manager_service.z.so (netlink_manager.cpp, kstate_callback.cpp).
  *
  * The hooks run under binder's and the signal code's locks, so events go through a small ring and a work item.
  * Load it before the WLAN driver: qcacld also creates unit 30 (its "cesium" socket, unused here; failing to create it
@@ -57,9 +60,10 @@ static struct ks_event ring[RING];
 static unsigned int head, tail;
 static atomic_t dropped;
 /* Events delivered so far, in /sys/module/kstate/parameters. */
-static unsigned int signal_events, binder_events;
+static unsigned int signal_events, binder_events, oneway_events;
 module_param(signal_events, uint, 0444);
 module_param(binder_events, uint, 0444);
+module_param(oneway_events, uint, 0444);  /* of binder_events, the one-way ones */
 
 static bool is_frozen(struct task_struct *p)
 {
@@ -122,8 +126,11 @@ static void ks_flush(struct work_struct *w)
 			if (!portid)
 				continue;
 			ret = ks_send(portid, TAG_KSTATE, &data, 16 + n + 1, GFP_KERNEL);
-			if (ret >= 0)
+			if (ret >= 0) {
 				*(e.mask == MASK_SIGNAL ? &signal_events : &binder_events) += 1;
+				if (e.mask == MASK_BINDER && (e.sig_or_flags & TF_ONE_WAY))
+					oneway_events++;
+			}
 			if (ret == -ECONNREFUSED) {  /* the socket is gone */
 				spin_lock_irqsave(&lock, flags);
 				if (clients[i].portid == portid)
@@ -172,7 +179,7 @@ static void on_binder(void *unused, struct task_struct *caller, struct task_stru
 		      struct task_struct *thread_task, int node_debug_id, struct binder_transaction *t,
 		      bool pending_async)
 {
-	if (!t || (t->flags & TF_ONE_WAY) || !wanted(MASK_BINDER))
+	if (!t || !wanted(MASK_BINDER))
 		return;
 	if (!is_frozen(proc_task) && !is_frozen(thread_task))
 		return;
