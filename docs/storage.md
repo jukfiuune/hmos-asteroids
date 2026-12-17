@@ -121,6 +121,10 @@ What is behind each failure:
   "others" read it. On the donor that path is sharefs with `override` over hmdfs, and the grant is enforced by DEC.
   Here sandbox_manager has no `/dev/dec`, so the grant changes nothing. 0644 files work; 0660 files fail.
   gaps.md A7, [hmdfs-plan.md](hmdfs-plan.md) stage 2 (S3 override, DEC stand-in).
+- Since sharefs loads, storage_daemon mounts a sharefs over the real Docs at `sharefs/docs/currentUser` and
+  `currentUser/other` (source `/storage/media/100/local/files/Docs`). booted.sh's ext4 bind still lands on top at
+  `sharefs/docs/currentUser`. It changes nothing for apps: the open sharefs has no `override`, so it shows Docs
+  files with their own owner and mode (0660 stays 0660), as the bind does.
 - **sharefs** (`/mnt/share/100`, each app's `el2/share`) was not used by any of the three. Media and Docs URIs
   have their own paths. Its per-app directories stayed empty before and after. It serves app-sandbox URIs
   (`file://<bundle>/data/storage/...`), which none of these flows produced.
