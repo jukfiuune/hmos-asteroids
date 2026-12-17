@@ -7,8 +7,8 @@
 #     /dev/video* to camera_host, 0660.
 #   - Apps' view of the user's files (/storage/Users/currentUser in their sandboxes, from
 #     /mnt/user/100/sharefs/docs/currentUser): Huawei's storage_daemon mounts sharefs there, which this kernel lacks,
-#     leaving an empty directory (Files showed only the gallery). Once the user is unlocked it gets a bind of the real
-#     Docs. sharefs would also have limited each app to its own share; a bind shows all of Docs.
+#     leaving an empty directory (Files showed only the gallery), or makes nothing at all. It gets a bind of the real
+#     Docs, the path made first when storage_daemon hasn't made it within 2 minutes. sharefs would also have limited each app to its own share; a bind shows all of Docs.
 #   - The panel on: the display wake asteroids-desktop.cfg sends with boot-completed can reach powermgr before
 #     powermgr has acted on boot-completed, which drops it, leaving the panel off. Woken again until the panel is on
 #     (the power-shell service, which has powermgr's permission; a root shell hasn't).
@@ -26,13 +26,25 @@ sh /asteroids/boot/svc/cpu-tuning.sh
 rm -f /dev/sheng-display-route-mode
 chmod 666 $VIDEO_NODES
 (
-    # storage_daemon makes its (empty) mount there when the user is unlocked; the bind goes over it.
+    # storage_daemon may make an (empty) mount there; the bind goes over it. Since the setup wizard ran on the
+    # 2026-12-16 userdata it makes nothing, not even /mnt/user: then after 2 minutes the path is made here, with the
+    # modes of the donor's storage_daemon/storage_user_path.json.
     U=/mnt/user/100/sharefs/docs/currentUser
     DOCS=/data/service/el2/100/hmdfs/account/files/Docs
-    until grep -q " $U " /proc/1/mountinfo; do sleep 2; done
-    if grep -q " $DOCS $U " /proc/1/mountinfo; then log "user docs already mounted"
-    elif mount --bind $DOCS $U; then log "user docs mounted for apps"
-    else log "user docs mount failed"; fi
+    mkpath() {
+        for d in /mnt/user /mnt/user/100 /mnt/user/100/sharefs /mnt/user/100/sharefs/docs $U; do
+            [ -d $d ] || { mkdir $d && chmod 0711 $d; } || return 1
+        done
+    }
+    i=0
+    until { grep -q " $U " /proc/1/mountinfo && [ -d $DOCS ]; } || [ $i -ge 60 ]; do sleep 2; i=$((i + 1)); done
+    if grep -q " $U " /proc/1/mountinfo; then how="over storage_daemon's mount"
+    else how="storage_daemon made no mount in $((i * 2)) s; path made here"; fi
+    if [ ! -d $DOCS ]; then log "user docs: $DOCS missing after $((i * 2)) s; not mounted"
+    elif grep -q " ${DOCS#/data} $U " /proc/1/mountinfo; then log "user docs already mounted"  # root as /data's fs sees it
+    elif ! mkpath; then log "user docs: mkdir $U failed ($how)"
+    elif mount --bind $DOCS $U; then log "user docs mounted for apps ($how)"
+    else log "user docs mount failed ($how)"; fi
 ) &
 on() { grep -A1 '^plane\[' /sys/kernel/debug/dri/0/state | grep -q 'crtc=crtc'; }
 for i in 1 2 3 4 5 6 7 8 9 10; do

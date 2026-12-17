@@ -65,9 +65,18 @@ that layout) moved HarmonyOS's data to the top and our state into `/data/asteroi
   mounts user storage locally; the account is then verified and appspawn stops building `*_preunlock` sandboxes
   ("App data is being decrypted").
 - Files showed only the gallery folder: apps' `/storage/Users` is a sandbox bind of `/mnt/user/100/sharefs/docs`, and
-  the kernel has no sharefs either. svc/booted.sh waits for storage_daemon's mount and binds the real Docs over it in
-  init's namespace (nsenter). Every app sees all of Docs (sharefs would have limited each to its share). These mounts
-  live in init's namespace: look through `/proc/1/root` or `/proc/1/mountinfo`, not M1's `/hmos-root/mnt`.
+  the kernel has no sharefs either. svc/booted.sh binds the real Docs (`/data/service/el2/100/hmdfs/account/files/Docs`)
+  at `/mnt/user/100/sharefs/docs/currentUser` in init's namespace, over storage_daemon's (empty) mount when it makes
+  one. On the first boot of the 2026-12-16 userdata it did (bind at 55.65 s); after the setup wizard (a lock-screen PIN
+  is enrolled) it makes nothing, not even `/mnt/user`, while `/mnt/hmdfs/100`, `/mnt/share/100` and the local binds at
+  `/storage/media/100/local` and `/storage/cloud/100` are there; appspawn then logs `errno:2 bind mount
+  /mnt/user/100/sharefs/docs` for every app and Files is empty. Which storage_daemon step skips it is not known (its
+  boot-time hilog had rotated away). So booted.sh waits up to 2 minutes for that mount and the Docs directory, then
+  makes the path itself (0711 root, as the donor's `storage_daemon/storage_user_path.json`) and binds; each outcome is
+  one `after-boot: user docs ...` line in the boot log. Sandboxes are built at app start: an app already running
+  when the bind is made doesn't see it until it is restarted. Every app sees all of Docs (sharefs would have limited
+  each to its share). These mounts live in init's namespace: look through `/proc/1/root` or `/proc/1/mountinfo`, not
+  M1's `/hmos-root/mnt`.
 
 ## Backups
 
