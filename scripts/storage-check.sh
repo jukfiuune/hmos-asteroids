@@ -6,6 +6,8 @@
 #   - storage_daemon's per-user folders (/mnt/user/100/..., /mnt/data/100) and the media FUSE mount
 #   - Docs reachable at both sandbox sources, and which mechanism provides each (storage_daemon or booted.sh)
 #   - sharefs loaded and mounted at /mnt/share/100 with BMS's appids (stage 1)
+#   - app-to-app share (docs/storage.md, "Sharing between apps"): apps' el2/distributedfiles (hmdfs merge_view, where
+#     Notepad stores what is shared into it) and /dev/dec (sandbox_manager's per-app grant of Docs files)
 # Each line starts with ok or a "!" for something to look at. docs/hmdfs-plan.md, stage 0.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -44,6 +46,10 @@ elif [ -e /data/asteroids/no-sharefs ]; then ok "sharefs off (/data/asteroids/no
 else bad "sharefs not loaded (/asteroids/modules/sharefs.ko)"; fi
 grep -q " /config .* - configfs " /proc/$(pidof foundation | cut -d" " -f1)/mountinfo && ok "configfs visible to foundation (system sandbox)" ||
     bad "foundation sees no configfs at /config (BMS cannot write bundle ids)"
+[ -d $I/mnt/hmdfs/100/account/merge_view/data ] && ok "app el2/distributedfiles backed (hmdfs merge_view)" ||
+    bad "app el2/distributedfiles is an empty root dir (no hmdfs merge_view): apps cannot save there, the Notepad share-in saves nothing (gaps.md A6)"
+[ -e $I/dev/dec ] && ok "/dev/dec present (Docs URI grants enforced)" ||
+    bad "no /dev/dec: a Docs URI grant gives no access, the app reads Docs by file mode only; 0660 files fail (DroiTong APK, Notepad: EACCES) (gaps.md A7)"
 for p in sharefs nosharefs; do
     U=/mnt/user/100/$p/docs/currentUser
     n=$(grep -c " $U " $MI)

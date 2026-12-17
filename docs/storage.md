@@ -98,6 +98,37 @@ that layout) moved HarmonyOS's data to the top and our state into `/data/asteroi
   they were meant to be, and nothing on this port is seen to miss them. `.Recent` is bound by appspawn straight from
   `/storage/media/<id>/local/files/.Recent`, which exists. No `.Trash` path is referenced in the sandbox config.
 
+## Sharing between apps (traced 2026-12-18, sharefs on, image 68ae1215)
+
+The user shared by hand while hilog ran. The capture script is in the session notes: `share-trace.sh`, plus a
+snapshot of `/mnt/share/100/<bundle>`.
+
+| Case | Grant (UriPermMgr) | Target reads | Result |
+|---|---|---|---|
+| Photo from Camera's viewer → share panel → Notepad | media URI, via MediaLibrary's grant table: `GrantPhotoUriPermissionInner ret:0` | yes (fd opened, thumbnail shown) | **fails at save**: Notepad copies attachments into `/data/storage/el2/distributedfiles/...`; `mkdir` → 13900012 (EACCES), "copy file failed", no note |
+| `share-test.txt` (0660 20001006:file_manager) from Files → Notepad | docs URI → sandbox_manager `SetPolicy`: "Mac not enable, default success" (no `/dev/dec`) | **no**: "Permission denied. Open failed" | fails at read and save; the user saw the share-in preview only |
+| `F-Droid-660.apk` from Files → DroiTong | docs URI, flag 67 → SetPolicy as above; AMS starts DroiTong (no AMS stall this time) | **no**: `fileUri catch failed! {"code":13900012}` | DroiTong's error page (the known 660 failure) |
+
+What is behind each failure:
+- **distributedfiles**: appspawn binds `/mnt/hmdfs/100/account/merge_view/data/<bundle>` there, and the bind fails
+  with errno 2: there is no hmdfs, and nothing makes `merge_view`. The sandbox keeps an empty root 0711 tmpfs dir.
+  The backing dirs exist: `/data/service/el2/100/hmdfs/account/data/<bundle>`, one per app (189), owned by each
+  app, gid 1009. Any app that keeps files there can't write. Notepad's share-in is the one seen. gaps.md A6.
+  This is hmdfs territory (stage 3), but a local stand-in bind of that backing tree at `merge_view` would serve
+  single-device use.
+- **Docs files by grant**: ordinary apps (Notepad, DroiTong: groups 1097 3099, no file_manager) see Docs through
+  `/mnt/user/100/sharefs/docs`. That is a plain bind here, so a granted file is readable only if its mode lets
+  "others" read it. On the donor that path is sharefs with `override` over hmdfs, and the grant is enforced by DEC.
+  Here sandbox_manager has no `/dev/dec`, so the grant changes nothing. 0644 files work; 0660 files fail.
+  gaps.md A7, [hmdfs-plan.md](hmdfs-plan.md) stage 2 (S3 override, DEC stand-in).
+- **sharefs** (`/mnt/share/100`, each app's `el2/share`) was not used by any of the three. Media and Docs URIs
+  have their own paths. Its per-app directories stayed empty before and after. It serves app-sandbox URIs
+  (`file://<bundle>/data/storage/...`), which none of these flows produced.
+- Files' "Downloads" category shows nothing, while My phone → Download lists the files (the user's report).
+  Files' categories come from MediaLibrary's index, not the folder. Not traced further.
+
+`scripts/storage-check.sh` reports the two gaps as "!" lines until they are fixed.
+
 ## Backups
 
 - This phone's unique partitions (EFS, and what is still to be taken): [flashing.md](flashing.md), "Before you start".
