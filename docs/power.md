@@ -35,7 +35,20 @@ unit 30 was qcacld's unused cesium socket. `common/power/kstate.c` is that kerne
 reports of signals and synchronous binder calls to frozen tasks (GKI vendor hooks, through a ring and a work item).
 prep.sh loads it before the WLAN driver. resource_schedule_service gets SYS_NICE (v1 cgroups need it to move tasks).
 Checked: with the screen off it froze 4-7 background apps; a signal thawed one within 3 s; counters in
-`/sys/module/kstate/parameters`. lowpower_manager (unit 30, mask 80) isn't running.
+`/sys/module/kstate/parameters`.
+
+2026-12-17: kstate reported only synchronous binder calls, but AMS starts an ability with one-way calls, so a background
+app frozen ~3 s after leaving the screen (Files, commonUI, DroiTong, ...) was never thawed when launched again: AMS's
+10 s lifecycle timeout fired and killed it (`LIFECYCLE_TIMEOUT` with `IS_FROZEN = 1` in /data/log/eventlog). The same
+on 99612dab and, by this mechanism, since 2026-11-13. kstate now reports one-way calls too, with their flags, and the
+donor's suspend manager thaws by its own policy ("this binder call thaw pid ..., caller name:foundation ... 0X11"):
+Files and Calculator resume within 250 ms after 30 s in the background, in the same process. lowpower_manager (in
+resource_schedule_service, mask 80, binder calls into the frozen container) binds its socket to multicast group 1;
+kstate now allows that (NL_CFG_F_NONROOT_RECV), so its channel comes up ("dispatch anco status to kernel" instead of
+"netlink channel is not init"). The module ships in asteroids.img (`/asteroids/modules/kstate.ko`); prep.d/15-kstate.sh
+loads it in place of vendor_boot's older build when MODULE_VERSION differs. `scripts/freezer-check.sh` (run by
+health.sh) checks the module, both clients, the channel and launch kills. Still open: lowpower_manager tries to pause
+the container every ~6 s with the screen on and no Android app in front, and each try fails (docs/gaps.md Q7).
 
 ## Thermal
 

@@ -8,6 +8,7 @@
 #   - native crashes since boot, and anything a test left running (the camera test root)
 #   - cellular: asteroids_atd's QMI registrations, SIM, registration and modem-state (scripts/cellular-check.sh)
 #   - user storage: /mnt/data, init_main_user, per-user folders, media FUSE, Docs at both sandbox sources (scripts/storage-check.sh)
+#   - the app freezer: kstate and its two clients, lowpower_manager's channel, apps killed while frozen at launch (scripts/freezer-check.sh)
 # Each line starts with ok or a "!" for something to look at.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -86,3 +87,4 @@ pgrep -f powerlog-phone >/dev/null && echo "    (powerlog is running)"
 ' 40
 scripts/cellular-check.sh
 scripts/storage-check.sh
+scripts/freezer-check.sh

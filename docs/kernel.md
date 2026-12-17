@@ -35,7 +35,8 @@ worked around where it mattered ([storage.md](storage.md), [apps.md](apps.md), [
 
 M1 loads 341 modules (vendor_boot + recovery + vendor_dlkm lists and dependencies). prep.sh replaces three at runtime:
 icnss2 (patched; only while WPSS is off), hapticdrv (patched; after M1's module made its one firmware attempt) and
-loads kstate while the WLAN driver is out, so kstate gets netlink unit 30 first.
+loads kstate while the WLAN driver is out, so kstate gets netlink unit 30 first. (M1 loads vendor_boot's kstate before the WLAN driver; prep.d/15-kstate.sh then swaps
+in `/asteroids/modules/kstate.ko` from the partition when its MODULE_VERSION differs, so kstate changes ship with asteroids.img.)
 
 ## Facts (carried over from the iOS port, `~/Documents/iosasteroids`)
 
