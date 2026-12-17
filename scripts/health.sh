@@ -5,6 +5,7 @@
 #   - HarmonyOS's services for audio, Bluetooth, sensors, vibration and the camera
 #   - audio: the PAL server's failed writes and the VDI's lost links and recoveries
 #   - native crashes since boot, and anything a test left running (the camera test root)
+#   - cellular: asteroids_atd's QMI registrations, SIM, registration and modem-state (scripts/cellular-check.sh)
 # Each line starts with ok or a "!" for something to look at.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -51,3 +52,4 @@ c=$(for f in /data/log/faultlog/temp/cppcrash-* /data/log/faultlog/faultlogger/c
 grep -q " /camroot " /proc/mounts && bad "the camera test root is up (sh /data/local/tmp/camtest/camx-test.sh stop)" || ok "no test roots left up"
 pgrep -f powerlog-phone >/dev/null && echo "    (powerlog is running)"
 ' 40
+scripts/cellular-check.sh
