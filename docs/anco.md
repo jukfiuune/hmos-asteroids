@@ -152,10 +152,29 @@ Resume runs the other way, on: an Android app opened, a binder call into the gue
 mask-16 events through its mask 80 and checks "calledPid in anco"), a network packet for the guest (Huawei's
 `/proc/net/proc_netstat/ctrl`, absent here), and `unPauseTimer`.
 
-**What fails here.** lxc returns -205 within 5 ms. In November the cgroup2 freeze was seen to happen and be undone
-(the freeze watcher's story), so step 1 works and step 2 fails: `/dev/frz/isulad/` doesn't exist (resource_schedule_service's
-cfg `rm -rf`s and remounts `/dev/frz` with only Frozen/Thawed/DeepFrozen*, and cgroups.sh restarts it), and
-`hm.freezer.pin_state` can't exist. Which of the two lxc trips on first is the first test below (lxc's `[DHDEBUG]` lines).
+**What fails here (measured 2026-12-17 evening, iSulad's log domain 0xD005938 at debug).** Not the deep freeze first:
+lxc's own state of the container is FROZEN (`lxc_cmd_get_state ... is in "FROZEN" state`), so lcr_pause's freeze()
+fails at once and nothing is touched (sampled: neither cgroup.freeze nor a v1 freezer.state changes). How it gets
+there: the first pause after boot freezes the cgroup2 group, the rest of the pause fails (no `/dev/frz/isulad/<id>`
+group), lxc leaves FROZEN, and the freeze watcher thaws the cgroup behind lxc's back after 2 s. lxc's state then stays
+FROZEN for the rest of the boot, which (by accident) keeps every later pause from freezing the guest. With lxc's state
+put back through its own unfreeze (`anco_lxc`, a dlopen of the donor's liblxc, built but reverted) and the v1 group
+created with the container's processes in it, a pause succeeded on the cgroup2 freeze alone, with no `anco_deep_frozen`
+group and no `hm.freezer.pin_state` write, and lowpower_manager stopped retrying. Without the v1 group a pause "fails"
+(141) but leaves the guest frozen with lxc FROZEN, indistinguishable from a real pause by lxc's state alone.
+
+**Resume does not work yet.** With the container paused and kstate reporting cgroup2-frozen tasks (version .3, built
+but reverted), opening an Android app delivered binder events to lowpower_manager (mask 80) and nothing happened for
+15 s; the periodic `unPauseTimer` (300 s) did not resume it either (watched 6.5 min). lowpower_manager logs `select
+failed / Netlink channel is not ready / Check kreq msg error` every ~2 min: it expects something on the channel that
+kstate doesn't send (a reply to its own requests, "kreq"); its NetlinkManager in liblowpower_manager_service.z.so is
+the next thing to read. Brokers that stayed blocked against a paused guest for minutes were restarted
+(`OnBrokerStartUpChanged`, a broker SA removed and added).
+
+**No switch stops the attempts.** `persist.sys.pause_anco_enabled=false` (with a restart) did not; a policy copy with
+`pauseAncoScene` 0 bound over `/system/etc/anco/outer/res_sched_config.xml` stopped the screen-on attempts for a while
+but a pause still came through the charge-mode path ("delay to next state when screen on in charge mode", then
+Pre-Freeze). So the deployed image keeps the accidental block above, and the guest always runs.
 
 **Kernel.** Nothing to add: `CONFIG_CGROUP_FREEZER=y` (v1), cgroup2's `cgroup.freeze` (always there in 6.6),
 `CONFIG_MEMCG=y`, `CONFIG_PSI=y`. One kstate gap: its `is_frozen()` sees v1-frozen tasks (TASK_FROZEN, `freezing()`)
