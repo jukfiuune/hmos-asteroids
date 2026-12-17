@@ -64,29 +64,34 @@ that layout) moved HarmonyOS's data to the top and our state into `/data/asteroi
   `const.distributed_file_property.enabled=false` (prep.sh binds a copy of distributed_file.para), so storage_daemon
   mounts user storage locally; the account is then verified and appspawn stops building `*_preunlock` sandboxes
   ("App data is being decrypted").
-- Files showed only the gallery folder: apps' `/storage/Users` is a sandbox bind of `/mnt/user/100/sharefs/docs`, and
-  the kernel has no sharefs either. svc/booted.sh binds the real Docs (`/data/service/el2/100/hmdfs/account/files/Docs`)
-  at `/mnt/user/100/sharefs/docs/currentUser` in init's namespace, over storage_daemon's (empty) mount when it makes
-  one. On the first boot of the 2026-12-16 userdata it did (bind at 55.65 s); after the setup wizard (a lock-screen PIN
-  is enrolled) it makes nothing, not even `/mnt/user`, while `/mnt/hmdfs/100`, `/mnt/share/100` and the local binds at
-  `/storage/media/100/local` and `/storage/cloud/100` are there; appspawn then logs `errno:2 bind mount
-  /mnt/user/100/sharefs/docs` for every app and Files is empty. Which storage_daemon step skips it is not known (its
-  boot-time hilog had rotated away). So booted.sh waits up to 2 minutes for that mount and the Docs directory, then
-  makes the path itself (0711 root, as the donor's `storage_daemon/storage_user_path.json`) and binds; each outcome is
-  one `after-boot: user docs ...` line in the boot log. Sandboxes are built at app start: an app already running
-  when the bind is made doesn't see it until it is restarted.
-- The bind keeps Docs' owner and modes (20001006:file_manager, drwxrws--x, others x only), which sharefs would have
-  presented per app. Only apps with gid file_manager (ohos.permission.FILE_ACCESS_MANAGER, which appspawn maps to gid
-  1006) can list it. com.huawei.hmos.filemanager has the permission. The Files app com.huawei.hmos.files requests it
-  but isn't granted it: there is no row for it in access_token.db, and its groups are netsys_socket and shader_cache.
-  Until 2026-12-17 only com.huawei.hmos.filemanager was installed on this userdata, so the bind alone was enough.
-  com.huawei.hmos.files (`/system/app/HmFiles`, removable in install_list.json) was installed by a boot at 06:47 UTC
-  that day. booted.sh therefore gives Files' uid (the owner of `/data/app/el1/100/base/com.huawei.hmos.files`) a POSIX
-  ACL entry on Docs and everything under it, rwx on directories and rw on files, inherited by new files through
-  default ACLs. HO_DATA_EXT_MISC and appdata are skipped. Owner, group and mode bits stay as they are. This is done by
-  `/asteroids/bin/user_acl` (common/services/user_acl.c); `user_acl -x <path>` removes the ACLs from one path. Other apps
-  still see only what Docs' modes allow them. sharefs would have limited each app to its share. These mounts live in init's namespace: look through `/proc/1/root` or `/proc/1/mountinfo`, not
-  M1's `/hmos-root/mnt`.
+- Files showed only the gallery folder. Apps' `/storage/Users` is a sandbox bind of one of two storage_daemon paths
+  (`/system/etc/sandbox/appdata-sandbox.json`): `/mnt/user/<id>/sharefs/docs` for ordinary apps (flag
+  FILE_ACCESS_COMMON_DIR), `/mnt/user/<id>/nosharefs/docs` for apps with ohos.permission.FILE_ACCESS_MANAGER (gids
+  file_manager and 1008, plus a bind of `.Recent`) or the FILE_CROSS_APP flag. The kernel has no sharefs. The Files app
+  com.huawei.hmos.files lists nothing itself: its home page is a UIExtension served by
+  `com.huawei.hmos.filemanager:sys/commonUI`, which holds FILE_ACCESS_MANAGER and reads the nosharefs path. Its own
+  code has no `/storage` paths. Docs is 20001006:file_manager drwxrws--x, so commonUI's gid file_manager is what lets
+  it list. svc/booted.sh binds the real Docs (`/data/service/el2/100/hmdfs/account/files/Docs`) at both
+  `.../sharefs/docs/currentUser` and `.../nosharefs/docs/currentUser` in init's namespace, over storage_daemon's (empty)
+  mount when it makes one. On the first boot of the 2026-12-16 userdata it did (bind at 55.65 s). After the setup
+  wizard (a lock-screen PIN is enrolled) it makes nothing, not even `/mnt/user`, while `/mnt/hmdfs/100`,
+  `/mnt/share/100` and the local binds at `/storage/media/100/local` and `/storage/cloud/100` are there. appspawn then
+  logs `errno:2 bind mount /mnt/user/100/...docs` for every app, and Files is empty. Which storage_daemon step skips
+  it is not known: its boot-time hilog had rotated away. So booted.sh waits up to 2 minutes for both mounts and the
+  Docs directory, then makes the missing paths itself (0711 root, as the donor's
+  `storage_daemon/storage_user_path.json`) and binds. Each path gets one `after-boot: user docs ...` line in the boot
+  log. Sandboxes are built at app start: an app already running when the bind is made doesn't see it until it is
+  restarted. An app that gets the sharefs path without gid file_manager sees `currentUser` but can't list it (others
+  have x only). sharefs would have presented Docs to it per app. Apps that need the files go through the
+  filemanager extension or the picker. These mounts live in init's namespace: look through `/proc/1/root` or
+  `/proc/1/mountinfo`, not M1's `/hmos-root/mnt`.
+- Known gaps, `/mnt/user/<id>/...` paths that storage_daemon would make and nothing makes now. No app sandbox binds
+  them: appdata-sandbox.json references only the two docs paths, and the donor's other configs only these. They are
+  storage_daemon's own sharefs views (`storage_daemon/storage_mount_info.json`): `nosharefs/appdata/el1|el2|el5/base`,
+  `el2/cloud` and `el2/distributedfiles` (binds of `/data/app/elN/<id>/base` and hmdfs), and `currentUser/other`,
+  `currentUser/filemgr` and their `appdata` (sharefs mounts of Docs and appdata). Without sharefs they can't be what
+  they were meant to be, and nothing on this port is seen to miss them. `.Recent` is bound by appspawn straight from
+  `/storage/media/<id>/local/files/.Recent`, which exists. No `.Trash` path is referenced in the sandbox config.
 
 ## Backups
 
