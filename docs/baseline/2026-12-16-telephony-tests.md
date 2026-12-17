@@ -122,3 +122,31 @@ down) fails: the modem wants the tag TLV and refuses the mode TLV with it. Fix p
 Idle baseline before the change (image `991d75b5`, screen on, 120.05 s; `/data/local/tmp/idle.sh`): atd 548 write
 and 245 read syscalls, 755 voluntary context switches (wake-ups), 6906 modem glink IRQs, 0 suspends (the phone does
 not suspend with the screen on). The same measurement follows after piece 3.
+
+## 2026-12-17: no calls or SMS while mobile data was off (Wi-Fi on), open
+
+Image 99612dab, one boot; times are uptime in s (atd log), anco_vrild's clock runs ~2 min ahead of the wall clock.
+- 7298.6: Wi-Fi becomes the default network; telephony ends mobile data (`AT^NDISDUP=1,0`), asteroids_data stops the
+  internet PDN (WDS Stop Network, `IPv4: stop network: 0`). anco_vrild: "phone on Wi-Fi: data call no longer shared".
+- 7302.8: atd reports a registration change (cell/area content differs from before the stop); still `+CREG: 1` and
+  `+CGREG: 1` on LTE, as for the whole window.
+- 7298.6-7878: the user called the phone (it never rang) and reports SMS did not arrive. The modem sent no VOICE call
+  status and no WMS event in the whole window; atd ran normally (filter 31, watch rounds 109 and 98 per 15 min, every
+  QMI registration on, +CLCC empty). Nothing reached the AP.
+- 7875.5: the only SMS of the boot arrives (WMS event, handed over, kept by telephony): the operator's "you missed a
+  call" notification for the call that never rang (user). 7878.3: telephony restarts mobile data (Wi-Fi off). An SMS
+  sent during the window, if any, never arrived.
+- 8044: an incoming call rings and connects normally (data up).
+
+Reading: the network treated the phone as unreachable for CS while the internet PDN was down, and queued the
+missed-call notice until it was reachable again; that is a network-side view of the phone, not a loss in atd,
+telephony or the container. Suspect: on this operator's LTE the internet PDN is also the attach default bearer (profile 1
+has an empty APN), and stopping it makes the modem re-attach without CS (PS only), so no CS fallback paging and no SMS
+over SGs, while +CREG still says registered. Not checked yet: the LTE service domain during the window (with data up
+it is CS+PS, NAS GET_SYS_INFO). Not caused by QMI pieces 1-3 (the modem had nothing to deliver) nor by the container
+(it only reacted to Wi-Fi). Data had never been off in a test before.
+
+Reproduction, pending the user: Wi-Fi off, mobile data switch off, one call and one SMS to the phone, data back on;
+with asteroids_voicelog and NAS service-domain sampling before and after the stop. If calls and SMS fail, Wi-Fi is
+not involved and the fix is in asteroids_data's teardown (do not stop the attach/default PDN; release only its own
+client and rmnet). `scripts/cellular-check.sh` now flags an LTE service domain other than CS+PS.
