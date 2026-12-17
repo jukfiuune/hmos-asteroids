@@ -2,13 +2,14 @@
 # reads (/sys/class/thermal/thermal_zone*/type), and why. make-thermal-config.py writes thermal_hdi_config.xml from
 # this (each zone reported under the policy's name), svc/thermal.sh checks every zone at boot. Never a shell_* zone:
 # those are Nothing's virtual NTCs, which only change when Android's thermal daemon writes them.
+# Checked against the phone's zones on 2026-12-17 (types and plausible readings).
 # name	zone	why
 shell	board_ntc	board NTC, the closest real sensor to the back cover (skin proxy)
-ap	ap_ntc	NTC next to the SoC
 soc	cpuss-0	SoC cluster sensor (tsens)
 cpu	cpu-1-0-0	a gold core (tsens)
 gpu	gpuss-0	GPU (tsens)
-battery	battery	PMIC battery NTC
-charger	sc_buck_ntc	charger IC NTC
-pa	ltepa_ntc	modem power amplifier NTC
-usb	usb_port_ntc	USB-C connector NTC
+battery	battery	PMIC battery NTC (two zones carry this type: the NTC, zone 44 on 2026-12-17, and the charger's
+# report, zone 61; both read the battery, about 1 C apart)
+charger	pmiv0104_tz	die of the charger/battery PMIC (PMIV0104); the DT's sc_buck_ntc zone isn't registered here
+pa	uhbpa_ntc	ultra-high-band PA NTC (ltepa_ntc isn't registered here)
+usb	usb2_port_ntc	USB-C connector NTC (usb_port_ntc isn't registered here)

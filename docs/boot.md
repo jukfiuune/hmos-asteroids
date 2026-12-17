@@ -163,3 +163,13 @@ set the flag itself on `init.sceneboard.finish` and stopped the boot animation. 
 `launcher.ready` (57.1 s) came after the forced flag (46.2 s). Now nothing is forced: the animation plays out, sets
 `finished`, and exits when init's boot completed comes. svc/bootevents.sh logs the time, or the events still missing
 after 120 s; `scripts/health.sh` names any missing event and flags the display-wake fallback.
+
+## Boot loop (recovery without hands, 2026-12-17)
+
+Eight services keep the donor's `critical` setting (build/asteroids/services.sh): init reboots the phone when one
+crashes too often. If that loops: `scripts/rescue-hold.sh` (laptop) retries M1's shell until it answers (about 10 s
+into each boot, before the handoff; the shell also survives the handoff) and touches `/data/asteroids/hold`; the
+next boot waits in M1 for `/tmp/m1-go` with super unmapped for writing. Then put the previous image back
+(`common/m1/super/write-super.sh <dir> asteroids`, as `./port deploy` does), `rm /data/asteroids/hold`,
+`touch /tmp/m1-go`. Tested 2026-12-17: shell at 10.6 s, hold seen at 11.0 s, boot resumed after `m1-go`, boot
+completed by init at 58 s.

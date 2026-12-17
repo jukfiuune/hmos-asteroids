@@ -4,13 +4,14 @@ SRC="build/make-services.py donor/pura70proplus-7.0.0.107/base-services.txt dono
      donor/pura70proplus-7.0.0.107/ondemand-services.txt common/init/asteroids-desktop.cfg common/init/asteroids-dev.cfg
      device/asteroids/sched/cpuset-groups.tsv device/asteroids/sched/apply-cpuset-groups.py"
 # Services that keep the donor's "critical" setting ([1, count, seconds]: init reboots the phone when one crashes
-# that often): none until a boot loop is shown to be recoverable over the cable without hands (M1's hold switch,
-# then the previous image). The candidates, all [1, 4, 240] in the donor except samgr [1, 1, 60] and hdf_devmgr
-# [1, 4, 60]: samgr, foundation, appspawn, accesstoken_service, param_watcher, hdf_devmgr, privacy_service,
-# concurrent_task_service. Never render_service (GPU bugs), accountmgr (our HMAC preload), storage_daemon and
-# storage_manager (while the storage work goes on). Every service whose setting is removed is listed in
-# etc/critical-stripped.txt; svc/service-watch.sh logs every unexpected exit either way.
-export ASTEROIDS_CRITICAL=""
+# that often), as the donor has them: all [1, 4, 240] except samgr [1, 1, 60] and hdf_devmgr [1, 4, 60]. A boot loop
+# they cause is recovered over the cable without hands (shown 2026-12-17): M1's shell answers about 10 s into every
+# boot, before the handoff, and stays up after it; scripts/rescue-hold.sh touches /data/asteroids/hold, the next boot
+# stops in M1, write-super.sh puts the previous image back (docs/boot.md, "Boot loop"). Left non-critical:
+# render_service (GPU bugs), accountmgr (our HMAC preload), storage_daemon and storage_manager (while the storage work
+# goes on). Every service whose setting is removed or kept is listed in etc/critical-stripped.txt;
+# svc/service-watch.sh logs every unexpected exit either way. Empty this list to strip them all again.
+export ASTEROIDS_CRITICAL="samgr,foundation,appspawn,accesstoken_service,param_watcher,hdf_devmgr,privacy_service,concurrent_task_service"
 # make-services.py, keeping its "critical" lines in etc/critical-stripped.txt (a failure still stops the build).
 ms() {
     python3 $REPO/build/make-services.py "$@" > $R/etc/.make-services.out || { cat $R/etc/.make-services.out >&2; exit 1; }

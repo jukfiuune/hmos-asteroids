@@ -16,7 +16,9 @@ grep -v '^#' $E/sensors.tsv | while IFS='	' read -r name type why; do
     case $type in shell_*) log "REFUSED: $name maps to $type, a virtual NTC nobody writes"; continue;; esac
     if [ -z "$z" ]; then log "REFUSED: $name: no thermal zone of type $type"
     elif [ -z "$t" ] || [ "$t" -lt 0 ] || [ "$t" -gt 120000 ]; then log "REFUSED: $name: $type (${z##*/}) reads '${t}' (outside 0-120 C)"
-    else log "map $name = $type (${z##*/}) $((t / 1000)).$(((t % 1000) / 100)) C"; fi
+    else log "map $name = $type (${z##*/}) $((t / 1000)).$(((t % 1000) / 100)) C"
+         d=$(grep -lx "$type" /sys/class/thermal/thermal_zone*/type | wc -l)
+         [ "$d" -gt 1 ] && log "note: $d zones of type $type; this check reads the first, the HDI may read another"; fi
 done
 # Cluster levels from policy.tsv, as the service computes them (threshold to enter, clear to leave).
 S=/tmp/asteroids-thermal; mkdir -p $S

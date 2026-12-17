@@ -47,8 +47,8 @@ USB connector): no brightness or charge-current limit, no warning.
 HarmonyOS's thermal service (SA 3303) runs inside powermgr; until 2026-12-17 it had no HDI (Huawei's power_host isn't
 started), so no temperatures. Now (built, first deploy pending):
 
-- `device/asteroids/thermal/sensors.tsv`: policy name -> kernel zone (shell = board_ntc, ap, soc = cpuss-0, cpu,
-  gpu, battery, charger = sc_buck_ntc, pa, usb). Never `shell_*`: Nothing's virtual NTCs, which only change when
+- `device/asteroids/thermal/sensors.tsv`: policy name -> kernel zone (shell = board_ntc, soc = cpuss-0, cpu, gpu,
+  battery, charger = pmiv0104_tz, pa = uhbpa_ntc, usb = usb2_port_ntc; checked on the phone). Never `shell_*`: Nothing's virtual NTCs, which only change when
   Android's thermal daemon writes them.
 - `policy.tsv`, **observe-only**: every level sets only the published thermal level. `make-thermal-config.py` stops
   the build if the service config would carry any other action, if a policy sensor isn't mapped, if a zone is a
