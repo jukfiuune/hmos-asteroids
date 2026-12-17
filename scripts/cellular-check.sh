@@ -27,6 +27,12 @@ reg "SIM (UIM)" "uim: card events"
 # Two lists per round (unread, read); the read one answers an error when there are none: one good answer is enough.
 l=$(echo "$B" | grep "sms: WMS lists" | grep -v failed | tail -1 | cut -d" " -f2-)
 case "$l" in "") bad "SMS (WMS): no successful stored-message list on this boot";; *) ok "$l";; esac
+# Incoming SMS handed to the library but not acknowledged by telephony: until 5a11e47 the library dropped about one in
+# two (it read the PDU over the +CMT line); any now means a message waits for the 60 s retry in atd or is lost.
+h=$(echo "$B" | grep -c "sms: message .* to the library"); u=$(echo "$B" | grep -c "sms: message .* not acknowledged")
+[ "$u" = 0 ] && ok "SMS in: $h handed over on this boot, all acknowledged" || bad "SMS in: $u of $h hand-overs not acknowledged by telephony"
+c=$(echo "$B" | grep "+CLCC failed" | grep -vc "kept as \"\"")
+[ "$c" = 0 ] || echo "    calls: modem +CLCC failed $c times on this boot (atd kept the last list)"
 s=$(echo "$B" | grep "watch: SIM" | tail -1 | cut -d" " -f2-)
 case "$s" in *ready*) case "$s" in *not*) bad "$s";; *) ok "$s";; esac;; *) bad "no SIM state on this boot";; esac
 r=$(echo "$B" | grep -E "<< \+CREG: (2,)?[0-9]" | tail -1 | sed -E "s/.*\+CREG: (2,)?([0-9]).*/\2/")

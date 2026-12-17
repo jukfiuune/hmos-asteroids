@@ -150,3 +150,62 @@ Reproduction, pending the user: Wi-Fi off, mobile data switch off, one call and 
 with asteroids_voicelog and NAS service-domain sampling before and after the stop. If calls and SMS fail, Wi-Fi is
 not involved and the fix is in asteroids_data's teardown (do not stop the attach/default PDN; release only its own
 client and rmnet). `scripts/cellular-check.sh` now flags an LTE service domain other than CS+PS.
+
+## 2026-12-17/18: full round on QMI events (images 1280be86, ba399a4d, 45903117)
+
+Uptime in s from atd's log; numbers, IMSI and message text not recorded. Tracers: asteroids_voicelog, NAS service
+domain every 5 s (qprobe), freezer sampler, full hilog.
+
+**SIM in.** Boot to registered 15.7 s; SIM ready 12.3 s; WMS reports on, stored-message LIST after SIM ready (0
+stored); LTE service domain CS+PS; mobile data up 3-4 s after registration.
+
+**S1 SMS in, found and fixed: the RIL library dropped about one SMS in two (5a11e47).** atd handed every WMS event to
+the library within 1 ms, but the library's ReaderLoop keeps the +CMT line as a pointer into its line buffer and reads
+the PDU with a second ReadResponse; when the PDU was not yet in that buffer it reset the buffer and read the PDU over
+the +CMT line (hilog: `g_bufferCur endLine is null`, `processLine line = <PDU>`, `unrecognized command`). Telephony
+never saw the message, atd's 60 s retry hit the same race. Fixed in patch-ril-vendor.py (sms_reader: copy the line)
+and in atd (header and PDU in one write). After: 3 of 3 messages, plus a pair 10 s apart, acknowledged in 54-70 ms
+and shown in Messages ~1.3 s after the event; no `unrecognized command` in the full log.
+Second, separate fault before the fix's reboot: from 22:07 the long-running Messages process (pid 20491) stopped
+storing messages handed to it by the static subscriber (which then died after 15 s: no row in sms_mms_info,
+`createStaticSubscriberCallBack` with no `handleNotification`). Not the freezer (sampled: nothing frozen). Cleared by
+the reboot; not seen again in the round. Watch for it; root cause open (Huawei app).
+**Poll fallback removed (7a2ed08):** WMS reported every one of ~15 messages in the round, the +CPMS poll delivered none.
+
+**Calls (45903117).** Incoming answered: ATA to connected 0.38 s, hang-up 0.23 s, audio both ways. Decline: reject
+on the network 3 ms after the button (+CHUP mapping), caller stopped at once. Call screen 2.2-2.4 s after the
+modem's event: the time is spent waiting for the spam filter (com.huawei.hmos.spamshield) cold-started per call; atd
+to library 8 ms. Found and fixed (7a2ed08):
+- Cancelling an outgoing call before answer sent `AT+CHLD=1x`, refused by the modem (CME 257); the far phone kept
+  ringing. Now +CHUP when it is the only call; after: stopped at once, 3 ms.
+- Conference (A answered, B waiting, swap, merge, A hangs up): the modem's +CLCC fails (`+CME ERROR: 100`) while one
+  call disconnects; atd took that for "no calls", reported the remaining call ended then new, and the call screen
+  broke. Now a failed +CLCC keeps the last list and is retried (300 ms); each call that leaves gets its own end
+  report. After: B stayed connected with audio, A's end reported alone.
+- Waiting call rejected (B rejected while on A): not run separately; covered by the conference sequence's waiting
+  state (stat 5).
+Back on LTE after each call ~4-5 s (the call itself uses 3G, CSFB).
+
+**Unreachable spell, open.** 422-784 s (6 min) after the decline test: callers heard "not reachable", the modem sent
+no VOICE event, while +CREG/+CGREG said registered on LTE and NAS said CS+PS throughout (sampled every 5 s); data
+was on, Wi-Fi off. Ended when a call got through. Looks network-side (the CS location after the CSFB return), as in
+the 2026-12-17 incident below; atd and telephony had nothing to deliver.
+
+**Network steps.** Airplane on/off: registered 2.0 s and data up 3.2 s after off, ping ok. Wi-Fi on with data on:
+telephony ends mobile data (NDISDUP=1,0), back on 21 s after Wi-Fi off; CS+PS throughout.
+
+**Data-off test: the 2026-12-17 incident not reproduced.** Wi-Fi off, data off 3.6 min: call rang, CS+PS throughout.
+Wi-Fi on (data switched off by telephony) 2.3 min: call rang, CS+PS throughout. SMS not sent in either (user could
+not). So stopping the internet PDN does not make the modem PS-only; the asteroids_data teardown fix is not
+warranted by the evidence and was not made. The incident and the 422-784 s spell remain unexplained network-side
+reachability losses; next time: keep the service-domain sampler and voicelog running and note the time.
+
+**Cable out, screen off (5 min).** Filter 0 from 1496.7 s: no watch rounds and no atd log lines at all until the
+call; NAS indications off. Incoming call at 1549.6 s woke it, rang (user), filter back to 31 with the screen.
+
+**Android side.** anco_vrild logged every registration/RAT change and the data call share (up for the guest at
+23:35:43, unshared on Wi-Fi at 23:42:47). It logs no call or SMS state changes (it does not get them). Mobile data
+inside the container on cellular not tested this round.
+
+Follow-up in the tree (68ae1215, built, not deployed): with the radio off every +CLCC fails; the retry is now skipped
+when no call is known and slows to 1 s after three failures (48 fast retries were logged during airplane mode).

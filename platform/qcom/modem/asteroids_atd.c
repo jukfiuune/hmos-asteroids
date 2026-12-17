@@ -685,12 +685,19 @@ static void WatchCalls(void)
 {
     char calls[128] = "", item[16], line[64];
     int id, stat, audio = 0, n;
+    /* A failed list with calls known: kept, asked again soon (300 ms, 1 s after three failures in a row). With none
+     * known it says nothing new (with the radio off every +CLCC fails: no fast retries there, 2026-12-17). */
+    static int failures;
+    if (g_clccFailed && g_lastCalls[0] == '\0')
+        return;
     if (g_clccFailed) {
-        Log("watch: the modem's +CLCC failed; calls kept as \"%s\", asked again", g_lastCalls);
-        if (g_nextWatch > NowMs() + 300)
-            g_nextWatch = NowMs() + 300;
+        long long retry = ++failures > 3 ? CALL_WATCH_MS : 300;
+        Log("watch: the modem's +CLCC failed; calls kept as \"%s\", asked again in %lld ms", g_lastCalls, retry);
+        if (g_nextWatch > NowMs() + retry)
+            g_nextWatch = NowMs() + retry;
         return;
     }
+    failures = 0;
     for (int i = 0; i < g_lineCount; i++) {
         if (IsVoiceCall(g_lines[i], &id, &stat) && strlen(calls) < sizeof(calls) - sizeof(item)) {
             snprintf(item, sizeof(item), "%d,%d;", id, stat);
