@@ -339,7 +339,7 @@ self-binds made shared, `appdata/el1/base`). The fix keeps HarmonyOS's own order
 - Rollback: redeploy the previous asteroids.img (99612dab, copy in `~/harmony-scratch/asteroids-prev/`). Data risk:
   none (tmpfs directories, device modes, mounts).
 
-### Stage 1: sharefs for `/mnt/share/<id>` (implemented 2026-12-17)
+### Stage 1: sharefs for `/mnt/share/<id>` (deployed 2026-12-17, efc8e2a9)
 - Kernel: sharefs.ko, built by `common/kernel/sharefs/build-sharefs.sh`. It takes `fs/sharefs` from the pinned
   OpenHarmony tree (`ref/ohos-kernel-6.6` at 05abe5cb, build/fetch-sources.sh) and applies
   `0001-module-license-gpl-v2.patch` (S1) and `0002-import-gki-vfs-namespace.patch` (S2). It is built against
@@ -374,6 +374,35 @@ self-binds made shared, `appdata/el1/base`). The fix keeps HarmonyOS's own order
   "make bundle dir error"/"open file ... failed" in hilog if not). Stage 1 stays off until BMS's appids appear at
   boot: prep.d loads the module only when `/data/asteroids/sharefs` exists (off by default). Writing them from our own script would stand in for BMS and is not the plan. The two-app URI-grant test was
   not reached.
+- **Why BMS wrote nothing, and the fix (2026-12-17).** The donor's BMS does write at every boot: its
+  `RestoreUidAndGid` (the function after `AddAppHspBundleName` in libbms, next to `RestoreUidAndGidFromUninstallInfo`)
+  calls `MakeFsConfig` (0x4154f4: access, mkdir, real path, open `appid`, as OpenHarmony's) for `/config/hmdfs/` and
+  `/config/sharefs/`, with no gate. **foundation could not see configfs.** samgr, foundation and bms_broker run in
+  init's system sandbox (mount namespace 4026533978, built by `mksandbox system` from `system-sandbox.json`, which
+  binds `/config` rec and private). That sandbox had only the system image's empty `/config` directory. The donor's
+  init.cfg mounts configfs in pre-init, before `mksandbox`. But M1 hands off with `mount --rbind $ROOT /` and then
+  `chroot $ROOT init`, so init's early mounts land on the chroot tree (`/hmos-root`, where M1 still sees pre-init's
+  `nosuid,nodev,noexec` configfs). After init's sandbox code re-enters the namespace (setns), its root is the rbind
+  copy, which never got them. storage_daemon.cfg's post-fs mount reached init's view only. Not load order, not a
+  param. **Fix:** `prep.d/40-data.sh` mounts configfs on `$R/config` before the handoff, so both trees have it. With
+  it, BMS wrote 202 bundle ids at boot, on a test boot through `m2-test.sh` and again on the deployed image.
+- **The same handoff issue drops other early init mounts** (pre-init and init jobs, made before the first setns):
+  init.sched.cfg's and resource_schedule_service.cfg's cgroup mounts (`/dev/cpuctl`, `/dev/cpuset`, `/dev/blkio`,
+  `/dev/workingset`, `/dev/frz`), appspawn's `/dev/pids`, memmgrservice's `/dev/memcg`, `/dev/shm`,
+  `/mnt/sandbox/shm`, and init.cfg's pstore. This probably explains why cgroups.sh has to replay init.sched.cfg. The
+  general fix is in M1 (make the chroot tree and the rbind copy one, e.g. `mount --make-rshared $ROOT` before the
+  rbind, or a real switch_root). It is an init_boot change and was not made here.
+- **Result (asteroids.img efc8e2a9, deployed 2026-12-17):** prep logs "storage: configfs on /config" and "storage:
+  sharefs loaded". storage-check: `/mnt/share/100` is sharefs, 202 ids, bundle dirs owned per app, configfs visible to
+  foundation. An app's `/data/storage/el2/share` is now its sharefs dir (owned by the app, 0550, as on HarmonyOS;
+  before it was the plain `drwxrws---` dir). Kernel-side share test: a file in `share/com.droi.tong/r/`, owned by
+  another app 0660 on ext4, is read by DroiTong's uid through `/mnt/share/100/com.droi.tong/r/` but not on ext4
+  directly. Another app's uid and the file's owner are refused through that path, and writes are refused (r/ is
+  read-only). The userspace part (a sender app putting the file there through a URI grant) was not driven: no
+  automation for two apps. Remount: mounted on the m2-test boot and the deploy boot. health.sh: the three cellular
+  "!" lines, plus freezer's "suspend manager not registered (dmesg rotated?)". That registration predates the kernel
+  log's start (34 s at 78 s uptime); lowpower_manager's (37.4 s) is present and kstate counts binder events.
+  anco-check: the container is up. Previous image 4930a923 kept in `~/harmony-scratch/asteroids-prev/`.
 - Rollback: redeploy the previous asteroids.img. Without the module the mount fails as before (ENODEV). Data risk:
   low. It is a view over `/data/service/el2/100/share`, and without OVERRIDE the module doesn't write as anyone
   but the caller.
