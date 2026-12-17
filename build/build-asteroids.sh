@@ -28,7 +28,7 @@
 #   anco/      the Android container's guest GPU vendor tree and patched libgui, labelled (anco)
 #   dhcp/      Alpine's busybox-extras and musl for M1's DHCP server on the USB network (dhcp)
 #   stress/    the UI stress test (tools)
-# kmod builds kstate.ko and hwlog.ko for vendor_boot (build/assemble-boot.sh); it puts nothing in the partition.
+# kmod builds kstate.ko and hwlog.ko for vendor_boot (build/assemble-boot.sh), and sharefs.ko into the partition.
 set -e
 . "$(dirname "$0")/env.sh"
 # The components, in build order (dependencies are also built first when one is asked for alone).

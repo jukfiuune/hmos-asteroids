@@ -229,6 +229,23 @@ in DroiTong's FileTransformPage with `fileUri catch failed! {"code":13900012}`. 
   for non-owners (registered as a workaround). The narrow alternative anco.md names, a mode rule for Download, is a
   workaround in userspace and leaves HarmonyOS's design aside.
 
+**Checked on screen (2026-12-17, image 7696d31f, swipe lock, no PIN).** Panel captures are on the phone in
+`/data/local/tmp/` (quarter-size PPM):
+- `cap-files.ppm` (Browse), `cap-files-myphone.ppm`: Files > My phone lists Docs (Download, Compatible data, Sounds,
+  Documents, Gallery), with no manual step after the boot.
+- `cap-gallery.ppm`: Gallery (Photos) opens. The library is empty.
+- `cap-files-download.ppm`: Download with `F-Droid.apk` (644) and `F-Droid-660.apk` (660, `20001006:1006`, made
+  for this test).
+- `cap-droitong-660.ppm`, `cap-droitong-660b.ppm`, `cap-droitong-644.ppm`: opening either APK from Files shows
+  nothing. **The 660 baseline could not be taken: the open stalls before DroiTong reads the file.** Files' commonUI
+  calls `openFileByOtherApp` and `startAbility`. foundation's AMS then blocks in a synchronous call into
+  `libbundle_framework_broker_client` (`SERVICE_TIMEOUT_WARNING`, AbilityManagerService::StartAbility, 10 s), and
+  bms_broker blocks in `libbms_broker_proxy_proxy` toward the guest
+  (`BrokerXCollie_BmsBroker_OnRemoteRequest_66816`, 20 s). The first open also started the container, and later
+  opens with the guest at `boot_completed=1` stall the same way, for the 644 file as well. Logs copied to
+  `/data/local/tmp/SERVICE_TIMEOUT_WARNING-{6343,12862}-*.log`. anco.md recorded this route working on 99612dab, so
+  this is a regression since then: stage 0 (e19acf84), the audit's 7696d31f, or container state. Not bisected here.
+
 So stage 0 and stage 2 fix the APK install. The other container gaps (A2O, media DB) need `/mnt/data` (section 3) and
 a working FUSE bindfs (its log and `/dev/fuse` access). hmdfs would make `/storage/media/<id>` the device view the
 O2A binds expect, with the same contents.
@@ -308,16 +325,30 @@ self-binds made shared, `appdata/el1/base`). The fix keeps HarmonyOS's own order
 - Rollback: redeploy the previous asteroids.img (99612dab, copy in `~/harmony-scratch/asteroids-prev/`). Data risk:
   none (tmpfs directories, device modes, mounts).
 
-### Stage 1: sharefs for `/mnt/share/<id>` (stands alone)
-- Kernel: sharefs.ko with S1, S2, built like hwlog.ko, no Kconfig change in the kernel, loaded by
-  M1 with kstate and hwlog (vendor_dlkm list).
-- Image: vendor_boot, a boot-chain deploy (`port deploy vendor_boot`). The modules go where kstate.ko and hwlog.ko
-  go (`build/assemble-boot.sh:45-57`, the `want` list). The kernel and boot.img are unchanged.
-- Test: `grep sharefs /proc/filesystems`; storage_daemon's `MountSharefs` succeeds (no errno 19); `/mnt/share/100` is
-  a sharefs mount; `/config/sharefs/<bundle>/appid` is populated by BMS; an app's `/data/storage/el2/share` resolves
-  to its bundle dir with the bundle's uid.
-- Rollback: drop the module from the list (the mount then fails as today). Data risk: low. It is a view over
-  `/data/service/el2/100/share`, and without OVERRIDE the module never writes the lower fs.
+### Stage 1: sharefs for `/mnt/share/<id>` (implemented 2026-12-17)
+- Kernel: sharefs.ko, built by `common/kernel/sharefs/build-sharefs.sh`. It takes `fs/sharefs` from the pinned
+  OpenHarmony tree (`ref/ohos-kernel-6.6` at 05abe5cb, build/fetch-sources.sh) and applies
+  `0001-module-license-gpl-v2.patch` (S1) and `0002-import-gki-vfs-namespace.patch` (S2). It is built against
+  `src/out/kernel` and left unsigned, like kstate.ko and hwlog.ko (the kernel doesn't force signatures). No Kconfig or
+  kernel change.
+- Image: **asteroids only.** `build/asteroids/kmod.sh` installs it as `/asteroids/modules/sharefs.ko`, and
+  `prep.d/40-data.sh` insmods it before the handoff (one log line). vendor_boot and boot.img are unchanged. It must
+  load before HarmonyOS starts: storage_daemon.cfg chowns `/config/sharefs`, and BMS writes every bundle's appid
+  there when it loads its data (OpenHarmony `bundle_data_mgr.cpp`: `LoadDataFromPersistentStorage` calls
+  `RestoreUidAndGid`, which calls `BundleUtil::MakeFsConfig(name, bundleId, "/config/sharefs/")` for each bundle on
+  every boot). Without the appids, a live test (insmod, manual mount) showed every bundle dir as `20000000 0550`.
+  Apps would then lose their own share directory.
+- Side effect at Docs: storage_daemon's `currentUser/other` mount (sharefs over Docs, `override_support_delete`) now
+  succeeds, with the open code's level semantics. booted.sh sees a mount that isn't Docs and binds Docs over it at
+  `sharefs/docs/currentUser`, as before. The two appdata mounts with `sniffer` still fail (EINVAL), as designed.
+- Test: `grep sharefs /proc/filesystems`; storage_daemon's `MountSharefs` for `/mnt/share/100` succeeds (its log
+  line); `/mnt/share/100` is a sharefs mount (`scripts/storage-check.sh`); `/config/sharefs/<bundle>/appid` exists; an
+  app's dir shows its own uid; it survives a reboot (unmount, load, mount again). Sharing a file between two apps by
+  URI grant through `el2/share` needs a sender that uses the share route. The Files-to-DroiTong route doesn't
+  (section 4).
+- Rollback: redeploy the previous asteroids.img. Without the module the mount fails as before (ENODEV). Data risk:
+  low. It is a view over `/data/service/el2/100/share`, and without OVERRIDE the module doesn't write as anyone
+  but the caller.
 
 ### Stage 2: sharefs Docs view for ordinary apps (S3)
 - Kernel: S3 in sharefs.ko (per-mount override).
@@ -331,6 +362,51 @@ self-binds made shared, `appdata/el1/base`). The fix keeps HarmonyOS's own order
 - Rollback: an S1+S2 module (override options ignored; the Docs mount gets level semantics, so booted.sh must bind
   over it again) or no module. Data risk: medium. Writes from many apps to the user's real Docs, with ownership
   decided by our code. Test first on a scratch lower dir with insmod.
+
+### Stage 2 design, for review (not implemented)
+Our own code in the kernel's permission path, so it is written down first.
+
+**S3: per-mount override in sharefs.** Today the open code turns override on for the whole build
+(`CONFIG_SHAREFS_SUPPORT_OVERRIDE`). Instead:
+- `struct sharefs_sb_info` keeps `override` and `override_support_delete` (parsed already). Add a helper,
+  `sharefs_is_override(sb) = sbi->override || sbi->override_support_delete`.
+- `lookup.c` `sharefs_lookup` and `inode.c` `sharefs_iget` path: on override mounts, skip `fixup_perm_from_level`.
+  Copy the lower inode's uid, gid and mode (`fsstack_copy_attr_all`, already used), so Docs keeps its real owners
+  (`20001006:1006`, setgid dirs).
+- `inode.c` `sharefs_permission`: on override mounts, return `generic_permission()` on the lower inode's attributes for
+  the owner and the group, and **allow other callers only if the DEC check allows them** (below); `MAY_EXEC` on
+  directories is allowed (traversal, as Docs' `--x` for others already does). Non-override mounts keep today's code.
+- `inode.c` create, mkdir, unlink, rmdir, rename (compiled always, not only under `SHAREFS_SUPPORT_WRITE`). On override
+  mounts they run with `override_creds` set to the lower parent's owner and group, so new files on ext4 are owned like
+  the rest of Docs. unlink, rmdir and rename are refused with `-EPERM` unless `override_support_delete` is set (plain
+  `override` adds but doesn't delete). On non-override mounts these entries stay absent, as now.
+- About 150 lines in `inode.c`, `lookup.c`, `authentication.c` and `sharefs.h`, as `0003-per-mount-override.patch`.
+
+**DEC stand-in.** The per-grant limit. Without it, S3 lets every app that has the `sharefs/docs` bind (all
+FILE_ACCESS_COMMON_DIR apps, about 10 processes after boot on this phone) read and write all of Docs.
+- What the donor does: sandbox_manager (`libsandbox_manager_service.z.so`: `/dev/dec`, `dec_permission`,
+  `persisted_policy_table`) and appspawn (`libappspawn_sandbox.z.so`, `libappspawn_dec_util.z.so`: `dec-paths`) push
+  per-token path policies into a kernel module through ioctls on `/dev/dec`. UPMS turns a URI grant into a
+  `SetPolicy` for the grantee's token. The kernel then checks every open under the policed prefixes
+  (`/storage/Users/currentUser`, `/storage/External`, ...) against the caller's token (`/dev/access_token_id` is in our
+  kernel).
+- Plan: (1) find OpenHarmony's DEC driver source and its ioctl ABI. It is not in the 6.6 tree. Look in gitee
+  `openharmony/kernel_linux_common_modules` and `openharmony/security_sandbox_manager`'s `dec` client headers;
+  then compare the donor's ioctl numbers and struct sizes (disassembly of `libsandbox_manager_service.z.so`'s ioctl
+  calls). (2) If an open driver exists, build it as a module the way sharefs is built, loaded by prep.d before the
+  handoff. (3) If not, a small stand-in module of our own: a misc device `/dev/dec` that takes the same ioctls
+  (set, unset, check, destroy by token) and keeps a per-token prefix table; sharefs's override `permission()` asks it
+  (an exported `dec_check(tokenid, path, mask)`), no LSM hook. Until (1) is done, the ABI is unknown and this is a
+  design only.
+- Without DEC, a narrower interim: S3 with non-owner access read-only (writes and deletes by owner and group only).
+  That is still wider than HarmonyOS (any app with the bind reads all of Docs). It would be a registered
+  workaround, not the target.
+
+**Tests for review.** (a) insmod on a scratch lower dir: owner, group and other access, create owned by the lower
+parent, delete refused without `_support_delete`. (b) On the phone: the 660 APK opens in DroiTong (once the APK-open
+stall, section 4, is fixed); an app without a grant can't read Docs (with DEC) or is noted (without). (c) The file
+manager still lists, creates and deletes in Docs. **Data risk:** writes into the user's real Docs by many apps under
+our ownership rules. Test with a copy first.
 
 ### Stage 3: hmdfs local mode
 - Kernel: hmdfs.ko with H1-H7 and `-DCONFIG_HMDFS_FS_PERMISSION`; no ENCRYPTION (no peers).

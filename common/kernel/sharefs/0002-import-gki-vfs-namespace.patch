@@ -1,0 +1,15 @@
+sharefs as an external module: the Android common kernel exports the VFS symbols sharefs uses (dentry_open,
+kern_path, mount_nodev, ...) in the VFS_internal namespace (fs/Makefile: ANDROID_GKI_VFS_EXPORT_ONLY), which a
+module must import, as fs/fuse and fs/incfs do.
+
+--- a/fs/sharefs/main.c
++++ b/fs/sharefs/main.c
+@@ -190,4 +190,5 @@
+ 
+ MODULE_LICENSE("GPL v2");
+ MODULE_DESCRIPTION("Share File System");
+-MODULE_ALIAS_FS("sharefs");
+\ No newline at end of file
++MODULE_ALIAS_FS("sharefs");
++MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+\ No newline at end of file

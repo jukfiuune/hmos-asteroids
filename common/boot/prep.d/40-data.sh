@@ -19,6 +19,13 @@ done
 : > $D/tmp/bootanimation-adapter.log; : > $D/tmp/render-stderr.log; : > $D/tmp/render-mesa.log
 # User storage without hmdfs: storage_daemon creates children of /storage/media with a plain mkdir.
 mkdir -p $R/storage/media && chmod 0711 $R/storage/media
+# sharefs (OpenHarmony's, /asteroids/modules/sharefs.ko; docs/hmdfs-plan.md stage 1): storage_daemon mounts
+# /data/service/el2/<user>/share at /mnt/share/<user> with it (each app's /data/storage/el2/share). Loaded before the
+# handoff: storage_daemon.cfg chowns /config/sharefs and BMS writes each bundle's appid there when it starts, and
+# without the appids the bundle directories show as uid <user>*200000 and apps lose their own share directory.
+if grep -q '^sharefs ' /proc/modules; then log "storage: sharefs already loaded"
+elif insmod $A/modules/sharefs.ko 2>/tmp/sharefs-insmod.err; then log "storage: sharefs loaded"
+else log "storage: sharefs not loaded ($(cat /tmp/sharefs-insmod.err)); /mnt/share stays a plain directory"; fi
 # /mnt/data: the donor's init makes it in its first stage, which M1 replaces (M1 puts a fresh tmpfs on the root's /mnt).
 # storage_daemon makes /mnt/data/<user> and its children (cloud, media_fuse, hmdfs) and the init cfgs mkdir
 # /mnt/data/external and others, none recursively: without it the media FUSE mount, the appdata dirs

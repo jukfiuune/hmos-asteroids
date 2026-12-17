@@ -5,6 +5,7 @@
 #     /dev/urandom that made it wait 20 s (prep.d/50-devices.sh)
 #   - storage_daemon's per-user folders (/mnt/user/100/..., /mnt/data/100) and the media FUSE mount
 #   - Docs reachable at both sandbox sources, and which mechanism provides each (storage_daemon or booted.sh)
+#   - sharefs loaded and mounted at /mnt/share/100 with BMS's appids (stage 1)
 # Each line starts with ok or a "!" for something to look at. docs/hmdfs-plan.md, stage 0.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -32,6 +33,14 @@ done
 grep -q " /mnt/user/100/nosharefs/appdata/el1/base " $MI && ok "appdata el1 bound (storage_daemon)" ||
     bad "appdata el1 not bound at /mnt/user/100/nosharefs/appdata/el1/base"
 grep -q " /mnt/data/100/media_fuse/Photo .* fuse" $MI && ok "media FUSE mounted" || bad "media FUSE not mounted at /mnt/data/100/media_fuse/Photo"
+if grep -q "^sharefs " /proc/modules; then
+    m=$(grep " /mnt/share/100 " $MI | grep " - sharefs ")
+    a=$(ls /sys/kernel/config/sharefs 2>/dev/null | wc -l)
+    [ -n "$m" ] && ok "sharefs at /mnt/share/100 ($(echo "$m" | sed "s/.* - sharefs [^ ]* //"); $a bundle appids in /config/sharefs)" ||
+        bad "sharefs loaded but /mnt/share/100 is not a sharefs mount"
+    o=$(stat -c %u $I/mnt/share/100/com.droi.tong 2>/dev/null)
+    case "$o" in 20000000|"") bad "sharefs: com.droi.tong shown as uid ${o:-?} (no appid from BMS)";; *) ok "sharefs: bundle dirs owned per app (com.droi.tong uid $o)";; esac
+else bad "sharefs not loaded (/asteroids/modules/sharefs.ko)"; fi
 for p in sharefs nosharefs; do
     U=/mnt/user/100/$p/docs/currentUser
     n=$(grep -c " $U " $MI)

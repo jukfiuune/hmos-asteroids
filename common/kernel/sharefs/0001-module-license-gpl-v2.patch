@@ -1,0 +1,14 @@
+sharefs as an external module: modpost reads only "GPL v2" (lower-case v) as a GPL string, so with "GPL V2" the
+GPL-only VFS symbols are refused. In-tree builds never notice.
+
+--- a/fs/sharefs/main.c
++++ b/fs/sharefs/main.c
+@@ -188,6 +188,6 @@
+ module_init(init_sharefs_fs);
+ module_exit(exit_sharefs_fs);
+ 
+-MODULE_LICENSE("GPL V2");
++MODULE_LICENSE("GPL v2");
+ MODULE_DESCRIPTION("Share File System");
+ MODULE_ALIAS_FS("sharefs");
+\ No newline at end of file
