@@ -120,7 +120,7 @@ Counts (rows below): PROPER 30 (plus 9 rows retired by those), KEEP 43, REMOVE 1
 | I5 | Motion VDI synthesising rotation from the accelerometer; `asteroids.motion.force_rotation` test hook (`platform/qcom/motion/motion_vdi.cpp:16-17`) | no motion HDI | auto-rotate | S · - | yes | n/c | KEEP (ours); remove the test hook from user builds |
 | I6 | libmovement_ar AR-HDI retries 21 → 2 (`patch-insns.py:95`) | no activity-recognition HDI | msdp | S · - | yes | n/c | PROPER: IDL in `~/harmony-build/ohos/src/drivers_interface/activity_recognition`, implement over SSC |
 | I7 | Fingerprint, USB (MTP/OTG), light, thermal HDIs missing | hosts not started / Goodix TA in QSEE | fingerprint, USB, flashlight-as-light, thermal | - | - | n/c | fingerprint KEEP-parked (closed TA); USB PROPER: `DP/usb` |
-| I8 | No thermal policy at all: thermal_manager/protector left out, no thermal HDI, no Android thermal-engine (`docs/power.md`) | not configured | skin temperature, charge throttling, warnings | S · - | yes | n/c | PROPER (safety): `DP/thermal/interfaces/hdi_service` + `DP/thermal/etc` and the donor's thermal services back in the lists |
+| I8 | Thermal: SA 3303 ran without an HDI (no temperatures) | power_host not started | skin/charger/USB temperature, apps' thermal level | S · - | yes | n/c | 2026-12-17 (built): donor thermal HDI hosted, our observe-only config from `device/asteroids/thermal/*.tsv` with build guards, `svc/thermal.sh` + health; actions are the user's decision |
 
 ### J. TEE replacements (HUKS, user auth, PIN, keys)
 

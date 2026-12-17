@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Copies an allowlist of HarmonyOS service configs from the donor's /system/etc/init for the M1 root, with each
-service's "critical" setting removed: a critical service that dies makes HarmonyOS init reboot the phone, which
-turns every bring-up crash into a boot loop.
+service's "critical" setting removed (except those named in ASTEROIDS_CRITICAL): a critical service that dies makes
+HarmonyOS init reboot the phone, which turns every bring-up crash into a boot loop.
 
     make-m1-services.py <donor system/etc/init dir> <out dir> <cfg>...
 
@@ -13,6 +13,9 @@ import json
 import os
 import sys
 
+# ASTEROIDS_CRITICAL (comma-separated service names, from build/asteroids/services.sh): services that keep the
+# donor's "critical" setting (init restarts them and reboots the phone when they crash too often in a row).
+keep_critical = set(filter(None, os.environ.get("ASTEROIDS_CRITICAL", "").split(",")))
 src, out, names = sys.argv[1], sys.argv[2], sys.argv[3:]
 os.makedirs(out, exist_ok=True)
 for arg in names:
@@ -26,7 +29,9 @@ for arg in names:
         if missing:
             sys.exit("%s: no service %s" % (name, ", ".join(sorted(missing))))
     for svc in cfg.get("services", []):
-        if svc.pop("critical", None) is not None:
+        if svc["name"] in keep_critical and "critical" in svc:
+            print("%s: %s stays critical %s" % (name, svc["name"], svc["critical"]))
+        elif svc.pop("critical", None) is not None:
             print("%s: %s no longer critical" % (name, svc["name"]))
     with open(os.path.join(out, name), "w") as f:
         json.dump(cfg, f, indent=4)

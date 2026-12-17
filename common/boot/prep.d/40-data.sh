@@ -7,7 +7,7 @@ cmp -s $A/etc/bootpic.zip $D/bootpic.zip || cp $A/etc/bootpic.zip $D/bootpic.zip
 # animation and render_service, the battery and power HDI publishers (power_host), sheng's Wi-Fi category preload,
 # the audio and sensor checks (shell), the bundle installer (system).
 for f in bootanimation-adapter.log:0:0:666 render-stderr.log:0:0:666 render-mesa.log:0:0:666 \
-         sheng-battery-hdi.txt:3025:3025:600 asteroids-power-hdi.txt:3025:3025:600 sheng-wifi-category-v134.txt:0:0:666 \
+         sheng-battery-hdi.txt:3025:3025:600 asteroids-power-hdi.txt:3025:3025:600 asteroids-thermal-hdi.txt:3025:3025:600 sheng-wifi-category-v134.txt:0:0:666 \
          audio-check.txt:2000:2000:644 audio-rec.txt:2000:2000:644 rec-mic.wav:2000:2000:644 rec-call.wav:2000:2000:644 \
          sensor-check.txt:2000:2000:644 asteroids-bundle.txt:1000:1000:644 asteroids-install.list:1000:1000:644; do
     IFS=: read n u g m <<E

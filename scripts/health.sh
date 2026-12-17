@@ -65,6 +65,22 @@ if [ -f $BL ]; then
 else
     bad "no $BL (image older than the boot-events check)"
 fi
+# Service exits and crashes since boot, as svc/service-watch.sh logged them (restarts by service, crashes by
+# process and signal).
+r=$(grep "service-watch: service .* restarted" $T/asteroids-boot.log | awk "{print \$4}" | sort | uniq -c | tr -s " \n" " ")
+[ -z "$r" ] && ok "no service restarts" || bad "service restarts: $r"
+c=$(grep "service-watch: crash: " $T/asteroids-boot.log | cut -d" " -f4-5 | sort | uniq -c | tr -s " \n" " ")
+[ -z "$c" ] || bad "crashes logged: $c"
+grep -q "service-watch: watching" $T/asteroids-boot.log || bad "service-watch not running"
+# Thermal (observe-only): every mapped zone found and plausible (svc/thermal.sh), the HDI published.
+if [ -f /asteroids/etc/thermal/sensors.tsv ]; then
+    r=$(grep -c "thermal: REFUSED" $T/asteroids-boot.log)
+    [ "$r" = 0 ] && ok "thermal: $(grep -c "thermal: map " $T/asteroids-boot.log) zones mapped, observe-only" ||
+        { bad "thermal: $r refused:"; grep "thermal: REFUSED" $T/asteroids-boot.log | cut -d" " -f3- | sed "s/^/      /"; }
+    grep -q "^THERMAL_HDI_PUBLISH_RC=0" $T/asteroids-thermal-hdi.txt 2>/dev/null && ok "thermal HDI published" ||
+        bad "thermal HDI not published: $(tail -1 $T/asteroids-thermal-hdi.txt 2>/dev/null)"
+    l=$(grep "thermal: .* level " $T/asteroids-boot.log | tail -1 | cut -d" " -f3-); [ -n "$l" ] && echo "    last level change: $l"
+fi
 grep -q " /camroot " /proc/mounts && bad "the camera test root is up (sh /data/local/tmp/camtest/camx-test.sh stop)" || ok "no test roots left up"
 pgrep -f powerlog-phone >/dev/null && echo "    (powerlog is running)"
 ' 40

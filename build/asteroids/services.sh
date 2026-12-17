@@ -3,32 +3,48 @@
 SRC="build/make-services.py donor/pura70proplus-7.0.0.107/base-services.txt donor/pura70proplus-7.0.0.107/desktop-services.txt
      donor/pura70proplus-7.0.0.107/ondemand-services.txt common/init/asteroids-desktop.cfg common/init/asteroids-dev.cfg
      device/asteroids/sched/cpuset-groups.tsv device/asteroids/sched/apply-cpuset-groups.py"
+# Services that keep the donor's "critical" setting ([1, count, seconds]: init reboots the phone when one crashes
+# that often): none until a boot loop is shown to be recoverable over the cable without hands (M1's hold switch,
+# then the previous image). The candidates, all [1, 4, 240] in the donor except samgr [1, 1, 60] and hdf_devmgr
+# [1, 4, 60]: samgr, foundation, appspawn, accesstoken_service, param_watcher, hdf_devmgr, privacy_service,
+# concurrent_task_service. Never render_service (GPU bugs), accountmgr (our HMAC preload), storage_daemon and
+# storage_manager (while the storage work goes on). Every service whose setting is removed is listed in
+# etc/critical-stripped.txt; svc/service-watch.sh logs every unexpected exit either way.
+export ASTEROIDS_CRITICAL=""
+# make-services.py, keeping its "critical" lines in etc/critical-stripped.txt (a failure still stops the build).
+ms() {
+    python3 $REPO/build/make-services.py "$@" > $R/etc/.make-services.out || { cat $R/etc/.make-services.out >&2; exit 1; }
+    grep -E " (no longer|stays) critical" $R/etc/.make-services.out >> $R/etc/critical-stripped.txt || true
+    rm -f $R/etc/.make-services.out
+}
 build() {
-    mkdir -p $R/init
+    mkdir -p $R/init $R/etc
+    : > $R/etc/critical-stripped.txt
     chmod 700 $R/init
     # The base set (base-services.txt): render_service (graphic.cfg, pointed at our launcher below), samgr,
     # hdf_devmgr, hilogd, param_watcher and the boot animation.
-    python3 $REPO/build/make-services.py $DONOR/etc/init $R/init $(cat $DONORDIR/base-services.txt) >/dev/null
+    ms $DONOR/etc/init $R/init $(cat $DONORDIR/base-services.txt)
     # Desktop services: the donor's configs for the framework (foundation and what it needs), "critical" removed.
     # init.sched.cfg has no services: it makes the cpuset/cpuctl groups resource_schedule_service moves processes
     # into (top-app, foreground, background on cores 0-3...); without it every task stayed in the root group, on all
     # cores. Its Kirin-only writes (DDR and GPU devfreq nodes, cgroup_id, cpu.top_task) just fail here.
-    python3 $REPO/build/make-services.py $DONOR/etc/init $R/init $(cat $DONORDIR/desktop-services.txt) >/dev/null
+    ms $DONOR/etc/init $R/init $(cat $DONORDIR/desktop-services.txt)
     # Its cpuset lists, mapped to this SoC (device/asteroids/sched/cpuset-groups.tsv: render_service's frame threads
     # on gold + prime; the rest as the donor has them). cgroups.sh replays this file at boot.
     python3 $DEVICE/sched/apply-cpuset-groups.py $DEVICE/sched/cpuset-groups.tsv $R/init/init.sched.cfg
     # Every donor config whose services are all on-demand (ondemand-services.txt): they start only when something
     # asks for them, and without a config the caller waits out a load timeout ("process:... not exist").
-    # el5_filekey_manager is left out on purpose (framework: the EL5 fallback).
-    python3 $REPO/build/make-services.py $DONOR/etc/init $R/init $(cat $DONORDIR/ondemand-services.txt) >/dev/null
+    # el5_filekey_manager is left out on purpose (framework: the EL5 fallback). hiview_upload and
+    # hiviewcare_manager_service are left out on purpose: they upload hiview's logs and events to Huawei
+    # (etc/hiview/upload_config.json), and nothing of this phone's goes there.
+    ms $DONOR/etc/init $R/init $(cat $DONORDIR/ondemand-services.txt)
     # HDF hosts: the display pair, the donor's user_auth_host, which loads sheng's software user-auth driver
     # (useriam), pin_auth_host (the donor's PIN driver over our software PIN backend, pinauth), and the Wi-Fi hosts
     # (wifi_host for the WLAN HDI, wpa_host and hostapd_host on demand), the RIL host (riladapter_host: the telephony
     # HDI over the modem's AT channel) and location_host (on demand, when locationhub asks for GNSS; its
     # gnss_interface_service loads our vendorGnssAdapter.so, gnss).
-    python3 $REPO/build/make-services.py $DONOR/etc/init $R/init \
-        ../../../../chip_prod/etc/init/hdf_devhost.cfg:composer_host,allocator_host,user_auth_host,pin_auth_host,wifi_host,wpa_host,hostapd_host,riladapter_host,location_host \
-        >/dev/null
+    ms $DONOR/etc/init $R/init \
+        ../../../../chip_prod/etc/init/hdf_devhost.cfg:composer_host,allocator_host,user_auth_host,pin_auth_host,wifi_host,wpa_host,hostapd_host,riladapter_host,location_host
     # Ours: the jobs and services the desktop needs (the HDI publishers, audio and Bluetooth once their bridges are up,
     # the display wake through power-shell run as a service, which gets the native token a shell lacks). Boot
     # completed is HarmonyOS init's own: it sets bootevent.boot.completed once every service's "bootevents" have
@@ -71,6 +87,26 @@ for cfg_name, service, preload in (("accountmgr.cfg", None, "libsheng_account_hm
         if service in (None, svc["name"]):
             svc["env"] = [{"name": "LD_PRELOAD", "value": "/system/lib64/" + preload}]
     json.dump(cfg, open(path, "w"), indent=4)
+PY
+    # hiview (desktop-services.txt: hiview, hiview_engine, hiview_broker): the event and fault store (hisysevent
+    # sockets, faultlogger reports from faultloggerd's crash files, freeze detection), local only. Huawei's
+    # telemetry plugins are emptied (CHR, radar, BLE receiver, xperf, xpower: they collect for upload), and the
+    # event store's total is capped at 256 MiB (the donor's 2 GiB; daily limits unchanged).
+    mkdir -p $R/system/etc/hiview
+    for f in communicationchr communicationradar blerecv xperf xpowerservice; do
+        [ -f $DONOR/etc/hiview/${f}_plugin_config ] || { echo "services: no hiview ${f}_plugin_config" >&2; exit 1; }
+        printf 'plugins:0\npipelines:0\n' > $R/system/etc/hiview/${f}_plugin_config
+    done
+    python3 - $DONOR/etc/hiview/storage_threshold.json $R/system/etc/hiview/storage_threshold.json <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+n = 0
+for mode in cfg.values():
+    if isinstance(mode, dict) and "maxTotalSize" in mode:
+        mode["maxTotalSize"] = min(mode["maxTotalSize"], 256 << 20); n += 1
+if not n:
+    sys.exit("services: no maxTotalSize in storage_threshold.json")
+json.dump(cfg, open(sys.argv[2], "w"), indent=4)
 PY
     # The boot events HarmonyOS init waits for before it sets bootevent.boot.completed: every "bootevents" entry of
     # the installed services, one "<event> <service> <cfg>" per line, for svc/bootevents.sh and scripts/health.sh.

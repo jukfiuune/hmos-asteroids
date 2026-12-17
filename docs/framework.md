@@ -82,3 +82,14 @@ Also: sheng's no-TEE key shims, code-sign patch (fs-verity skip, `patch-code-sig
 - His memmgr meminfo patch: our donor already falls back to /proc/meminfo.
 - His msdp patch: pinned to his donor's libdevicestatus_service; msdp runs fine here.
 - His Android-container services (hmos_fusion_manager, rgm_*) from his thermal package.
+
+## hiview, faultloggerd and the critical flag (2026-12-17)
+
+- hiview, hiview_engine and hiview_broker are in the service set (desktop-services.txt): hisysevent's sockets, the
+  faultlogger reports from faultloggerd's crash files, freeze detection. Local only: `hiview_upload` and
+  `hiviewcare_manager_service` (which upload logs and events to Huawei) are left out on purpose, Huawei's telemetry
+  plugins (CHR, radar, BLE receiver, xperf, xpower) are emptied, the event store total is capped at 256 MiB
+  (build/asteroids/services.sh).
+- `critical` stays removed from every donor service unless named in `ASTEROIDS_CRITICAL` (build/asteroids/services.sh,
+  empty until a boot loop is shown to be recoverable without hands); `etc/critical-stripped.txt` lists them.
+  svc/service-watch.sh logs every service restart and every new native crash file; health.sh counts them.

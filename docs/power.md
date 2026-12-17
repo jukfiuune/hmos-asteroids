@@ -39,14 +39,34 @@ Checked: with the screen off it froze 4-7 background apps; a signal thawed one w
 
 ## Thermal
 
-Only the kernel acts: 59 thermal zones and 73 cooling devices with the device tree's trips. No HarmonyOS
-thermal_manager/thermal_protector and no Android thermal HAL or thermal-engine run (checked 2026-11-14), so nothing
-applies skin-temperature limits, charge-current limits by temperature or user-visible warnings. Temperatures seen:
-~35 °C idle, GPU up to 46 °C in stress 3.
+The kernel acts on its own: 59 thermal zones and 73 cooling devices with the device tree's trips (passive 95-125 C,
+hot 115 C, no critical trip), the CPU's hardware frequency limits (cpufreq-hw/LMh) and tsens' hardware reset; the
+charger firmware applies its own temperature limits (assumed, not measured). Nothing acts at 40-48 C (skin, charger,
+USB connector): no brightness or charge-current limit, no warning.
+
+HarmonyOS's thermal service (SA 3303) runs inside powermgr; until 2026-12-17 it had no HDI (Huawei's power_host isn't
+started), so no temperatures. Now (built, first deploy pending):
+
+- `device/asteroids/thermal/sensors.tsv`: policy name -> kernel zone (shell = board_ntc, ap, soc = cpuss-0, cpu,
+  gpu, battery, charger = sc_buck_ntc, pa, usb). Never `shell_*`: Nothing's virtual NTCs, which only change when
+  Android's thermal daemon writes them.
+- `policy.tsv`, **observe-only**: every level sets only the published thermal level. `make-thermal-config.py` stops
+  the build if the service config would carry any other action, if a policy sensor isn't mapped, if a zone is a
+  shell_* one or if simulated sensors are on.
+- The configs go into the vendor overlay and are bound over `sys_prod` (Huawei's product policy, encrypted) and
+  `/system` (OpenHarmony's sample: simulated sensors, shutdown at 34 C) by prep.d/30-configs.sh, so neither can be
+  the file read.
+- `native_thermal_hdi_publisher` hosts the donor's thermal HDI (as the power and battery ones), log
+  `/data/local/tmp/asteroids-thermal-hdi.txt`.
+- `svc/thermal.sh` (asteroids_thermal): checks each zone at boot (REFUSED on a missing zone, a reading outside 0-120 C
+  or a shell_* zone), logs each cluster's level changes as the policy computes them, a summary every hour;
+  `scripts/health.sh` shows refusals and the HDI state.
+
+Going active (brightness caps, charge current; never shutdown or CPU caps, which the kernel and hardware own) is the
+user's decision.
 
 ## Open
 
-- Thermal policy (the donor's thermal services run in power_host with a thermal daemon; or Android's policy as a
-  config for HarmonyOS's thermal_manager).
+- Thermal actions (observe-only now, above).
 - Charging current and battery health/cycle data in Settings; drain measurements.
 - Freezer: apps that stay frozen while a foreground app needs them (watch for stalls).

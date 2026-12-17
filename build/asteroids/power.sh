@@ -4,15 +4,22 @@
 # through; the donor's power_host isn't started); SocPerf's interaction boosts (power/patch-socperf.py: the donor's
 # resource and boost files moved from its Kirin to these clusters and the GPU, prep.sh binds them over sys_prod's,
 # without the vendor's perfgenius report, no backend here) with its executor half switched on, which does the writes
-# as root.
+# as root. Thermal (thermal/make-thermal-config.py, observe-only): the HDI's and the service's configuration from
+# this phone's zone table, in the vendor overlay and in etc/thermal (prep.d/30-configs.sh binds them over sys_prod's
+# encrypted product policy and /system's OpenHarmony sample), and the thermal HDI publisher.
 DEPS="tools-hdi"
-SRC="common/battery common/power common/include device/asteroids/power"
+SRC="common/battery common/power common/include device/asteroids/power device/asteroids/thermal"
 build() {
     bash $COMMON/battery/build-battery.sh >/dev/null
     bash $COMMON/power/build-power.sh >/dev/null
     mkdir -p $R/system/bin $R/etc $R/vendor/etc/soc_perf $R/vendor/etc/ressched out-services
     install -m 755 out-battery/native_battery_hdi_publisher $R/system/bin/native_battery_hdi_publisher
     install -m 755 out-power/native_power_hdi_publisher $R/system/bin/native_power_hdi_publisher
+    install -m 755 out-power/native_thermal_hdi_publisher $R/system/bin/native_thermal_hdi_publisher
+    mkdir -p $R/vendor/etc/thermal_config $R/etc/thermal
+    python3 -I $DEVICE/thermal/make-thermal-config.py $DEVICE/thermal/sensors.tsv $DEVICE/thermal/policy.tsv $R/etc/thermal
+    install -m 644 $R/etc/thermal/thermal_hdi_config.xml $R/etc/thermal/thermal_service_config.xml -t $R/vendor/etc/thermal_config
+    install -m 644 $DEVICE/thermal/sensors.tsv $DEVICE/thermal/policy.tsv -t $R/etc/thermal
     for f in resource boost; do
         cat $DONOR/../../sys_prod/etc/soc_perf/socperf_${f}_config.xml > out-services/socperf_${f}_config.xml.donor
     done

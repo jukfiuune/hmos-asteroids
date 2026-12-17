@@ -1,0 +1,25 @@
+# The thermal policy, observe-only (2026-12-17): each level only sets the thermal level HarmonyOS publishes to apps
+# and services ("thermallevel"); no frequency caps, brightness, charge current, app kills or shutdown. The kernel's
+# cooling (passive trips 95-125 C, the CPU's hardware limits) and the charger's firmware act regardless.
+# make-thermal-config.py refuses any other action. Temperatures in millidegrees; clear = back below this.
+# Going active (brightness, charge current) is the user's decision, in a later change.
+# cluster	sensor	order	level	threshold	clear	thermallevel
+shell_hot	shell	asc	1	40000	38000	1
+shell_hot	shell	asc	2	43000	41000	2
+shell_hot	shell	asc	3	46000	44000	3
+shell_hot	shell	asc	4	48000	46000	4
+battery_hot	battery	asc	1	40000	38000	1
+battery_hot	battery	asc	2	43000	41000	2
+battery_hot	battery	asc	3	46000	44000	3
+battery_hot	battery	asc	4	48000	46000	4
+charger_hot	charger	asc	1	50000	47000	1
+charger_hot	charger	asc	2	55000	52000	2
+charger_hot	charger	asc	3	60000	57000	3
+usb_hot	usb	asc	1	45000	42000	2
+usb_hot	usb	asc	2	55000	50000	3
+usb_hot	usb	asc	3	65000	60000	4
+soc_hot	soc	asc	1	75000	70000	1
+soc_hot	soc	asc	2	85000	80000	2
+soc_hot	soc	asc	3	95000	90000	3
+battery_cold	battery	desc	1	-5000	-3000	1
+battery_cold	battery	desc	2	-10000	-8000	2
