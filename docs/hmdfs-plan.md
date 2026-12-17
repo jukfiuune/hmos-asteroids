@@ -358,7 +358,7 @@ self-binds made shared, `appdata/el1/base`). The fix keeps HarmonyOS's own order
   5523; ordering against storage_daemon.cfg's chown). Next step, no deploy: insmod at runtime, chown `/config/sharefs`
   as storage_daemon.cfg does, install or update one app, and see whether its `appid` appears (BMS's
   "make bundle dir error"/"open file ... failed" in hilog if not). Stage 1 stays off until BMS's appids appear at
-  boot. Writing them from our own script would stand in for BMS and is not the plan. The two-app URI-grant test was
+  boot: prep.d loads the module only when `/data/asteroids/sharefs` exists (off by default). Writing them from our own script would stand in for BMS and is not the plan. The two-app URI-grant test was
   not reached.
 - Rollback: redeploy the previous asteroids.img. Without the module the mount fails as before (ENODEV). Data risk:
   low. It is a view over `/data/service/el2/100/share`, and without OVERRIDE the module doesn't write as anyone

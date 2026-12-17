@@ -40,7 +40,8 @@ if grep -q "^sharefs " /proc/modules; then
         bad "sharefs loaded but /mnt/share/100 is not a sharefs mount"
     o=$(stat -c %u $I/mnt/share/100/com.droi.tong 2>/dev/null)
     case "$o" in 20000000|"") bad "sharefs: com.droi.tong shown as uid ${o:-?} (no appid from BMS)";; *) ok "sharefs: bundle dirs owned per app (com.droi.tong uid $o)";; esac
-else bad "sharefs not loaded (/asteroids/modules/sharefs.ko)"; fi
+elif [ -e /data/asteroids/sharefs ]; then bad "sharefs switched on but not loaded (/asteroids/modules/sharefs.ko)"
+else ok "sharefs off (stage 1 opt-in: /data/asteroids/sharefs)"; fi
 for p in sharefs nosharefs; do
     U=/mnt/user/100/$p/docs/currentUser
     n=$(grep -c " $U " $MI)

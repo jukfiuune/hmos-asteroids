@@ -23,7 +23,9 @@ mkdir -p $R/storage/media && chmod 0711 $R/storage/media
 # /data/service/el2/<user>/share at /mnt/share/<user> with it (each app's /data/storage/el2/share). Loaded before the
 # handoff: storage_daemon.cfg chowns /config/sharefs and BMS writes each bundle's appid there when it starts, and
 # without the appids the bundle directories show as uid <user>*200000 and apps lose their own share directory.
-if grep -q '^sharefs ' /proc/modules; then log "storage: sharefs already loaded"
+# Off unless /data/asteroids/sharefs exists: the donor's BMS wrote no appids at boot on the first try (hmdfs-plan.md).
+if [ ! -e /data/asteroids/sharefs ]; then log "storage: sharefs off (no /data/asteroids/sharefs); /mnt/share stays a plain directory"
+elif grep -q '^sharefs ' /proc/modules; then log "storage: sharefs already loaded"
 elif insmod $A/modules/sharefs.ko 2>/tmp/sharefs-insmod.err; then log "storage: sharefs loaded"
 else log "storage: sharefs not loaded ($(cat /tmp/sharefs-insmod.err)); /mnt/share stays a plain directory"; fi
 # /mnt/data: the donor's init makes it in its first stage, which M1 replaces (M1 puts a fresh tmpfs on the root's /mnt).
