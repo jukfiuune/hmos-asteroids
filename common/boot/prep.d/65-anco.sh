@@ -187,43 +187,68 @@ for f in config.json hm_config.json systemcontainer_config.json hm_systemcontain
 done
 # iSulad's lxc only accepts a cgroup2 hierarchy: one at /sys/fs/cgroup/unified, once HarmonyOS init (iSulad.cfg) has
 # put its tmpfs on /sys/fs/cgroup.
-# Then a watcher on the container's cgroup. When the screen goes off, the low-power manager pauses the container. iSulad's lxc freezes
-# the cgroup, then fails on HongMeng's deep freeze (/dev/frz/isulad/<id>/anco_deep_frozen, hm.freezer.pin_state) and
-# reports the pause failed ("runtime errno -205") but leaves the freeze. Everyone then takes the container as
-# running, nobody resumes it, and every Android app hangs. Just before the pause, the guest's own freezer (hwpged)
-# has also frozen each app's processes in a /dev/frz group (the host's freezer hierarchy), and it thaws them only on a
-# resume. So any container freeze is undone, along with the frozen freezer groups that hold container processes
-# (HarmonyOS's own app groups stay as they are). That is the state HarmonyOS believes in. Not at once: lxc waits on
-# cgroup.events for "frozen 1" before its deep-freeze step, and a thaw before it reads that left it waiting forever
-# holding the container's lock (iSulad then answered every query with "trylock timeout", and the network broker
-# took the container for gone). The watcher waits for "frozen 1" and gives lxc 2 s to finish first. Each thaw is
-# logged to /data/local/tmp/anco-thaw.txt.
-nohup sh -c 'U=/proc/1/root/sys/fs/cgroup/unified; i=0; while [ $i -lt 240 ]; do
+# The container pause (docs/anco.md, "Container pause"). lowpower_manager pauses the container by the donor's policy
+# file when no Android app is in front (pauseAncoScene 2); iSulad's lxc then freezes its cgroup2 group. A paused guest
+# answers nothing until it is resumed: binder calls into it are reported by kstate (cgroup2-frozen tasks since
+# 2026-12-17) and lowpower_manager resumes it, but push messages over the network and the virtual RIL's socket wait for
+# a resume. So the pause is opt-in: /data/asteroids/anco-pause turns it on; without it a copy of the policy with
+# pauseAncoScene 0 is bound over the donor's, and lowpower_manager makes no pause attempts with the screen on.
+POL=$R/system/etc/anco/outer/res_sched_config.xml
+PAUSE=0
+if [ -e /data/asteroids/anco-pause ]; then
+    PAUSE=1; log "anco: container pause on (/data/asteroids/anco-pause), the donor's policy"
+elif [ -f $POL ] && sed 's|<pauseAncoScene>[0-9]*</pauseAncoScene>|<pauseAncoScene>0</pauseAncoScene>|' $POL \
+        > /hmos-ram/anco-policy.xml && mount --bind /hmos-ram/anco-policy.xml $POL; then
+    log "anco: container pause off (pauseAncoScene 0; /data/asteroids/anco-pause turns it on)"
+else
+    log "anco: policy copy not bound, the donor's pause policy applies"
+fi
+# Then a guard on the container's cgroup. A cgroup2 freeze must be undone through lxc, or lxc's state stays FROZEN and
+# every later pause fails at once ("is in FROZEN state", iSulad -205, fusion manager 141), which the old watcher caused
+# by writing cgroup.freeze itself. On a freeze still on after 10 s the guard asks lxc (/asteroids/bin/anco_lxc):
+# FROZEN is a pause and is left alone; RUNNING is a freeze lxc doesn't know about, undone in the cgroup; any other
+# state (FREEZING stuck) is undone through lxc. In the last two cases it also thaws the freezer groups holding
+# container processes (the guest's own freezer, hwpged, froze them before the pause and thaws them only on a resume).
+# With the pause on, the container's processes also go into a v1 freezer group /dev/frz/isulad/<id>, as on the donor.
+# Each action is logged to /data/local/tmp/anco-thaw.txt.
+nohup sh -c 'PAUSE=$1; U=/proc/1/root/sys/fs/cgroup/unified; F=/proc/1/root/dev/frz; L=/data/local/tmp/anco-thaw.txt
+    i=0; while [ $i -lt 240 ]; do
         if [ -d /proc/1/root/sys/fs/cgroup/devices ]; then
             mkdir -p $U && mount -t cgroup2 none $U
             break
         fi; sleep 0.5; i=$((i + 1)); done
+    note() { echo "$(date "+%m-%d %T") $*" >> $L; }
+    lxc() { nsenter -t 1 -m -- /system/bin/sh -c \
+        "LD_LIBRARY_PATH=/system/lib/virt_service/rgm_engine/isula/lib /asteroids/bin/anco_lxc $1 $2" 2>&1; }
+    groups() { n=0; for g in /proc/1/root/sys/fs/cgroup/freezer/Group_*; do
+        [ "$(cat $g/freezer.state 2>/dev/null)" = FROZEN ] || continue
+        p=$(head -n 1 $g/cgroup.procs)
+        [ -n "$p" ] && grep -q "::/isulad/" /proc/$p/cgroup 2>/dev/null && echo THAWED > $g/freezer.state && n=$((n + 1))
+    done; }
+    v1() { [ "$PAUSE" = 1 ] && [ ! -d $F/isulad/$ID ] || return 0
+        mkdir -p $F/isulad/$ID || return 0; m=0
+        for p in $(cat ${C}cgroup.procs ${C}*/cgroup.procs ${C}*/*/cgroup.procs ${C}*/*/*/cgroup.procs 2>/dev/null); do
+            grep -q "freezer:/\$" /proc/$p/cgroup 2>/dev/null && echo $p > $F/isulad/$ID/cgroup.procs 2>/dev/null && m=$((m + 1))
+        done; note "freezer group isulad/$ID made, $m processes"; }
     while :; do
         C=$(ls -d $U/isulad/*/ 2>/dev/null | head -1)
         if [ -z "$C" ]; then sleep 5; continue; fi
-        echo 0 > ${C}cgroup.freeze
+        ID=$(basename $C); v1; seen=
         inotifyd - ${C}cgroup.events:c | while read -r e f; do
-            [ "$(cat ${C}cgroup.freeze 2>/dev/null)" = 1 ] || continue
+            grep -q "frozen 1" ${C}cgroup.events || { seen=; continue; }
+            [ -z "$seen" ] || continue
+            sleep 10
             grep -q "frozen 1" ${C}cgroup.events || continue
-            sleep 2
-            [ "$(cat ${C}cgroup.freeze 2>/dev/null)" = 1 ] || continue
-            echo 0 > ${C}cgroup.freeze
-            n=0
-            for g in /proc/1/root/sys/fs/cgroup/freezer/Group_*; do
-                [ "$(cat $g/freezer.state 2>/dev/null)" = FROZEN ] || continue
-                p=$(head -n 1 $g/cgroup.procs)
-                [ -n "$p" ] && grep -q "::/isulad/" /proc/$p/cgroup 2>/dev/null &&
-                    echo THAWED > $g/freezer.state && n=$((n + 1))
-            done
-            echo "$(date "+%m-%d %T") thawed ${C#$U/} and $n app groups" >> /data/local/tmp/anco-thaw.txt
+            seen=1; s=$(lxc $ID | sed -n "s/^state //p")
+            case "$s" in
+                FROZEN) note "paused (lxc FROZEN), left alone" ;;
+                RUNNING) echo 0 > ${C}cgroup.freeze; groups; note "freeze unknown to lxc (RUNNING): cgroup thawed, $n app groups" ;;
+                *) r=$(lxc $ID unfreeze | tail -1); groups; note "freeze stuck (lxc ${s:-?}): $r, $n app groups" ;;
+            esac
+            v1
         done
         sleep 5
-    done' </dev/null >/dev/null 2>&1 &
+    done' sh $PAUSE </dev/null >/dev/null 2>&1 &
 log "anco: container prepared"
 
 else

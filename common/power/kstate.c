@@ -67,8 +67,14 @@ module_param(oneway_events, uint, 0444);  /* of binder_events, the one-way ones 
 
 static bool is_frozen(struct task_struct *p)
 {
-	/* frozen() isn't exported; it is this test. */
-	return p && ((READ_ONCE(p->__state) & TASK_FROZEN) || freezing(p));
+	/*
+	 * v1 freezer (the suspend manager's /dev/frz groups): TASK_FROZEN or freezing(); frozen() isn't exported, this is
+	 * its test. cgroup2 freezer (lxc pauses the Android container with cgroup.freeze): the task sits in the freezer
+	 * trap with ->frozen set, or is on its way there (JOBCTL_TRAP_FREEZE); without this a call into the paused
+	 * container was never reported and lowpower_manager never resumed it (2026-12-17).
+	 */
+	return p && ((READ_ONCE(p->__state) & TASK_FROZEN) || freezing(p) || p->frozen ||
+		     (READ_ONCE(p->jobctl) & JOBCTL_TRAP_FREEZE));
 }
 
 static int ks_send(u32 portid, u32 tag, const void *data, u32 len, gfp_t gfp)
@@ -271,4 +277,4 @@ module_exit(kstate_exit);
 MODULE_DESCRIPTION("HarmonyOS kstate netlink channel for the app freezer");
 MODULE_LICENSE("GPL");
 /* prep.d/15-kstate.sh loads the partition's build when this differs from the loaded one's: change it with the code. */
-MODULE_VERSION("2026.12.17.2");
+MODULE_VERSION("2026.12.17.3");
