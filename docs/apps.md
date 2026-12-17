@@ -46,7 +46,7 @@ sets `t->from_pid` for one-way calls and reports it as sender_pid ([kernel.md](k
 - Huawei device attestation: OUCS/TSMS app credentials need a key attestation from the device certificate in
   Huawei's TEE; our HUKS is software with no certificate. Hits Weather (401; TSMS also has no route for this country),
   Petal Maps, Celia's language packs and DroiTong's image download.
-- DroiTong / Android apps: Huawei runs Android apps in a container (the `anco_hmos` image, run by iSulad) with DroiTong
+- DroiTong / Android apps (the measured description, verdicts and reinstall steps are in [anco.md](anco.md)): Huawei runs Android apps in a container (the `anco_hmos` image, run by iSulad) with DroiTong
   as the front end. Normally DroiTong downloads that image, but the download needs Huawei device attestation we can't do
   (no TEE device cert), so it's a dead end.
   - Instead we install the image locally. `common/apps/build-anco-preset.sh` builds a preset package (the real 1.2 GB
