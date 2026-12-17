@@ -20,7 +20,7 @@ reg() { # <name> <pattern of the answer line>
     case "$a" in "") bad "$1: no registration on this boot";; *refused*) bad "$1: $a";; *) ok "$1: $a";; esac
 }
 reg "calls (VOICE)" "voice: call events"
-reg "SMS (WMS)" "sms: WMS reports"
+reg "SMS (WMS)" "sms: WMS reports (on|refused)"
 reg "network (NAS)" "nas: indications"
 reg "signal (NAS)" "nas: signal thresholds"
 reg "SIM (UIM)" "uim: card events"
@@ -30,6 +30,22 @@ s=$(echo "$B" | grep "watch: SIM" | tail -1 | cut -d" " -f2-)
 case "$s" in *ready*) case "$s" in *not*) bad "$s";; *) ok "$s";; esac;; *) bad "no SIM state on this boot";; esac
 r=$(echo "$B" | grep -E "<< \+CREG: (2,)?[0-9]" | tail -1 | sed -E "s/.*\+CREG: (2,)?([0-9]).*/\2/")
 case "$r" in 1|5) ok "registered (+CREG stat $r)";; *) bad "not registered (+CREG stat ${r:-none})";; esac
+# CS fallback needs a combined LTE attach: the service domain the modem reports (NAS GET_SYS_INFO, LTE system info: 3 = CS+PS).
+# On 2026-12-17 the phone stayed "registered" in +CREG while calls and SMS did not arrive (mobile data off, Wi-Fi on).
+Q=$T/qprobe
+if [ -x $Q ]; then
+    d=$($Q 3 0 0x4d | tr " " "\n" | grep "^\[19/" | cut -d] -f2 | cut -c1-4)
+    case "$d" in 0103) ok "LTE service domain CS+PS (calls and SMS can reach the phone)";;
+        01*) bad "LTE service domain ${d#01} (not CS+PS: calls and SMS cannot reach the phone; 2 = PS only)";;
+        *) echo "    LTE service domain: not on LTE";; esac
+else
+    echo "    LTE service domain: not checked ($Q missing: scripts/port put it from m2/out-modem/asteroids_qprobe)"
+fi
+c=$(echo "$B" | grep -E "data: (up on|call on context .* ended)" | tail -1)
+case "$c" in *"data: up"*) echo "    mobile data: call up";; "") echo "    mobile data: no call on this boot";;
+    *) echo "    mobile data: no call (ended at $(( ${c%% *} / 1000 )) s of uptime)";; esac
+q=$(echo "$B" | grep "qmi: in" | tail -1 | cut -d" " -f2-)
+[ -n "$q" ] && echo "    $q"
 f=$(echo "$B" | grep "filter:" | tail -1 | cut -d" " -f2-)
 echo "    ${f:-filter: not told yet (atd polls as if wanted)}"
 up=$(cut -d. -f1 /proc/uptime); now=$(date +%s); m=$(stat -c %Y /data/asteroids/modem-state 2>/dev/null)
