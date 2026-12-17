@@ -78,10 +78,24 @@ credential: the attestation wall), so it fails; the region params don't gate the
     record on reboot (same version), so data and privileges stay; nothing re-verifies the bound HAP (code signing is
     off on this port, C1/C2 in gaps.md). Cost: redo per Celia version (the patch is checked against 13f0e24f).
   - Rollback: `stage-celia.sh --remove` (or `touch /data/asteroids/no-celia`) and a reboot; `--unbind` at once.
+    Tested 2026-12-18: with no-celia the boot log says "celia: /data/asteroids/no-celia, donor HAP left in place", the
+    donor HAP (13f0e24f) runs, English and Russian type with suggestions, no IME crash log; the stored Bulgarian item
+    stays in Settings > Manage (Български) but the switcher leaves it out, nothing falls over. Flag removed and
+    rebooted: bound again, Bulgarian types with suggestions, health.sh keyboard lines ok. Cellular registered after
+    both reboots.
     `seed-celia.sh` re-enables en_US, ru, bg and reinstalls the dictionaries after a wipe (after stage-celia.sh).
   - Checked 2026-12-17 on screen, before and after a reboot: Български in the switcher, the layout as above, "Здраве"
     typed with suggestions здраве/здравей, ѝ types; English, Russian (with suggestions) and Chinese pinyin still work;
-    no IME crash logs. Not checked: Filipino's leftovers anywhere else (Settings shows it nowhere), a wipe.
+    no IME crash logs. Where else it shows (2026-12-18): Settings > System > Input methods lists only "Celia Keyboard"
+    (no subtypes), its "Current keyboard" menu the same, `hidumper -s 3703 -a -a` only the IME; Celia's Settings >
+    Manage shows "Български / Bulgarian", its Add keyboard list has no Filipino. The framework's own record of
+    InputFilService keeps Celia's profile label (Filipino, locale fil); nothing seen shows it. Not checked: a wipe.
+- For a proper install of the re-signed Celia (not done): the pin is in system/variant/phone/base/etc/app/
+  install_list_capability.json (Celia: 2 fingerprints; grants allowAppDesktopIconHide, runningResourcesApply,
+  resourcesApply [2]) and the same two fingerprints in install_list_permissions.json next to it (user-cancellable
+  CAMERA, MICROPHONE, READ_CONTACTS, READ_PASTEBOARD, ACTIVITY_MOTION); sys_prod's china variant copy has no Celia
+  entry. Both would need our fingerprint added (the way 30-configs.sh binds configs over the donor's), and an install
+  changes Celia's appIdentifier (inputmethod_framework_config.json keys the system panel to an appIdentifier).
 - The proper alternative: our own keyboard (above) with the LatinIME engine ported (Apache-2.0, as Huawei did), which
   needs no patching of a closed app.
 
