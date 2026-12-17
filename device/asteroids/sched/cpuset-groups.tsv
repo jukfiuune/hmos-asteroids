@@ -1,0 +1,26 @@
+# cpuset groups of init.sched.cfg on this phone (applied at build time by apply-cpuset-groups.py; the build fails if
+# the donor's value for a group is not the one in the "donor" column, or a group is missing from either side).
+# Topology (sysfs cpu_capacity, cpuinfo_max_freq): cpu0-3 silver (454, 1.80 GHz), cpu4-6 gold (984, 2.40 GHz),
+# cpu7 prime (1024, 2.50 GHz). The donor's file uses the same 8-CPU 4+3+1 numbering (silver 0-3), so its lists keep
+# their meaning here; only measured changes are made.
+# Columns: group, donor cpus, cpus here, who is in it (resource_schedule_service / init, seen 2026-12-17), intent, why.
+# group	donor	here	members	intent	reason
+(root)	0-7	0-7	-	everything not placed	keep
+foreground	0-7	0-7	native services (cgroup_action_config: 29 sp_foreground), 337 tasks	foreground work, all cores	keep
+background	0-3	0-3	apps ~30 s after leaving the foreground (none at the time)	background apps on silver	keep
+top-app	0-7	0-7	none seen	the app in front	keep (unused here)
+boost	0-7	0-7	appspawn, resource_schedule_service, apps in front (52 tasks)	boosted processes, all cores	keep
+graphic	0-7	0-7	composer_host, allocator_host	display HDI hosts	keep (not measured)
+safety-background	0-7	0-7	none seen	unclear (security services in background?)	keep, intent unclear
+system-background	0-3	0-3	hilogd, hiview, faultloggerd, hidumper	system background on silver	keep
+key-background	0-4	0-4	none seen	background with one gold core (0-4: silver + cpu4)	keep, intent unclear
+opt-background	0-7	0-7	softbus nStackXDFinder thread	unclear ("optimised" background)	keep, intent unclear
+foreground-app	0-7	0-7	none seen	foreground app processes	keep (unused here)
+nap-background	0-3	0-3	none seen	napping background apps on silver	keep
+nap-foreground	0-4	0-4	none seen	napping foreground, silver + cpu4	keep, intent unclear
+self-render	0-7	0-7	none seen (apps that render themselves)	self-rendering apps (games, web)	keep (not measured)
+graphic-high	0-7	4-7	render_service frame path: main, RSUniRenderThread, VSyncGenerator, CompThread, SkiaExecutor x2, fences	render_service's frame threads	4-7: the donor relies on its kernel's CAPACITY placement domain (qos_manager_config), which this kernel lacks; measured 2026-12-17 (docs/baseline/2026-12-16-graphics.md): +8-24 fps in folder/app/recents/Settings, same power
+graphic-normal	0-7	0-7	render_service's other threads: RSSubThread x3, color picker, backlight, background, IPC	render_service's non-frame threads	keep
+low-background	2-3	2-3	none seen	lowest background, two silver cores	keep
+system-default	0-6	0-6	none seen	system default, all but prime	keep
+ctask-background	0-6	0-6	none seen	concurrent-task background, all but prime	keep

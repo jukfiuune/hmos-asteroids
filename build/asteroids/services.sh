@@ -1,7 +1,8 @@
 # init/: the HarmonyOS service set, from the donor's configs (build/make-services.py, "critical" removed), with our
 # changes, and asteroids-desktop.cfg. init/ stays root-only (0700), as in the images built so far.
 SRC="build/make-services.py donor/pura70proplus-7.0.0.107/base-services.txt donor/pura70proplus-7.0.0.107/desktop-services.txt
-     donor/pura70proplus-7.0.0.107/ondemand-services.txt common/init/asteroids-desktop.cfg common/init/asteroids-dev.cfg"
+     donor/pura70proplus-7.0.0.107/ondemand-services.txt common/init/asteroids-desktop.cfg common/init/asteroids-dev.cfg
+     device/asteroids/sched/cpuset-groups.tsv device/asteroids/sched/apply-cpuset-groups.py"
 build() {
     mkdir -p $R/init
     chmod 700 $R/init
@@ -13,6 +14,9 @@ build() {
     # into (top-app, foreground, background on cores 0-3...); without it every task stayed in the root group, on all
     # cores. Its Kirin-only writes (DDR and GPU devfreq nodes, cgroup_id, cpu.top_task) just fail here.
     python3 $REPO/build/make-services.py $DONOR/etc/init $R/init $(cat $DONORDIR/desktop-services.txt) >/dev/null
+    # Its cpuset lists, mapped to this SoC (device/asteroids/sched/cpuset-groups.tsv: render_service's frame threads
+    # on gold + prime; the rest as the donor has them). cgroups.sh replays this file at boot.
+    python3 $DEVICE/sched/apply-cpuset-groups.py $DEVICE/sched/cpuset-groups.tsv $R/init/init.sched.cfg
     # Every donor config whose services are all on-demand (ondemand-services.txt): they start only when something
     # asks for them, and without a config the caller waits out a load timeout ("process:... not exist").
     # el5_filekey_manager is left out on purpose (framework: the EL5 fallback).
