@@ -8,7 +8,8 @@
 #   - Apps' view of the user's files (/storage/Users/currentUser in their sandboxes, from
 #     /mnt/user/100/sharefs/docs/currentUser): Huawei's storage_daemon mounts sharefs there, which this kernel lacks,
 #     leaving an empty directory (Files showed only the gallery), or makes nothing at all. It gets a bind of the real
-#     Docs, the path made first when storage_daemon hasn't made it within 2 minutes. sharefs would also have limited each app to its own share; a bind shows all of Docs.
+#     Docs, the path made first when storage_daemon hasn't made it within 2 minutes, and the Files app an ACL entry
+#     on Docs (it lacks gid file_manager, and the bind has no sharefs to present Docs to it). sharefs would also have limited each app to its own share; a bind shows all of Docs.
 #   - The panel on: the display wake asteroids-desktop.cfg sends with boot-completed can reach powermgr before
 #     powermgr has acted on boot-completed, which drops it, leaving the panel off. Woken again until the panel is on
 #     (the power-shell service, which has powermgr's permission; a root shell hasn't).
@@ -45,6 +46,16 @@ chmod 666 $VIDEO_NODES
     elif ! mkpath; then log "user docs: mkdir $U failed ($how)"
     elif mount --bind $DOCS $U; then log "user docs mounted for apps ($how)"
     else log "user docs mount failed ($how)"; fi
+    # The bind keeps Docs' own owner and modes (file_manager, others x only): apps with gid file_manager
+    # (FILE_ACCESS_MANAGER, e.g. com.huawei.hmos.filemanager) can list it, the Files app com.huawei.hmos.files can't.
+    # sharefs would have presented it to Files; an ACL entry for Files' uid stands in (user_acl.c).
+    F=/data/app/el1/100/base/com.huawei.hmos.files
+    if [ ! -d $DOCS ]; then :
+    elif [ ! -d $F ]; then log "user docs: com.huawei.hmos.files not installed; no ACL"
+    else
+        fuid=$(stat -c %u $F)
+        log "user docs ACL for com.huawei.hmos.files (uid $fuid): $(/asteroids/bin/user_acl $fuid $DOCS HO_DATA_EXT_MISC appdata 2>&1 | tail -1)"
+    fi
 ) &
 on() { grep -A1 '^plane\[' /sys/kernel/debug/dri/0/state | grep -q 'crtc=crtc'; }
 for i in 1 2 3 4 5 6 7 8 9 10; do

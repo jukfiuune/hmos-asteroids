@@ -74,8 +74,18 @@ that layout) moved HarmonyOS's data to the top and our state into `/data/asteroi
   boot-time hilog had rotated away). So booted.sh waits up to 2 minutes for that mount and the Docs directory, then
   makes the path itself (0711 root, as the donor's `storage_daemon/storage_user_path.json`) and binds; each outcome is
   one `after-boot: user docs ...` line in the boot log. Sandboxes are built at app start: an app already running
-  when the bind is made doesn't see it until it is restarted. Every app sees all of Docs (sharefs would have limited
-  each to its share). These mounts live in init's namespace: look through `/proc/1/root` or `/proc/1/mountinfo`, not
+  when the bind is made doesn't see it until it is restarted.
+- The bind keeps Docs' owner and modes (20001006:file_manager, drwxrws--x, others x only), which sharefs would have
+  presented per app. Only apps with gid file_manager (ohos.permission.FILE_ACCESS_MANAGER, which appspawn maps to gid
+  1006) can list it. com.huawei.hmos.filemanager has the permission. The Files app com.huawei.hmos.files requests it
+  but isn't granted it: there is no row for it in access_token.db, and its groups are netsys_socket and shader_cache.
+  Until 2026-12-17 only com.huawei.hmos.filemanager was installed on this userdata, so the bind alone was enough.
+  com.huawei.hmos.files (`/system/app/HmFiles`, removable in install_list.json) was installed by a boot at 06:47 UTC
+  that day. booted.sh therefore gives Files' uid (the owner of `/data/app/el1/100/base/com.huawei.hmos.files`) a POSIX
+  ACL entry on Docs and everything under it, rwx on directories and rw on files, inherited by new files through
+  default ACLs. HO_DATA_EXT_MISC and appdata are skipped. Owner, group and mode bits stay as they are. This is done by
+  `/asteroids/bin/user_acl` (common/services/user_acl.c); `user_acl -x <path>` removes the ACLs from one path. Other apps
+  still see only what Docs' modes allow them. sharefs would have limited each app to its share. These mounts live in init's namespace: look through `/proc/1/root` or `/proc/1/mountinfo`, not
   M1's `/hmos-root/mnt`.
 
 ## Backups
