@@ -1,7 +1,7 @@
 # The Android container (Huawei's anco, run by iSulad; DroiTong is its front end). The container image can't be
 # downloaded (that needs Huawei device attestation), so it is preinstalled from a preset package staged on /data by
 # common/apps/stage-anco.sh: the fusion manager installs it from /sys_prod/opt/virt_service/rgm_hmos as it would a
-# factory preset. Skipped while nothing is staged. The platform's step adds the guest's GPU driver (prep.d/85-anco-*).
+# factory preset. Skipped (one log line) while nothing is staged. The platform's step adds the guest's GPU driver (prep.d/85-anco-*).
 ANCO=/data/asteroids/anco
 RG=opt/virt_service/rgm_hmos
 if [ -f "$ANCO/preset/$RG/anco_hmos.img" ]; then
@@ -225,4 +225,6 @@ nohup sh -c 'U=/proc/1/root/sys/fs/cgroup/unified; i=0; while [ $i -lt 240 ]; do
     done' </dev/null >/dev/null 2>&1 &
 log "anco: container prepared"
 
+else
+    log "anco: skipped, no image at $ANCO/preset/$RG/anco_hmos.img (stage it with common/apps/stage-anco.sh)"
 fi

@@ -103,8 +103,9 @@ Each piece's details are in [docs/](docs/README.md): [kernel.md](docs/kernel.md)
    init_boot_b, dtbo_b and super, erases userdata, sets slot b active and reboots.
 2. Later updates go on from the running port: `./port deploy <part>...` writes only the parts that changed.
 3. The phone reboots into HarmonyOS's setup wizard. `fastboot erase userdata` resets it to a factory state.
-4. Optional, for Android apps: `common/apps/build-anco-preset.sh` and `common/apps/build-anco-gapps.sh` on the build
-   machine, then `common/apps/stage-anco.sh` and `common/apps/stage-anco-gapps.sh` from the laptop
+4. Optional, for Android apps: `common/apps/build-anco-preset.sh`, `common/apps/build-anco-gapps.sh` and
+   `common/apps/sign-droitong.sh <decrypted DroiTong HAP>` on the build machine, then `common/apps/stage-anco.sh`,
+   `common/apps/stage-anco-gapps.sh` and `common/apps/stage-droitong.sh` from the laptop, and one reboot
    ([docs/apps.md](docs/apps.md)).
 
 To go back to Android, follow [docs/flashing.md](docs/flashing.md), "Go back to Android" (`./port flash android`).

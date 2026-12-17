@@ -1,11 +1,13 @@
 #!/bin/bash
 # Stages the Android container's preset package on the phone (laptop; the phone booted to HarmonyOS or M1, reached
 # with ./port): build-anco-preset.sh's output from the build PC into /data/asteroids/anco, which prep.d/65-anco.sh reads
-# each boot. A wiped userdata needs this again; nothing else does.
+# each boot. A wiped userdata needs this again (65-anco.sh logs "anco: skipped" while it is missing); nothing else does.
 #   preset/opt/virt_service/rgm_hmos/  anco_hmos.img, config.zip, compatible_version_in.json (the preset package)
 #   anco_hmos.part                     the "partition" the rgm engine installs the image into (a copy, looped)
 #   rvt.img                            the OTA's verified-boot root table (looped read-only)
-# The image is 1.2 GB: it is sent once and copied on the phone.
+# The image is 1.2 GB: it goes once, compressed and in pieces (scripts/put-big.sh, ~830 MB; resumable), and is copied
+# on the phone. Files already in place with the right hash are left alone, so a rerun only finishes what's missing.
+# Then stage-anco-gapps.sh (optional) and stage-droitong.sh, and one reboot.
 #   stage-anco.sh [preset dir on the PC]   (relative to BUILD_ROOT; default fw/bre-al80/anco-preset)
 set -e
 cd "$(dirname "$0")/../.."
@@ -18,7 +20,16 @@ pc_get $T $SRC/{anco_hmos.img,config.zip,compatible_version_in.json,rvt.img,SHA2
 D=/data/asteroids/anco
 P=$D/preset/opt/virt_service/rgm_hmos
 ./port sh "mkdir -p $P"
-for f in anco_hmos.img config.zip compatible_version_in.json; do ./port put $T/$f $P/$f | tail -1; done
-./port put $T/rvt.img $D/rvt.img | tail -1
-./port sh "cp $P/anco_hmos.img $D/anco_hmos.part && sync && ls -la $D $P" 600
+have=$(./port sh "cd $P && sha256sum config.zip compatible_version_in.json 2>/dev/null; cd $D && sha256sum rvt.img 2>/dev/null" 60)
+for f in config.zip compatible_version_in.json rvt.img; do
+    grep -q "^$(grep " $f\$" $T/SHA256SUMS | cut -d' ' -f1)  $f\$" <<< "$have" && continue
+    if [ $f = rvt.img ]; then ./port put $T/$f $D/$f | tail -1; else ./port put $T/$f $P/$f | tail -1; fi
+done
+scripts/put-big.sh $T/anco_hmos.img $P/anco_hmos.img
+IMG=$(grep ' anco_hmos.img$' $T/SHA256SUMS | cut -d' ' -f1)
+r=$(./port sh "[ \"\$(sha256sum < $D/anco_hmos.part 2>/dev/null | cut -d' ' -f1)\" = $IMG ] ||
+    { cp $P/anco_hmos.img $D/anco_hmos.part && sync; }
+    [ \"\$(sha256sum < $D/anco_hmos.part | cut -d' ' -f1)\" = $IMG ] && echo PART-OK; ls -la $D $P" 900)
+echo "$r"
+case "$r" in *PART-OK*) ;; *) echo "stage-anco: anco_hmos.part does not match" >&2; exit 1 ;; esac
 echo "staged; reboot to install"

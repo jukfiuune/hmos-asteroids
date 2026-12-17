@@ -20,7 +20,8 @@
 # real anco_hmos partition works; swap the URL. The image is device-agnostic "generic_arm_64_anco", not Kirin-bound.
 #
 #   build-anco-preset.sh [update_full_base.zip | OTA_URL]
-# Output: $B/fw/<tag>/anco-preset/{anco_hmos.img, config.zip, compatible_version_in.json, rvt.img, SHA256SUMS}
+# Output: $B/fw/<tag>/anco-preset/{anco_hmos.img, config.zip, compatible_version_in.json, rvt.img, SHA256SUMS}, checked
+# against the 2026-11-16 package when built from the default OTA.
 #
 # Deploy (separate, needs the phone, NOT done here): put anco_hmos.img on /data and bind the three files into
 # /sys_prod/opt/virt_service/rgm_hmos/ from a prep.d step (the dir does not exist on the donor, so that step overlays
@@ -42,6 +43,11 @@ if [ -f "$SRC" ]; then
 else
     ZIP=$W/update_full_base.zip
     [ -f "$ZIP" ] || curl -fSL -C - -o "$ZIP" "$SRC"
+fi
+# The default OTA is checked (README.md has the same hash); another one named on the command line is taken as it is.
+if [ $# -eq 0 ] || [ "$(realpath "$ZIP")" = "$(realpath -m $W/update_full_base.zip)" ]; then
+    echo "d1703a5985eccaac8ec1e3a067debb50f0fd23a02ee9d94250c3c2f29ec8e795  $ZIP" | sha256sum -c --quiet
+    KNOWN=1
 fi
 
 # 2. Pull update.bin out of the zip (stored, large; the payload blob).
@@ -92,6 +98,15 @@ cp -f anco_hmos.img $O/
 cp -f $P/config.zip $P/compatible_version_in.json $O/
 cp -f rvt.img $O/
 ( cd $O && sha256sum anco_hmos.img config.zip compatible_version_in.json rvt.img > SHA256SUMS )
+# From the default OTA the package is the one built and run on 2026-11-16.
+[ -z "$KNOWN" ] || (cd $O && sha256sum -c --quiet) <<'SUMS'
+b9e62a5e57b6c195b2c28e00334fc0a95b329192131b19769dc94e47410837bb  anco_hmos.img
+2fd2daef79f541ada5c6e0b6e0a9369dc51d6cfb13b07bb57494e9a600d5023c  config.zip
+f64fcb26a47d13b41268644acb79584474992415a16b6b3397bdcdba1664a442  compatible_version_in.json
+385f06635ca93ae15bcba3b1372aa1f105cb1ac03e9068c0b9fff17a1b28fc3e  rvt.img
+SUMS
+# The intermediates (update.bin 9 GB, sys_prod 2 GB and the carved images) go; the zip stays.
+rm -rf update.bin anco_hmos.img sys_prod.img rvt.img sysprod_x
 echo "=== anco preset package ready: $O ==="
 ls -l $O
 cat $O/compatible_version_in.json
