@@ -58,8 +58,11 @@ that layout) moved HarmonyOS's data to the top and our state into `/data/asteroi
 
 ## Encryption and user storage
 
-- `/data` is unencrypted: the kernel has no fscrypt, and init.cfg's synchronous `sdc filecrypt init_main_user` times
-  out (`init_main_user failed`) after holding init ~20 s at M1 time.
+- `/data` is unencrypted. The kernel has fscrypt (`CONFIG_FS_ENCRYPTION=y`), but our fstab sets no `fscrypt=`
+  policy, and the donor's keys come from Huawei's FBEX devices and TEE ([hmdfs-plan.md](hmdfs-plan.md) section 5).
+  init.cfg's synchronous `sdc filecrypt init_main_user` used to hold init 20 s and fail. samgr had aborted on
+  `/dev/urandom` (M1's mdev made it 0660), and sdc waited for it. Since 2026-12-17, prep.d/50-devices.sh sets the
+  memory and tty nodes to 0666 before the handoff, and it passes. Services start about 20 s earlier.
 - User 100's storage needs hmdfs, which this kernel lacks (ENODEV). As sheng (apply-storage-local-v1.sh):
   `const.distributed_file_property.enabled=false` (prep.sh binds a copy of distributed_file.para), so storage_daemon
   mounts user storage locally; the account is then verified and appspawn stops building `*_preunlock` sandboxes
@@ -73,13 +76,14 @@ that layout) moved HarmonyOS's data to the top and our state into `/data/asteroi
   code has no `/storage` paths. Docs is 20001006:file_manager drwxrws--x, so commonUI's gid file_manager is what lets
   it list. svc/booted.sh binds the real Docs (`/data/service/el2/100/hmdfs/account/files/Docs`) at both
   `.../sharefs/docs/currentUser` and `.../nosharefs/docs/currentUser` in init's namespace, over storage_daemon's (empty)
-  mount when it makes one. On the first boot of the 2026-12-16 userdata it did (bind at 55.65 s). After the setup
-  wizard (a lock-screen PIN is enrolled) it makes nothing, not even `/mnt/user`, while `/mnt/hmdfs/100`,
-  `/mnt/share/100` and the local binds at `/storage/media/100/local` and `/storage/cloud/100` are there. appspawn then
-  logs `errno:2 bind mount /mnt/user/100/...docs` for every app, and Files is empty. Which storage_daemon step skips
-  it is not known: its boot-time hilog had rotated away. So booted.sh waits up to 2 minutes for both mounts and the
-  Docs directory, then makes the missing paths itself (0711 root, as the donor's
-  `storage_daemon/storage_user_path.json`) and binds. Each path gets one `after-boot: user docs ...` line in the boot
+  mount when it makes one. After the setup wizard, storage_daemon made nothing under `/mnt/user`. The per-boot
+  maker of those paths, `PrepareAppdataDir`, runs from `init_main_user` (which failed, above) and stopped at the
+  missing `/mnt/data/100` (init's `/mnt` is M1's tmpfs). Both were fixed on 2026-12-17 (prep.d/40-data.sh makes
+  `/mnt/data`; hmdfs-plan.md stage 0). Now storage_daemon makes every `/mnt/user/100/...` path and binds Docs at
+  nosharefs itself (booted.sh: "already mounted by storage_daemon"). At sharefs it binds `currentUser/other`, which
+  without sharefs is empty, and booted.sh binds Docs over it. If storage_daemon makes nothing, booted.sh still waits
+  2 minutes, then makes the paths (0711 root, as the donor's `storage_user_path.json`) and binds both.
+  `scripts/storage-check.sh` (in health.sh) checks this. Each path gets one `after-boot: user docs ...` line in the boot
   log. Sandboxes are built at app start: an app already running when the bind is made doesn't see it until it is
   restarted. An app that gets the sharefs path without gid file_manager sees `currentUser` but can't list it (others
   have x only). sharefs would have presented Docs to it per app. Apps that need the files go through the

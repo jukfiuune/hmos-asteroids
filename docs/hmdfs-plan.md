@@ -293,6 +293,18 @@ self-binds made shared, `appdata/el1/base`). The fix keeps HarmonyOS's own order
   7. `scripts/health.sh` no worse. Before, it had 3 "!" lines: native crashes since boot (hdf_devmgr, hilogd, samgr,
      param_watcher, storage_manager: the urandom aborts, which this stage removes) and two cellular lines (SIM out, not
      this stage's).
+- Result (asteroids.img e19acf84, deployed 2026-12-17, two reboots): pass 1 by sandbox. The phone has a PIN, so Files
+  can't be opened from here. Docs is listed at `/storage/Users/currentUser` by a nosharefs app (com.ohos.FusionSearch,
+  gid 1006: the bind commonUI gets) and by every sharefs app, with no manual step. Pass 2: booted.sh logged "user docs at
+  .../nosharefs/docs/currentUser: already mounted by storage_daemon" and "user docs mounted at .../sharefs/docs/currentUser
+  (over storage_daemon's mount of /user/100/currentUser/other)" on both boots. Pass 3: no urandom aborts; foundation
+  started at 12.8 s (32.5 s before), and the console buffer from 12.27 s is already inside the service start that used
+  to begin at 32.5 s. init_main_user's own line had rotated out of the kernel log, pstore and hilog. Pass 4: storage_daemon's media
+  FUSE now mounts (`/mnt/data/100/media_fuse/Photo`, never before); medialibrary is running. Pass 5: the container
+  started (guest init up, Play 3/3); the Photo and Docs binds are present, and A2O's `/mnt/data/100/HO_MEDIA` bind now
+  exists (`HO_DATA_EXT_MISC`'s FUSE bindfs still doesn't). Pass 6: desktop up at 36.3 s and 36.2 s (46.2 s before).
+  Pass 7: health.sh's crash line is gone. Its 3 "!" lines are all cellular with the SIM out: the two from before plus
+  "WMS lists 0 stored messages (list failed)", cellular's area.
 - Rollback: redeploy the previous asteroids.img (99612dab, copy in `~/harmony-scratch/asteroids-prev/`). Data risk:
   none (tmpfs directories, device modes, mounts).
 

@@ -31,7 +31,7 @@ done
 [ -z "$miss" ] && ok "per-user folders present" || bad "per-user folders missing:$miss"
 grep -q " /mnt/user/100/nosharefs/appdata/el1/base " $MI && ok "appdata el1 bound (storage_daemon)" ||
     bad "appdata el1 not bound at /mnt/user/100/nosharefs/appdata/el1/base"
-grep -q " /mnt/data/100/media_fuse .* fuse" $MI && ok "media FUSE mounted" || bad "media FUSE not mounted at /mnt/data/100/media_fuse"
+grep -q " /mnt/data/100/media_fuse/Photo .* fuse" $MI && ok "media FUSE mounted" || bad "media FUSE not mounted at /mnt/data/100/media_fuse/Photo"
 for p in sharefs nosharefs; do
     U=/mnt/user/100/$p/docs/currentUser
     n=$(grep -c " $U " $MI)
