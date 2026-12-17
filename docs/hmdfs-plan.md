@@ -260,16 +260,41 @@ O2A binds expect, with the same contents.
 Every stage starts with a runtime test: `insmod` from `/data/local/tmp`, a manual mount on scratch directories,
 `rmmod`. That needs no image and no reboot, only the user's go-ahead for phone writes.
 
-### Stage 0: no kernel (do first)
-- Change: create `/mnt/data` in M1 (common/m1/init, next to the `hmos-mnt` tmpfs), and get `init_main_user` to run
-  after samgr (or re-run it from the boot scripts, registered as a workaround).
-- Image: init_boot (`common/m1/init` is in its ramdisk, `build/assemble-boot.sh:2`) for `/mnt/data`, a boot-chain
-  deploy (`port deploy init_boot`); asteroids for a script or cfg change.
-- Test: after a boot, `/proc/1/root/mnt/user/100/{nosharefs/appdata/el2/base,currentUser/filemgr}` exist and are
-  mounted, pstore shows `PrepareAppdataDir` for user 100, `MountMediaFuse` succeeds, `init_main_user` no longer takes
-  20 s, and anco's `HO_DATA_EXT_MISC` becomes a mount once the broker runs. booted.sh then logs that it found
-  storage_daemon's mounts.
-- Rollback: the previous boot or asteroids image (`images/`). Data risk: none (tmpfs directories and mounts only).
+### Stage 0: no kernel (implemented 2026-12-17)
+The 20 s wait wasn't init and samgr racing. **samgr was dead.** M1's `mdev -s` makes every `/dev` node 0660 root,
+and HarmonyOS's ueventd sets its modes (`/dev/urandom 0666`) only after the first services have started. On every boot
+hilogd, samgr, hdf_devmgr, param_watcher and storage_manager abort within a second:
+`random_device failed to open /dev/urandom: Permission denied` (their `cppcrash-*.json`, LAST_FATAL_MESSAGE). The
+binder context manager then never appears ("transaction call to 0:0 failed"), and sdc's `CheckServiceStatus` retries
+for 20 s while init is blocked in the synchronous `init_main_user`. init reaps the dead services only at 32.5 s and
+starts samgr again: that is the 32 s start of samgr, foundation and the rest. With samgr up, the same command took no
+measurable time on the running phone and reached `PrepareAppdataDir`. It then stopped at `/mnt/data/100/` (errno 2).
+With `/mnt/data` made, it made every `/mnt/user/100/...` path and the startup binds (`nosharefs/docs`, `sharefs/docs`
+self-binds made shared, `appdata/el1/base`). The fix keeps HarmonyOS's own order; no init.cfg change:
+
+- Change: `common/boot/prep.d/50-devices.sh` sets null, zero, full, random, urandom, tty and ptmx to 0666 (the donor's
+  ueventd modes) before the handoff. `common/boot/prep.d/40-data.sh` makes `/mnt/data` (0711 root) in the root's
+  `/mnt`. Each logs one line. `svc/booted.sh` leaves a path alone that storage_daemon already bound to Docs and binds
+  over storage_daemon's empty `currentUser/other` at sharefs (no sharefs), saying which. `scripts/storage-check.sh`
+  (run by health.sh) checks all of it.
+- Image: asteroids only (prep.d and svc are in asteroids.img). The same fix belongs in M1 eventually (an mdev.conf
+  with these modes, `/mnt/data` next to the tmpfs), but that is init_boot and not needed while prep.d does it.
+- Pass conditions, after a cold boot with no manual step:
+  1. Files lists Docs. The commonUI process (`com.huawei.hmos.filemanager:sys/commonUI`) has `/storage/Users` from
+     `nosharefs/docs` with `currentUser/Download` in it, and a Files screenshot shows the folders.
+  2. storage_daemon provides `nosharefs/docs/currentUser` (booted.sh: "already mounted by storage_daemon");
+     booted.sh's bind is at `sharefs/docs/currentUser` only, over storage_daemon's empty mount. One mechanism per path,
+     each logged.
+  3. No `/dev/urandom` aborts. `init_main_user` reports success and is not 20 s ("took" in the kernel log). samgr
+     starts once, about 20 s earlier than 32.5 s.
+  4. Gallery and media unaffected (the photos app opens; the media FUSE mount is present or fails no worse than before).
+  5. The container still starts when DroiTong is opened, and its Photo and Docs binds appear (`scripts/anco-check.sh`).
+  6. Boot to desktop ("desktop up" in the boot log) before and after: before 46.2 s.
+  7. `scripts/health.sh` no worse. Before, it had 3 "!" lines: native crashes since boot (hdf_devmgr, hilogd, samgr,
+     param_watcher, storage_manager: the urandom aborts, which this stage removes) and two cellular lines (SIM out, not
+     this stage's).
+- Rollback: redeploy the previous asteroids.img (99612dab, copy in `~/harmony-scratch/asteroids-prev/`). Data risk:
+  none (tmpfs directories, device modes, mounts).
 
 ### Stage 1: sharefs for `/mnt/share/<id>` (stands alone)
 - Kernel: sharefs.ko with S1, S2, built like hwlog.ko, no Kconfig change in the kernel, loaded by

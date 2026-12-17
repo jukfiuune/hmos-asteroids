@@ -19,6 +19,13 @@ done
 : > $D/tmp/bootanimation-adapter.log; : > $D/tmp/render-stderr.log; : > $D/tmp/render-mesa.log
 # User storage without hmdfs: storage_daemon creates children of /storage/media with a plain mkdir.
 mkdir -p $R/storage/media && chmod 0711 $R/storage/media
+# /mnt/data: the donor's init makes it in its first stage, which M1 replaces (M1 puts a fresh tmpfs on the root's /mnt).
+# storage_daemon makes /mnt/data/<user> and its children (cloud, media_fuse, hmdfs) and the init cfgs mkdir
+# /mnt/data/external and others, none recursively: without it the media FUSE mount, the appdata dirs
+# (PrepareAppdataDir stops at /mnt/data/100) and the Android container's HO_MEDIA mount fail (docs/hmdfs-plan.md).
+if mkdir -m 0711 $R/mnt/data 2>/dev/null; then log "storage: /mnt/data made"
+elif [ -d $R/mnt/data ]; then log "storage: /mnt/data already there"
+else log "storage: /mnt/data not made"; fi
 # sheng's database key store (libdbkeys.so) keeps each system UID's keys in its own 0700 directory.
 K=/data/service/el1/public/database/.sheng-dbkeys
 mkdir -p $K && chmod 0711 $K

@@ -7,6 +7,7 @@
 #   - boot completed (set by init itself) and any boot event still missing, the display-wake fallback
 #   - native crashes since boot, and anything a test left running (the camera test root)
 #   - cellular: asteroids_atd's QMI registrations, SIM, registration and modem-state (scripts/cellular-check.sh)
+#   - user storage: /mnt/data, init_main_user, per-user folders, media FUSE, Docs at both sandbox sources (scripts/storage-check.sh)
 # Each line starts with ok or a "!" for something to look at.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -68,3 +69,4 @@ grep -q " /camroot " /proc/mounts && bad "the camera test root is up (sh /data/l
 pgrep -f powerlog-phone >/dev/null && echo "    (powerlog is running)"
 ' 40
 scripts/cellular-check.sh
+scripts/storage-check.sh

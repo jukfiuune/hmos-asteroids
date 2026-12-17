@@ -35,9 +35,11 @@ chmod 666 $VIDEO_NODES
     # Apps' /storage/Users is a sandbox bind of one of two storage_daemon paths (appdata-sandbox.json): sharefs/docs for
     # ordinary apps (FILE_ACCESS_COMMON_DIR), nosharefs/docs for apps with ohos.permission.FILE_ACCESS_MANAGER (gid
     # file_manager) or FILE_CROSS_APP. Files' home page is a UIExtension of com.huawei.hmos.filemanager:sys/commonUI,
-    # which takes the nosharefs one. storage_daemon may make an (empty) mount at each currentUser; the bind goes over
-    # it. Since the setup wizard ran on the 2026-12-16 userdata it makes nothing, not even /mnt/user: then after 2
-    # minutes the paths are made here, with the modes of the donor's storage_daemon/storage_user_path.json.
+    # which takes the nosharefs one. storage_daemon binds Docs at nosharefs (currentUser/filemgr, a plain bind, as on
+    # the donor): then nothing is done here. At sharefs it binds currentUser/other, which should be a sharefs mount of
+    # Docs; with no sharefs in the kernel that is an empty directory, and Docs is bound over it here (one line each).
+    # If storage_daemon made nothing (no /mnt/user: before the /mnt/data and /dev/urandom fixes of hmdfs-plan.md stage
+    # 0), after 2 minutes the paths are made here, with the modes of the donor's storage_user_path.json.
     DOCS=/data/service/el2/100/hmdfs/account/files/Docs
     S=/mnt/user/100/sharefs/docs/currentUser
     N=/mnt/user/100/nosharefs/docs/currentUser
@@ -50,10 +52,10 @@ chmod 666 $VIDEO_NODES
     i=0
     until { mounted $S && mounted $N && [ -d $DOCS ]; } || [ $i -ge 60 ]; do sleep 2; i=$((i + 1)); done
     for U in $S $N; do
-        if mounted $U; then how="over storage_daemon's mount"
+        if mounted $U; then how="over storage_daemon's mount of $(grep " $U " /proc/1/mountinfo | tail -1 | cut -d' ' -f4)"
         else how="storage_daemon made no mount in $((i * 2)) s; path made here"; fi
         if [ ! -d $DOCS ]; then log "user docs: $DOCS missing after $((i * 2)) s; $U not mounted"
-        elif grep -q " ${DOCS#/data} $U " /proc/1/mountinfo; then log "user docs already mounted at $U"  # mountinfo's root is /data's fs
+        elif grep -q " ${DOCS#/data} $U " /proc/1/mountinfo; then log "user docs at $U: already mounted by storage_daemon"  # mountinfo's root is /data's fs
         elif ! mkpath $U; then log "user docs: mkdir $U failed ($how)"
         elif mount --bind $DOCS $U; then log "user docs mounted at $U ($how)"
         else log "user docs mount at $U failed ($how)"; fi
