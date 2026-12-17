@@ -106,3 +106,19 @@ No step failed, so no step becomes a task by the rule. What is still slow, by si
 
 Before the fix (same day, for reference): library told 2.2 s and 2.6 s after the modem's incoming event (5 s
 idle poll), call screen +2.35 s later; decline refused by the modem (`+CME ERROR: 257`), caller kept hearing it ring.
+
+## 2026-12-17: QMI events, pieces 1 and 2 (deployed, not yet tested)
+
+Plan: [../modem-qmi-plan.md](../modem-qmi-plan.md). On the phone since 2026-12-17 (asteroids.img `9c97ccaa...`):
+c8114b8 (SMS in from WMS event reports; the `+CPMS?`/`+CMGL` poll stays as a fallback and the log names the path of
+each message) and 9cdb552 (NAS indications start the watch round within 100 ms; signal thresholds on core_service's
+bar edges). The user deferred the tests: S1 x3 on the WMS path, the network steps (L, B) and a waiting call's reject
+are still to run. The poll fallback stays until S1 passes 3/3 on the WMS path.
+
+Seen on the deploy boot: atd registered with VOICE, WMS and NAS at 11.8 s, NAS indications and thresholds accepted;
+SIM ready 11.8 s, registered 15.7 s, data up 31 s. Known bug: the WMS LIST at start (messages stored while atd was
+down) fails: the modem wants the tag TLV and refuses the mode TLV with it. Fix pending for the next deploy.
+
+Idle baseline before the change (image `991d75b5`, screen on, 120.05 s; `/data/local/tmp/idle.sh`): atd 548 write
+and 245 read syscalls, 755 voluntary context switches (wake-ups), 6906 modem glink IRQs, 0 suspends (the phone does
+not suspend with the screen on). The same measurement follows after piece 3.
