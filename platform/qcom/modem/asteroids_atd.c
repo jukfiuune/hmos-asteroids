@@ -399,6 +399,20 @@ static void ToClient(const char *line)
     WriteAll(g_pty, "\r\n", 2);
 }
 
+/* An incoming SMS for the library: the +CMT header and its PDU in one write. The library's reader returns the header
+ * as a pointer into its line buffer and then reads the PDU; when the PDU was not in that buffer yet it read it over the
+ * header, took the PDU for an unknown report and dropped the message (no ack: telephony never saw it; 2026-12-17,
+ * about one message in two). patch-ril-vendor.py's sms_reader fixes the library; this keeps the two together anyway. */
+static void ToClientSms(const char *header, const char *pdu)
+{
+    char buf[1200];
+    int n = snprintf(buf, sizeof(buf), "\r\n%s\r\n\r\n%s\r\n", header, pdu);
+    Log("<< %s", header);
+    Log("<< %s", pdu);
+    if (n > 0 && n < (int)sizeof(buf))
+        WriteAll(g_pty, buf, n);
+}
+
 static int ToModem(int port, const char *cmd)
 {
     if (g_ports[port].fd < 0)
@@ -775,8 +789,7 @@ static void BuildSmsFetch(void)
         g_smsFromWms = 0;
         Log("sms: message %d to the library (poll: WMS did not report it)", index);
         snprintf(line, sizeof(line), "+CMT: ,%d", len);
-        ToClient(line);
-        ToClient(g_lines[i + 1]);
+        ToClientSms(line, g_lines[i + 1]);
         g_smsIndex = index;
         g_smsDeadline = NowMs() + SMS_ACK_MS;
         return;
@@ -1937,8 +1950,7 @@ int main(int argc, char **argv)
                 static char cmt[32];
                 Log("sms: message %d to the library (WMS)", g_wmsReady);
                 snprintf(cmt, sizeof(cmt), "+CMT: ,%d", g_wmsTpduLen);
-                ToClient(cmt);
-                ToClient(g_wmsPdu);
+                ToClientSms(cmt, g_wmsPdu);
                 g_smsIndex = g_wmsReady;
                 g_smsFromWms = 1;
                 g_smsDeadline = NowMs() + SMS_ACK_MS;

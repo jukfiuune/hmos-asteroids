@@ -20,6 +20,9 @@ from source for two things it lacks:
   - Telephony's notification filter (notification_filter): which reports it wants (signal, network state), by
     screen and charging state. The library dropped it; it now goes to asteroids_atd as AT^ASTFILTER=<filter>, which
     stops its timer and the modem's network and signal indications while nobody wants them.
+  - Incoming SMS (sms_reader): the reader returned the +CMT line as a pointer into its line buffer and then read
+    the PDU; when the PDU was not in the buffer yet it was read over the +CMT line, the pair was taken for an unknown
+    report and the message dropped unacknowledged (about one in two on 2026-12-17). The line is copied first.
   - A removed SIM (sim_absent): the "SIM not inserted" error never became the not-inserted state.
   - Slot 2's radio power (radio_slot2): only recorded; the modem's radio is slot 1's to set.
   - Data calls through asteroids_atd (see data_routes and data_free_cid below): several at once, each on its own
@@ -495,3 +498,29 @@ def notification_filter(s):
 
 
 edit("at_network.c", notification_filter)
+
+
+def sms_reader(s):
+    # ReaderLoop: str points into vendor_channel.c's g_buffer; ReadResponse for the PDU may reset that buffer (no
+    # complete line left: "g_bufferCur endLine is null") and read the PDU over it.
+    if "asteroids: keep the +CMT line" in s:
+        return s
+    old = """        if (IsSmsNotify(str)) {
+            TELEPHONY_LOGI("new sms notify :%{public}s", str);
+            pdu = ReadResponse(g_atFd);
+        }
+        ProcessResponse(str, pdu);"""
+    new = """        if (IsSmsNotify(str)) {
+            TELEPHONY_LOGI("new sms notify :%{public}s", str);
+            char *line = strdup(str); /* asteroids: keep the +CMT line; the PDU's read may overwrite the buffer */
+            pdu = ReadResponse(g_atFd);
+            ProcessResponse(line != NULL ? line : str, pdu);
+            free(line);
+            continue;
+        }
+        ProcessResponse(str, pdu);"""
+    assert s.count(old) == 1
+    return s.replace(old, new, 1)
+
+
+edit("at_support.c", sms_reader)
