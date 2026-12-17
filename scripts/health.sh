@@ -85,6 +85,13 @@ if [ -f /asteroids/etc/thermal/sensors.tsv ]; then
 fi
 # Keyboard (Celia, com.huawei.hmos.inputmethod; docs/apps.md): its process; the donor HAP (expected hash) and whether
 # prep.d/25-celia.sh bound the Bulgarian copy over it this boot (and that copy is what init sees); the languages
+# Init'"'"'s early mounts after the handoff (M1 shares the root, docs/gaps.md F1): init.sched.cfg'"'"'s cpuset and cpu
+# hierarchies, its groups and their owners, in init'"'"'s and samgr'"'"'s namespaces, and configfs for BMS.
+S=$(pidof samgr | cut -d" " -f1)
+m=""; for h in /dev/cpuset /dev/cpuctl /config; do for t in 1 $S; do grep -q " $h " /proc/$t/mountinfo || m="$m $h@$t"; done; done
+g=$(ls -d /proc/1/root/dev/cpuset/*/ 2>/dev/null | wc -l); o=$(stat -c %u /proc/1/root/dev/cpuset/top-app/tasks 2>/dev/null)
+if [ -z "$m" ] && [ "$g" -gt 10 ] && [ "$o" = 1000 ]; then ok "early mounts: cpuset, cpuctl, configfs in init and samgr; $g cpuset groups, top-app/tasks owner system, $(wc -l < /proc/1/root/dev/cpuset/top-app/tasks) tasks in top-app"
+else bad "early mounts: missing:${m:- none}; $g cpuset groups; top-app/tasks owner ${o:-?} (init.sched.cfg should leave system)"; fi
 # seed-celia.sh enabled (Bulgarian is code fil in the patched HAP) and their dictionaries; IME crash logs.
 CB=/hmos-root/data/app/el1/100/base/com.huawei.hmos.inputmethod
 check "Celia Keyboard" "$(pgrep -f "com.huawei.hmos.inputmethod:inputMethod" | head -1)"

@@ -19,14 +19,8 @@ done
 : > $D/tmp/bootanimation-adapter.log; : > $D/tmp/render-stderr.log; : > $D/tmp/render-mesa.log
 # User storage without hmdfs: storage_daemon creates children of /storage/media with a plain mkdir.
 mkdir -p $R/storage/media && chmod 0711 $R/storage/media
-# configfs at the root's /config before the handoff. The donor's init.cfg mounts it in pre-init, but HarmonyOS init
-# runs chrooted into this tree while "/" holds an rbind copy of it (M1's handoff), and once init's sandbox code has
-# re-entered the namespace (setns) its root is that copy: pre-init's mount, made on this tree, isn't in it. The
-# system sandbox (samgr, foundation, bms_broker) then binds an empty /config. BMS can't write the bundle ids to
-# /config/sharefs and /config/hmdfs, and storage_daemon.cfg's later mount reaches only init's own view. Mounted
-# here, before the rbind, it is in both trees (docs/hmdfs-plan.md, stage 1).
-if mount -t configfs -o nodev,noexec,nosuid none $R/config; then log "storage: configfs on /config"
-else log "storage: configfs not mounted on /config (BMS's /config/sharefs ids will be missing)"; fi
+# configfs on /config comes from init.cfg's own pre-init mount: M1 shares the root before the handoff, so it reaches
+# the system sandbox, where BMS writes the bundle ids to /config/sharefs (docs/gaps.md F1; until 2026-12-18 mounted here).
 # sharefs (OpenHarmony's, /asteroids/modules/sharefs.ko; stage 1): storage_daemon mounts /data/service/el2/<user>/share
 # at /mnt/share/<user> with it (each app's /data/storage/el2/share, read-only r/ and read-write rw/ directories of
 # files shared to that app). Loaded before HarmonyOS starts, so BMS finds /config/sharefs when it writes each bundle's

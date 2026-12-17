@@ -217,6 +217,12 @@ fi
 # The root also goes on top of "/": HarmonyOS init's sandbox code re-enters the mount namespace with setns, which
 # resets its root to the namespace's root. With only a chroot, that lands it back in this ramdisk, where no service
 # binary exists ("ServiceStart pathArgs invalid"). This ramdisk stays reachable for the serial shell.
+# The root is shared first, so the copy on "/" joins its peer groups: init's own early mounts (pre-init and init jobs,
+# made on this tree before its first setns: configfs on /config, the /dev cgroup hierarchies, /dev/shm,
+# /module_update, /mnt/sandbox/shm) then show in the copy as well, as after a real first stage. /sys stays private:
+# shared, netsysnative's cgroup2 on /sys/fs/cgroup lands over iSulad's tree there and the Android container gets no
+# cgroup (docs/gaps.md F1, F2).
+mount --make-rshared $ROOT && mount --make-rprivate $ROOT/sys || log "mount propagation not set: init's early mounts will be missing"
 mount --rbind $ROOT / || hold "could not bind $ROOT onto /"
 log "handing PID 1 to HarmonyOS init"
 cd $ROOT

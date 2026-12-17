@@ -52,7 +52,14 @@ grep -q " /config .* - configfs " /proc/$(pidof foundation | cut -d" " -f1)/moun
     bad "no /dev/dec: a Docs URI grant gives no access, the app reads Docs by file mode only; 0660 files fail (DroiTong APK, Notepad: EACCES) (gaps.md A7)"
 for p in sharefs nosharefs; do
     U=/mnt/user/100/$p/docs/currentUser
-    n=$(grep -c " $U " $MI)
+    # Mounts stacked at $U on the visible path only: with the root shared (M1), the storage_daemon self-bind of the docs
+    # dir puts a shadow copy of each mount under it too, which no process sees.
+    n=$(awk -v D=${U%/*} -v U=$U "{ par[\$1] = \$2; mp[\$1] = \$5 }
+        END { for (i in mp) if (mp[i] == D) atd[i] = 1
+              for (i in atd) if (par[i] in atd) cov[par[i]] = 1
+              for (i in atd) if (!(i in cov)) cur = i
+              n = 0; do { f = 0; for (i in mp) if (mp[i] == U && par[i] == cur) { n++; cur = i; f = 1; break } } while (f)
+              print n }" $MI)
     if [ -d $I$U/Download ]; then
         case "$p:$n" in
             nosharefs:1) ok "Docs at $p: storage_daemon'"'"'s bind";;
