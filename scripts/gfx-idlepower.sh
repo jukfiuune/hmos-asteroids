@@ -1,7 +1,9 @@
 #!/bin/bash
 # Idle power, as docs/baseline/2026-12-16.md section 6 (60 samples 1 s apart), with the USB side added because the
 # phone is on USB: 60 s screen on at the home screen (held on, untouched), then 60 s screen off. Each sample:
-# usb current/voltage and battery current/voltage; system power ~ USB in minus battery charge (relative only).
+# usb current/voltage and battery current/voltage; system power ~ USB in minus battery charge (relative only, and
+# only between runs in the same charging state: the charger's losses count as system power, so compare the
+# battery mA columns first).
 #   scripts/gfx-idlepower.sh [label]     -> recordings/gfx/idle-<stamp>-<label>.txt and a two-line summary
 set -e
 cd "$(dirname "$0")/.."
@@ -16,7 +18,12 @@ sleep 5
 ./port hsh 'power-shell timeout -r; power-shell suspend' >/dev/null
 sleep 5
 { echo "# screen off"; $S sh "$sample" 120; } >> "$OUT"
-./port hsh 'power-shell wakeup' >/dev/null
+# Wake up again, and check: a wakeup right after the off period can be dropped (2026-12-17: the panel stayed off).
+for i in 1 2 3 4 5; do
+    ./port hsh 'power-shell wakeup' >/dev/null
+    sleep 2
+    [ "$($S sh 'cat /sys/class/drm/card0-DSI-1/dpms' 10)" = On ] && break
+done
 python3 - "$OUT" <<'EOF'
 import sys, statistics
 part = None; d = {}
