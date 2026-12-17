@@ -31,6 +31,15 @@ case "$l" in "") bad "SMS (WMS): no successful stored-message list on this boot"
 # two (it read the PDU over the +CMT line); any now means a message waits for the 60 s retry in atd or is lost.
 h=$(echo "$B" | grep -c "sms: message .* to the library"); u=$(echo "$B" | grep -c "sms: message .* not acknowledged")
 [ "$u" = 0 ] && ok "SMS in: $h handed over on this boot, all acknowledged" || bad "SMS in: $u of $h hand-overs not acknowledged by telephony"
+# Acknowledged SMS that Messages never stored (2026-12-17: the long-running com.ohos.mms process stopped storing after
+# about an hour; telephony acked, the static subscriber handed over and died). Messages kept by telephony more than 30 s
+# ago against received rows in the store dated from this boot (minus 10 min for sender clocks); approximate.
+up=$(cut -d. -f1 /proc/uptime); now=$(date +%s)
+k=$(echo "$B" | grep "sms: message .* kept by telephony" | awk -v lim=$(( (up - 30) * 1000 )) "\$1 < lim" | wc -l)
+db=/data/app/el2/100/database/com.ohos.telephonydataability/rdb/sms_mms.db
+st=$(chroot /proc/$pid/root /system/bin/sqlite3 -readonly $db "select count(*) from sms_mms_info where is_sender=1 and start_time >= $(( (now - up - 600) * 1000 ));" 2>/dev/null)
+case "$st" in "") echo "    SMS store: not readable";;
+    *) [ "$st" -ge "$k" ] && ok "SMS store: $k acked on this boot, $st received rows" || bad "SMS store: $k acked on this boot but only $st received rows (Messages not storing? docs/gaps.md)";; esac
 c=$(echo "$B" | grep "+CLCC failed" | grep -vc "kept as \"\"")
 [ "$c" = 0 ] || echo "    calls: modem +CLCC failed $c times on this boot (atd kept the last list)"
 s=$(echo "$B" | grep "watch: SIM" | tail -1 | cut -d" " -f2-)
