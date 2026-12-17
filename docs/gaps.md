@@ -1,0 +1,402 @@
+# Gaps register: workarounds, shims, patches, overrides, disabled features
+
+Audit of 2026-12-17 (HEAD e397642), for the decision of the same day: a proper implementation wherever an open one exists,
+a workaround only where the real thing is closed, and every workaround that stays logs each branch, has a check in
+`scripts/health.sh` and is listed here with what the proper version would be.
+
+Method: every file of `common/`, `platform/`, `device/`, `build/`, `donor/`, `scripts/` read (four parallel passes plus
+the boot scripts and M1 by hand), every doc, TRIAGE.md, BUILD-REPRO.md and the git log scanned. Phone checks were
+read-only (M1 shell: `/proc/mounts`, `lpmap -l`, `df`, boot log, `health.sh` at 13:00, uptime 2 h). The full per-row
+working notes (about 500 raw rows, with every file:line) are outside the repo in the group's notes folder
+(`gaps-raw/`). This file merges rows that one change would retire together.
+
+Legend: **Fail**: L = logs a line or stops the build, S = at least one branch fails with no log; **H** = checked by
+`health.sh`/`cellular-check.sh`; `-` = not. **Wipe**: survives a userdata wipe with no hand step. **Phone**: evidence
+on 2026-12-17 (`ok` = seen working, `n/c` = not checked). **Verdict**: PROPER (open implementation named), KEEP
+(closed; hardening missing listed), REMOVE (obsolete/redundant), DECIDE (the user's call), CONFIG (device
+configuration; not debt). Paths: `OK66` = `~/harmony-build/ref/ohos-kernel-6.6` (OpenHarmony-6.0 `kernel_linux_6.6`,
+05abe5c), `DP` = `~/harmony-build/ohos/src/drivers_peripheral`, `G2D` = `~/harmony-build/ohos/src/graphic_graphic_2d`.
+"absent" = not on this machine (would be downloaded from gitee openharmony; not downloaded).
+
+Counts (rows below): PROPER 30 (plus 9 rows retired by those), KEEP 43, REMOVE 17, DECIDE 13, CONFIG 19 = 131.
+
+## Measured on the phone today, worth knowing first
+
+- `health.sh`: every DSP, helper and HarmonyOS service up, no helper restarts, all five QMI registrations on; **native
+  crashes since boot in hdf_devmgr, hilogd, samgr, param_watcher, storage_manager** (one each). With `critical`
+  stripped (row S1) none of them rebooted the phone and nothing else reported them.
+- The phone's `svc/booted.sh` (sha256 `dcab6b23…`) is older than the repo's (`aa71fe54…`, e397642): the deployed
+  asteroids.img lags HEAD. `cgroups.sh`, `65-anco.sh`, `30-configs.sh` match.
+- `65-anco.sh` logs `anco: engine plugin not labelled` every boot: the chcon on the byte-patched rgm library fails
+  (harmless only because SELinux is permissive).
+- SELinux `enforce` = 0; 946 `avc: denied` lines in the live ring (top: telephony_sa and normal_hap on `dev_at_file`,
+  limit_domain on `sh_exec`/`unlabeled`/`data_file`).
+- `persist.window.screen.dpi` = 460 is set on the phone, not by any build file: lost on the next wipe.
+
+## Part 1+2. Register, grouped by what retires each group
+
+### A. hmdfs / sharefs (user storage) — inventory only; source analysis belongs to the hmdfs study
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| A1 | `const.distributed_file_property.enabled=false` (`build/build-etc.sh:16-17`, bound `prep.d/30-configs.sh:5`) | no hmdfs (ENODEV): storage_daemon mounts user storage locally | storage_daemon, account verify, appspawn `*_preunlock` sandboxes, every app's `/storage` | S (bind failure logged only) · - | yes | ok (bound) | PROPER: hmdfs `OK66/fs/hmdfs` |
+| A2 | `mkdir /storage/media` 0711 (`prep.d/40-data.sh:20-21`) | hmdfs would provide it | storage_daemon | S · - | yes | n/c | retires with A1 |
+| A3 | Docs bound over `sharefs/docs/currentUser` and `nosharefs/docs/currentUser`, paths made after 2 min (`svc/booted.sh:29-56`) | no sharefs; storage_daemon makes no `/mnt/user` after the setup wizard | Files (filemanager commonUI), every app's `/storage/Users` | L (one line per path) · - | yes | ok (both binds in `/proc/1/mountinfo`; phone runs the older script) | PROPER: sharefs `OK66/fs/sharefs`; until then KEEP + health check |
+| A4 | All of Docs visible to every app (no per-app share); late bind invisible to running apps (`docs/storage.md:83-87`) | as A3 | apps | S · - | yes | n/c | retires with A3 |
+| A5 | storage_daemon views never made: `nosharefs/appdata/el*/base`, `el2/cloud`, `el2/distributedfiles`, `currentUser/other|filemgr` (`docs/storage.md:88-94`) | as A3 | nothing seen | S · - | - | n/c | retires with A3 |
+
+### B. Encryption (fscrypt, EL2-EL5)
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| B1 | `/data` unencrypted; init.cfg's `sdc filecrypt init_main_user` times out, holding init ~20 s (`docs/storage.md:61-62`; nothing strips it) | storage_daemon's fscrypt path (Huawei key ioctls + TEE) fails | boot time, every EL2+ directory | L (`init_main_user failed`) · - | yes | n/c | DECIDE: the built `.config` has `CONFIG_FS_ENCRYPTION=y` (docs/kernel.md says no fscrypt: stale); keys could come from the software HUKS (no TEE, so protection is against offline reads only). Cheap part now: find why it stalls 20 s |
+| B2 | EL5 key calls answer ENOTSUP (`common/framework/el5_unavailable.c`, preload in installs `build/asteroids/services.sh:63-71`); `el5_filekey_manager` left out (`services.sh:22`) | EL5 needs TEE keys + kernel support | installs of apps declaring EL5 | L first 4 calls, then S · - | yes | n/c | KEEP (needs TEE); log every call or a counter |
+
+### C. Code signing
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| C1 | libcode_sign_utils `mov w8,#-770 → #0`: installd skips fs-verity (`donor/…/patches/patch-code-sign.py:16`) | kernel lacks the code-sign fs-verity ioctl | every HAP install | S (no code integrity at all) · - | yes | ok (installs work) | PROPER: ioctl in `OK66/fs/verity/enable.c`, `include/linux/code_sign.h`; `fs/code_sign` driver and `security/xpm` live in `kernel_linux_common_modules`: absent |
+| C2 | libkey_enable `EnableKeyInProfileByRust` → return 0 (`patch-key-enable.py:22-23`); key_enable, code_crypto, code_protect left out | no `/dev/code_sign` | debug-profile installs (our apps) | S · - | yes | ok | PROPER with C1 (common_modules code_sign: absent) |
+
+### D. Memory management (memcg, reclaim, killer)
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| D1 | libmemmgrservice: `ReclaimStrategyManager::Init` failure ignored (`patch-insns.py:89`) | no `memory.app_score`, `memory.name`, per-app memcg | memmgr SA 1909 (IME waits 1.2 s without it), reclaim policy | S · - | yes | n/c | PROPER: `OK66/mm/memcg_control.c:409,423`, `mm/memcg_reclaim.c`, `mm/zswapd*.c` (`CONFIG_HYPERHOLD_MEMCG`) |
+| D2 | No per-app memcg, no lmkd, no zram/swap: only the kernel OOM killer (`docs/baseline/2026-12-16.md:83-90`) | as D1 | background app management | S · - | - | n/c | retires with D1 |
+| D3 | `/dev/memcg` and `/dev/blkio` lines of init.sched.cfg deliberately not replayed (`svc/cgroups.sh:25`) | as D1 | memmgr | S · - | yes | n/c | retires with D1 (+ blkio mount) |
+
+### E. Scheduling (RTG, qos_ctrl, Huawei cgroup knobs)
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| E1 | cpuset graphic-high 0-7 → 4-7 (`device/asteroids/sched/cpuset-groups.tsv`, `apply-cpuset-groups.py`) | no CAPACITY placement (qos_ctrl/RTG) | render_service (+8-24 fps) | L at build · - | yes | ok (deployed d37cd038) | DECIDE: RTG is open (`OK66/kernel/sched/rtg/`) but collides with WALT (`CONFIG_SCHED_WALT=m`); qos_ctrl/auth_ctrl (common_modules) absent. Keeping WALT + the cpuset is the low-risk path |
+| E2 | Huawei cpuctl knobs (`cpu.boost`, `cpu.top_task`, `timer_slack_*`), `/dev/workingset`, `/dev/iolimit`, Kirin devfreq writes fail (`cgroups.sh:43,49`; `services.sh:13-15`) | Huawei kernel | rss, init.sched.cfg | L (count in boot log: 96 failed of 371 today) · - | yes | ok (counted) | KEEP (Huawei-only); drop the Kirin lines from the cfg at build |
+| E3 | SceneBoard in no cpuset/cpu group; gesture start ~200 ms (`STATE.md`) | RTG/qos would place it | UI latency | - | - | n/c | open item; retires with E1 or a cfg rule |
+| E4 | resource_schedule_service gets CAP_SYS_NICE (`services.sh:56-61`) | Linux v1 cgroups need it to move other uids | freezer | S · - | yes | n/c | CONFIG |
+
+### F. M1 handoff: mount namespaces and the root
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| F1 | cpuset/cpu mounted in init's and samgr's namespaces, init.sched.cfg replayed, rss restarted (`svc/cgroups.sh`) | init.sched.cfg's mounts stay in M1's namespace; no mount propagation (grep finds no `rshared`) | all cgroup placement, freezer | L (per-verb counts) · - | yes | ok (371 replayed, 18 groups, top-app owner system) | PROPER: make the root `rshared` before the handoff (`common/m1/init`), as a first-stage init does; then only the chown/chmod replay question remains (test whether init's own commands then land) |
+| F2 | tracefs mounted before the handoff, `trace_marker` 0222 (`prep.d/50-devices.sh:6-7`) | same propagation gap | hitrace | L · - | yes | n/c | retires with F1 |
+| F3 | `/system` = overlay over a 1.5 GiB tmpfs upper, `asteroids/system` copied in each boot (`common/m1/init:160-163`, `prep.d/20-overlays.sh:12`) | no rebuilt system image | everything | S · - | yes | ok (13.5 MB in the upper) | PROPER: read-only overlay with our files as a lower layer (Part 3) |
+| F4 | `/proc/cmdline` and `/proc/bootconfig` replaced by bound RAM files: `ohos.boot.hardware`, selinux, chip name with NBSPs, `reboot_reason=normal` (`common/m1/init:199-204`, `30-configs.sh:28-37`, `65-anco.sh:11-16`) | params a Huawei bootloader would pass | init, deviceInfo, fusion manager | S · - | yes | ok | PROPER: put them in vendor_boot's bootconfig / boot cmdline (`build/assemble-boot.sh`) |
+| F5 | Every partition's `etc/init` hidden, allowlisted set installed (`common/m1/init:189-194`, `20-overlays.sh:9`) | Kirin services | all | S · - | yes | ok | CONFIG (design) |
+| F6 | `m2-test.sh`, `hold`, `blackbox` read from `/data/asteroids` by M1/prep as root (`prep.sh:19`, `common/m1/init:210-216`) | dev loop | dev | S · - | yes (absent after wipe) | n/c | DECIDE (dev build only; see group S) |
+| F7 | `migrate-userdata.sh` (one-time move from the pre-2026-11-15 layout) | old layout | none now | L · - | yes | n/a | REMOVE |
+| F8 | M1 fallback service set `common/m1/etc-init/` (used only if `/asteroids/init` is missing) | boot without asteroids | none | - | yes | n/a | REMOVE (or keep as rescue; one line) |
+
+### G. Boot completion and display wake
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| G1 | On `init.sceneboard.finish`: `setparam bootevent.boot.completed true`, `stop bootanimation`, start display wake (`common/init/asteroids-desktop.cfg:3-11`) | the real boot-completed never fires (some bootevent waiters never report; which is unknown) | powermgr, asteroids_booted, slot success, cpu-tuning | S (hides the missing bootevents) · - | yes | ok (`bootevent.boot.completed=true`) | PROPER (open, ours to find): list unreported bootevents (`begetctl dump_service`/param `bootevent.*`), start or drop their owners; also removes the 5.5 s black gap |
+| G2 | Display wake retried 10× every 3 s (`svc/booted.sh:57-63`), `asteroids_display_wake` service (`asteroids-desktop.cfg:101-117`) | G1's wake reaches powermgr too early | first screen-on | L · - | yes | ok (`display on` 46.4 s) | retires with G1 |
+| G3 | Direct scanout off during the boot animation via `/dev/sheng-display-route-mode` (`platform/qcom/boot/svc/route.sh`, `booted.sh:27`, `composer_vdi.cpp:26-33`) | render_service stalls the animation with direct scanout (cause unknown) | boot animation | S · - | yes | n/c | KEEP until G1/G3 root cause; add a log line when the composer reads the file |
+
+### H. Service set
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| H1 | `"critical"` stripped from every donor service, list sent to /dev/null (`build/make-services.py:28-30`, `services.sh:11-29`) | crash → reboot loops during bring-up | all | **S**: 5 native crashes today went unreported · H (crash count only) | yes | ok (stripped) | KEEP for now; harden: log the stripped list at build, health check per core service restart count; restore `critical` for samgr/foundation/render_service once stable |
+| H2 | 71 of 290 donor `system/etc/init` cfgs left out (`donor/…/{base,desktop,ondemand}-services.txt`); reasons recorded only for el5 | bring-up allowlist; TEE/code-sign/hmdfs where known | callers wait out SA load timeouts (`scripts/missing-services.sh`) | S · - | yes | n/c | DECIDE per service; first look at hiview/hisysevent/faultlogger (SA 1201, 65850: telephony and wifi degrade), thermal_manager/protector, screenlock, accessibility, watchdog, satellite (doc says out, list has it in) |
+| H3 | Only 9 of 43 chip_prod HDF hosts started (`services.sh:29-31`): no power, battery, sensor, vibrator, light, usb, codec, fingerprint, face, thermal hosts | Kirin drivers behind the donor's hosts | all HDIs | S · - | yes | n/c | PROPER per HDI (group I) |
+| H4 | audio_server/audio_host, bluetooth, softbus, fusion_connectivity redefined with hand-copied permission lists and condition starts (`asteroids-desktop.cfg:46-100,190-300,416-525`) | HDIs come from Android-side bridges and must be up first | audio, BT, softbus | S (permission drift vs donor) · H (audio_server, bluetooth_service) | yes | ok | KEEP; generate the cfgs from the donor's at build instead of copying |
+| H5 | `sensors` service disabled + condition start on `bootevent.sheng_sensor_hdi.ready` (`services.sh:41-47`, `sensors.sh:13`) | our sensor publisher comes up late | sensors | L · H | yes | ok | retires with I3 |
+| H6 | bluetooth_service.json `run-on-create`, `auto-restart: false` (`build-etc.sh:37-38`) | BT SA started by our cfg | BT | S (a crash stays down) · H | yes | ok | KEEP; let it auto-restart or add to health restart counts |
+| H7 | init.sched.cfg Kirin-only writes left in, failing (`services.sh:13-15`) | Kirin | - | S (init errors) · - | yes | n/c | REMOVE at build (with E2) |
+
+### I. HDI services hosted outside HDF
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| I1 | Battery publisher: donor battery service registered by raw sbuf, `while(!stop) sleep(1)` (`common/battery/native_battery_hdi_publisher_v131.cpp`) + charge adapter (µA→mA, qcom-battery sysfs) | power_host not started | powermgr battery, UI level, charging badge | S (exit 2 if its log file is missing) · - | yes | n/c | PROPER: `DP/battery/interfaces/hdi_service` in our own HDF host; the sysfs mapping stays as device config |
+| I2 | Power publisher (`common/power/native_power_hdi_publisher.cpp`), sysfs power chowns (`asteroids-desktop.cfg:35-43`) | as I1 | suspend, running locks | S · - (suspend-report.sh) | yes | n/c | PROPER: `DP/power/interfaces/hdi_service` |
+| I3 | Sensor publisher + SSC backend over Android's sscrpcd (`platform/qcom/sensors/sheng/*`); proximity synthesised (0/5 cm) | sensor_host not started; Qualcomm sensors behind closed sscrpcd | sensors, SceneBoard | L · H | yes | ok | KEEP backend (closed SSC); PROPER host: `DP/sensor` service in HDF with our backend as its VDI |
+| I4 | Vibrator publisher + RichTap server under agmplay (`device/asteroids/vibrator/*`) | closed RichTap engine | haptics | L · H | yes | ok | KEEP (closed engine); host via `DP/vibrator` |
+| I5 | Motion VDI synthesising rotation from the accelerometer; `asteroids.motion.force_rotation` test hook (`platform/qcom/motion/motion_vdi.cpp:16-17`) | no motion HDI | auto-rotate | S · - | yes | n/c | KEEP (ours); remove the test hook from user builds |
+| I6 | libmovement_ar AR-HDI retries 21 → 2 (`patch-insns.py:95`) | no activity-recognition HDI | msdp | S · - | yes | n/c | PROPER: IDL in `~/harmony-build/ohos/src/drivers_interface/activity_recognition`, implement over SSC |
+| I7 | Fingerprint, USB (MTP/OTG), light, thermal HDIs missing | hosts not started / Goodix TA in QSEE | fingerprint, USB, flashlight-as-light, thermal | - | - | n/c | fingerprint KEEP-parked (closed TA); USB PROPER: `DP/usb` |
+| I8 | No thermal policy at all: thermal_manager/protector left out, no thermal HDI, no Android thermal-engine (`docs/power.md`) | not configured | skin temperature, charge throttling, warnings | S · - | yes | n/c | PROPER (safety): `DP/thermal/interfaces/hdi_service` + `DP/thermal/etc` and the donor's thermal services back in the lists |
+
+### J. TEE replacements (HUKS, user auth, PIN, keys)
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| J1 | Software HUKS engine under `libhuks_ca_hdi.z.so`'s soname (`common/framework/build-huks-engine.sh`) | iTrustee CA | huks SA 3510, asset, app key APIs | L (hilog) · - | yes | n/c | PROPER already (`~/harmony-build/ohos/src/security_huks`); software-only by necessity. Add a health check (SA 3510 present) |
+| J2 | `huks_engine_extra.c`: KEM encapsulate/decapsulate NOT_SUPPORTED | Huawei KEM extension | unknown callers | S · - | yes | n/c | KEEP; log each call |
+| J3 | `libsheng_account_hmac.so` preloaded into accountmgr, plaintext key file (`common/framework/account_hmac.c`) | HUKS was dead when written | account file integrity | **S** (no log on any error) · - | yes | n/c | REMOVE after a test that accountmgr works on J1 (needs a wipe or key migration) |
+| J4 | libdbkeys (`db_key.c`) + import renames in three donor DB libraries (`patch-huks-imports.py`, `prep.d/40-data.sh:22-29`) | as J3 | RDB/KV encryption, distributeddata | **S** · - | yes | n/c | REMOVE after the same test (migration hazard: existing encrypted DBs) |
+| J5 | Software user_auth (OpenHarmony service + GetAllUserInfo fix) + 4.1→4.0 adapter dropping `credentialIdList`/`additionalInfo` (`common/useriam/*`) | TEE user auth | lock screen | L (IAM hilog) · - | yes | ok (PIN enrolled 12-16) | PROPER already (`DP/user_auth/hdi_service`); build the 4.1 backend to drop the adapter |
+| J6 | Software PIN (OpenHarmony pin_auth), `PinAuth::Init` wrapper, 96→64-byte pinData patch (`common/pinauth/*`) | TEE PIN | lock screen | L · - | yes | ok | PROPER already (`DP/pin_auth/hdi_service`); a newer pin may drop the patch and the wrapper |
+| J7 | Guest keymaster software-only: `const.tee.hwkeymaster.enable=false` (`65-anco.sh:85-89`), keystore_anco removed (`build-anco-adreno.sh:46`) | no iTrustee | Android apps' keys | L (bind failure) · - | yes | n/c | KEEP (closed TEE) |
+| J8 | Huawei attestation, AppGallery, store apps | TEE-signed TA and keys | Weather, Maps, DroiTong download | - | - | - | KEEP-parked (`STATE.md`) |
+
+### K. SceneBoard and framework client patches (donor binaries)
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| K1 | libaudio_policy_client non-blocking (`patch-insns.py:18`) | audio_server late | SceneBoard | S · - | yes | n/c | REMOVE after a boot test (audio is up now) |
+| K2 | libsensor_client Load→Check SA (`:24`) | sensors late | every sensor client | S (no retry) · - | yes | n/c | REMOVE after test |
+| K3 | libwifi_sdk Get→Check (`:32`) | Wi-Fi SA late | SceneBoard speed widget | S · - | yes | n/c | REMOVE after test |
+| K4 | libnet_tether_manager_if Get→Check, SA 1154 (`:36`) | tether SA absent | SceneBoard | S · - | yes | n/c | REMOVE after test (check SA 1154 runs) |
+| K5 | libsps_privacy_indicator Get→Check, SA 0x1022a (`:28`) | Huawei SA never runs | SceneBoard | S · - | yes | n/c | KEEP (Huawei SA) |
+| K6 | libcli_tool_client load wait 4 s → 100 ms (`:52-53`) | CliToolMgr SA absent | callers | S · - | yes | n/c | KEEP |
+| K7 | libsensor_utils ReadFromParcel order (`:63-65`) | donor bug | sensor ranges | S · - | yes | n/c | KEEP (bug fix in closed code) |
+| K8 | libtime_system_ability clock-12 timerfd skipped (`:71-73`) | HongMeng clock 12 (not in Linux or OK66) | time_service timers | S · - | yes | n/c | KEEP |
+| K9 | libpowermgrservice input-active interval → 0 (`:98`; comment misplaced at `:55-58`) | screen dimmed under the finger; root cause unknown | screen-off timer | S · - | yes | n/c | DECIDE-investigate (multimodalinput SubscribeInputActive); KEEP meanwhile |
+| K10 | librender_service_base TF_SYNC: in the table, never applied (`patch-insns.py:105-107`, `check-known.txt`) | superseded by the binder one-way pid | none | - | - | - | REMOVE |
+| K11 | `libsheng_sceneboard_optional_sa.so`, `libsheng_wifi_ui_unavailable.so` built and shipped, preloaded nowhere (`build/asteroids/framework.sh:60-68`) | - | none | - | - | - | REMOVE |
+| K12 | `patch-insns.py` accepts an already-patched word silently; three patchers use a hard-coded TEXT_DELTA (TRIAGE) | - | build | S · check.py | - | - | KEEP; fail on already-patched unless asked |
+
+### L. Display, GPU, boot animation
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| L1 | libdisplay_composer_service_1.5: two `HdifdParcelable::Move` NOPed (`patch-insns.py:81-82`) | Huawei build leaks a present-fence fd per frame | composer_host, render_service | S (would show as an fd leak) · - | yes | n/c | PROPER: build the community composer service from `DP/display` |
+| L2 | Boot animation: launcher + Vulkan shim writing the Skia context at a hard-coded offset +328 (`common/services/bootanimation_*`), donor binary patched full-screen (`patch-bootanimation-fullpic.py`) | donor bootanimation never sets the Vulkan context | boot animation | L · - | yes | ok (21.6 fps) | PROPER: OpenHarmony bootanimation from `G2D/frameworks/bootanimation` |
+| L3 | DDGR off `persist.rosen.disableddgr.enabled=1` (`device/asteroids/asteroids.para:2`) | Huawei-only Vulkan extensions | render_service | S · - | yes | n/c | KEEP (closed extensions) |
+| L4 | HDR off: hdrimage/hdrvideo 0, hdr_picture/AI-HDR false (`gpu.sh:28-29`, `build-etc.sh:27-29`) | no RGBA_1010102/P010 in allocator and Turnip | Gallery, render_service | S · - | yes | n/c | PROPER later: 10-bit formats in our buffer VDI + Mesa |
+| L5 | HGM: 120 Hz strategy fixed, LTPO off (`device/asteroids/display/patch-hgm-policy.py`) | no LTPO | refresh policy | L at build · - | yes | n/c | CONFIG |
+| L6 | Turnip: OHOS imports outside the heap budget, one BO per dma-buf, orphan release every 16 imports (`platform/qcom/gpu/patches/turnip-asteroids.patch`) | render_service never frees imports (donor leak) | render_service memory | S (counters in render-mesa.log) · - | yes | n/c | KEEP (donor leak); log the orphan count to the boot log, health threshold |
+| L7 | Mesa/Zink OHOS platform patches (`turnip-asteroids.patch`, `zink-ohos.patch`, `build-zink.sh` seds: preTransform identity, extent, sync gate, usage bit 15) | no Mali; OHOS window system | every GL/Vulkan client | L at build | yes | ok | CONFIG/ours (upstreamable); two sources of truth: `port-turnip-ohos.py` is never run → REMOVE it or mark historical |
+| L8 | Turnip as `vulkan.hvgr_v200.so`, Zink as `libEGL_impl`/`libGLESv*_impl` (`gpu.sh:13-18`) | donor wrapper loads by fixed names | all | L · - | yes | ok | CONFIG |
+| L9 | render_service launched via `render_service_launcher` with `MESA_LOG_LEVEL=debug`; exits silently if its log file is missing (`common/services/render_service_launcher.c:8-18`, `services.sh:48-53`) | capture Turnip stderr | the whole UI | **S** (no UI if `render-stderr.log` absent) · - | yes (40-data recreates) | ok | DECIDE (dev build only); at least O_CREAT and log level warn |
+| L10 | Composer vsync thread 5 ms poll while vsync off (`composer_vdi.cpp:286`); software vsync (no chipset_vsync_service) | - | CPU | S · - | yes | n/c | KEEP (ours; fix in the VDI) |
+| L11 | `persist.window.screen.dpi=460` set by hand (`docs/display.md:42`) | donor default 540 | UI scale | S · - | **no** | ok (460) | REMOVE as hand state: put it in `asteroids.para` (CONFIG) |
+| L12 | Anco display: guest UBWC off, guest libgui patched to the old delegator protocol, QTI gralloc handle conversion (`build-anco-adreno.sh:42,189-205`, `platform/qcom/display/gralloc_priv.cpp`) | Kirin broker/libdelegator | Android apps' display | L at build · - | yes | n/c | KEEP (closed broker) |
+
+### M. Telephony
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| M1 | AT proxy `asteroids_atd` speaking Huawei's AT dialect over the modem's 3GPP AT channel, with QMI voice/WMS/NAS/UIM events replacing the polls (`platform/qcom/modem/asteroids_atd.c`) | no Balong modem; OpenHarmony's reference RIL vendor lib speaks AT | all telephony | L · H (cellular-check) | yes | ok (5 QMI registrations, registered) | PROPER (in progress): native QMI vendor lib; the QMI side is open (libqmi service definitions at `~/harmony-build-ref/tmp-libqmi`, read-only; ModemManager absent) and ours |
+| M2 | Faked answers: `^MONSC/^MONNC` NONE, NR reported as LTE, no-subscription ERROR → "not registered", emergency never reported (`asteroids_atd.c:470-483,789,1160-1166`) | SceneBoard draws nothing for NR; no cell info source | status bar, emergency calls | **S** · - | yes | n/c | PROPER with M1 (QMI NAS cell info, real RAT) |
+| M3 | ril-vendor source patches (per-slot channel, CGMR, both-slot radio state, IMSI/operator lengths, data iface/auth/link info, CME 10/13, slot-2 CFUN) (`patch-ril-vendor.py`) | reference lib vs donor libhril and this modem | telephony | L at build (asserts) | yes | ok | CONFIG/ours; upstreamable bug fixes; retire with a QMI vendor lib |
+| M4 | rmtfs patched to msm_sharedmem UIO (`patch-rmtfs.py`); tqftpserv path sed (`build-modem.sh:37`) | vendor kernel exposes the carveout as UIO | modem EFS | L · H (mss running) | yes | ok | CONFIG |
+| M5 | rmtfs, tqftpserv, asteroids_uim, pd-mapper started as M1 orphans with log-grep readiness, never restarted (`svc/modem.sh`, `prep.d/70-audio-dsp.sh`) | no supervisor before the handoff | modem, audio | S (a death stays dead; pd-mapper's publish timeout ignored, `70-audio-dsp.sh:8`) · H (remoteproc state only) | yes | ok | KEEP (open code, ours to supervise); harden: log the timeout, health check each pid, respawn or init services |
+| M6 | VoLTE/IMS absent (CS fallback); SIM PIN, slot 2, MMS, emergency calls not done (`docs/modem.md`) | AP-side IMS services | 4G-only networks | - | - | - | DECIDE later (needs carrier config, read-only study first) |
+| M7 | `/data/asteroids/modem-state` holds IMEI/IMSI/ICCID in clear for anco_vrild (`asteroids_atd.c:684-685`) | anco virtual RIL reads a file | anco | S · H (age) | yes | ok | KEEP; mode 600 root is set; move to a socket later |
+
+### N. Wi-Fi, Bluetooth, GNSS
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| N1 | Country code: libwifi_hal_hw `SetCountryCodeCommand` patched in wifi_host's memory by an LD_PRELOAD thread (`platform/qcom/wifi/sheng/country_code_v134.c`, `runtime_patches.py:59`) | Huawei vendor command qcacld lacks | hotspot | L (`wifi-country-code.txt`) · - | yes | ok ("left to the driver") | PROPER: nl80211 regulatory in an OpenHarmony WLAN HAL (`DP/wlan`) |
+| N2 | `CMD_WIFI_CATEGORY` private ioctl answered (`wifi_category_ioctl_v134.c`) | Huawei HAL ioctl | Wi-Fi 6/7 label | S · - | yes | n/c | retires with N1; else KEEP |
+| N3 | icnss2: no wait for the modem's DMS MAC (`platform/qcom/wifi/icnss2-no-dms-mac.patch`) | "no modem" (stale: the modem runs now) | Wi-Fi bring-up; chip MAC used instead of NV MAC | L · - | yes | n/c | REMOVE-test: drop the patch and check Wi-Fi start time with the modem up |
+| N4 | Wake-on-WLAN "any" set after polling phy0 up to 120 s (`platform/qcom/wifi/wowlan.c`, `booted.sh:24-26`) | qcacld teardown aborts suspend | suspend | L · - | yes | n/c | KEEP (device need); health check |
+| N5 | Bluetooth: QTI HAL under the agmplay bridge, sheng's libbt_vendor bound over the donor's, restart chain in shell (`platform/qcom/bluetooth/sheng/*`, `svc/bt-bridge.sh`) | closed QTI BT HAL | BT | L · H | yes | ok | PROPER (larger): upstream `hci_qca` supports WCN6750 (`~/harmony-build/src/kernel/drivers/bluetooth/hci_qca.c`) + OpenHarmony HCI HDI (`DP/bluetooth/hci/hdi_service`); needs serdev DT and kernel BT config instead of btpower/ttyHS0 (unverified for this DT). KEEP meanwhile |
+| N6 | BD address random `22:22:xx`, generated once (`bt-bridge.sh:3-22`) | real address in NV not read | BT pairing identity | S · - | **no** (regenerated: devices must re-pair) | n/c | PROPER: read it from NV over QMI (ours, as the modem is up) |
+| N7 | GNSS vendor adapter over QMI LOC; no fix yet; NMEA unsupported (`platform/qcom/gnss/asteroids_gnss.c`); build hides compile errors (`build-gnss.sh:19-20`) | Huawei GNSS chip | location | L · - | yes | n/c | KEEP (ours, proper shape); ephemeris/position injection accepted and dropped with success (`asteroids_gnss.c:636-675`): return not-supported or implement QMI LOC inject; fix the build pipe |
+| N8 | NearLink off (`build-etc.sh:26`) | no radio | - | S · - | yes | - | CONFIG |
+
+### O. Audio, camera, media (Android-side bridges and fakes)
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| O1 | PAL server under agmplay's `__libc_init`, PAL context manager off, mixer/backend RAM overlay, `pal_no_hwbinder` (`platform/qcom/audio/*`, `svc/android-root.sh:42-51`) | closed AudioReach/PAL needing Android | audio | L · H | yes | ok | KEEP (closed); respawn and health present |
+| O2 | ADSP restarted if no sound card in 5 s (microphones then dead) (`prep.d/70-audio-dsp.sh:9-11`) | pd-mapper race | audio | L · H (write failures) | yes | ok | KEEP; health line for "ADSP restarted" |
+| O3 | Audio policy without offload (`build-etc.sh:41-43`) | VDI implements plain render only | music power | S · - | yes | n/c | KEEP (ours to extend) |
+| O4 | Camera: CamX bridge in a tmpfs root with a copied `/dev`, ICP firmware copied to /data and prepended to `firmware_class.path`, CamX overrides (MFNR off), faked abilities (35 mm, Photo/Video only) (`platform/qcom/boot/svc/camera.sh`, `camera_host.cpp`, `make-camera-profiles.py`) | closed CamX | camera | L · H (camserver, camera_host) | yes | ok | KEEP (closed); CameraProfiles is CONFIG |
+| O4b | `camera.sh:59-64` prepends `/data/asteroids/camera/firmware` to the global `firmware_class.path` (every later firmware load); camera_host falls back to a flash-only fake camera forever if camserver is not up within 60 s (`camera_host.cpp:1356-1375`) | firmware resolved in M1's namespace; Android root ~31 s | every firmware load; camera apps | L (one line) · H sees camera_host up, not the fake state | yes | n/c | PROPER: ship the ICP blobs in the HarmonyOS root's `/vendor/firmware` (as GPU/video firmware); camera_host retries on open; health flag |
+| O5 | persist/sensors writable copy on /data (`android-root.sh:37-41`) | read-only persist crashed the ADSP | sensors | L · H | yes (re-copied) | ok | KEEP |
+| O6 | OMX components under hisi names over msm_video, frames copied; encoder features accepted and ignored; `/dev/vcodec_venc` symlink (`platform/qcom/media/*`, `asteroids-desktop.cfg:21-44`) | donor capability list names hisi | av_codec | S · - | yes | n/c | KEEP (donor coupling); log ignored features once |
+| O7 | Video nodes chmod 666 at desktop-up (`booted.sh:28`); GPU/backlight 666 (`50-devices.sh:2`); binderfs 0666 (`common/m1/init:182-184`) | no ueventd rules | composer, render_service, codecs, samgr | S · - | yes | ok | PROPER: ueventd rules with the right owners (`device/asteroids/ueventd-asteroids.config`) and binderfs mount options |
+| O8 | Helpers as `once` shell services with `respawn` and log-grep readiness; `asteroids.*.start` set before real readiness (sscrpcd) (`common/boot/lib.sh`, `svc/*.sh`) | init can't supervise Android-root processes | audio, BT, sensors, camera, haptics | L · H | yes | ok (no restarts) | KEEP (closed daemons); readiness for sscrpcd |
+
+### P. Kernel stand-ins for Huawei interfaces
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| P1 | OpenHarmony access token + binder sender info (`common/kernel/apply-ohos-ipc.sh`) | HongMeng tokens | every IPC check | L (M1 logs a missing node) · - | yes | ok (`/dev/access_token_id`) | PROPER already (from `OK66/drivers/accesstokenid`) |
+| P2 | One-way binder sender pid (`common/kernel/binder-oneway-pid.py`, applied uncommitted in the PC's tree) | OK66 reports 0, HongMeng reports the pid | render_service accepting app frames | S if missing · - | yes | ok | KEEP as our own kernel change (no upstream has it); commit it in the kernel repo instead of applying uncommitted |
+| P3 | kstate.ko on netlink unit 30, loaded before qcacld (`common/power/kstate.c`, `build/assemble-boot.sh:81-84`); tag-5 commands ignored | Huawei kstate (closed) | app freezer, lowpower_manager | S (ignored commands; race loss) · - | yes | ok (counters 8 6) | KEEP; health check: module loaded + counters, log ignored command types |
+| P4 | hwlog.ko misc devices (`common/kernel/hwlog/hwlog.c`); /dev/null fallback (`65-anco.sh:149-150`) | Huawei hwlog | anco guest | L (fallback) · - | yes | ok (`/dev/hwlog_jank`) | KEEP |
+| P5 | `arm64.nopauth` (`build/assemble-boot.sh:114-124`) | Cangjie runtimes in apps crash with PAC | Petrelgram, Weibo | S (PAC off system-wide) · - | yes | ok | DECIDE: security hardening vs those apps |
+| P6 | hapticdrv chip-config firmware retried every 2 s for 3 min (`device/asteroids/vibrator/hapticdrv-chip-init.patch`) | firmware only visible after the handoff (now in vendor_boot) | vibration | L · H (vibrator publisher) | yes | ok | REMOVE-test (firmware is in vendor_boot now) |
+| P7 | `loop.max_part=0`, PID_NS, IPC_NS, POSIX_MQUEUE, devices cgroup (`assemble-boot.sh:117`, `common/kernel/harmony.config`) | stock options the donor needs | anco, ArkWeb | L · - | yes | ok | CONFIG |
+| P8 | Boot header `--os_version 17.0.0 --os_patch_level 2026-11` (`assemble-boot.sh:119-126`) | ABL refuses 0 with non-stock vbmeta | boot | L (slot unbootable) | yes | ok | CONFIG (made-up values) |
+| P9 | Modules unsigned, no lockdown (BUILD-REPRO) | reproducible vendor_boot | - | S · - | yes | - | DECIDE with group S |
+
+### Q. Android container (anco)
+
+| id | Item (file) | Compensates | Deps | Fail · H | Wipe | Phone | Verdict |
+|---|---|---|---|---|---|---|---|
+| Q1 | Preset image staged by hand on /data (`common/apps/stage-anco.sh`, `stage-anco-gapps.sh`, `stage-droitong.sh`), loops for `anco_hmos`/`rvt` (`65-anco.sh:139-144`) | download needs Huawei attestation; 1.26 GB does not fit asteroids_b | Android apps | L (skip line) · - (`scripts/anco-check.sh` untracked) | **no** | ok (loop0/1) | DECIDE: layout (Part 3: option C) |
+| Q2 | `reboot_reason=normal` forced; `abnormal_reboot.txt` and `version.json` deleted every boot (`65-anco.sh:9-21`) | what mounts an installed image on a normal boot is unknown | fusion manager | S · - | yes | n/c | KEEP until the normal-boot path is found; log it |
+| Q3 | rgm engine library byte-patched every boot (veth names, chain prefixes) and bound; chcon fails (`65-anco.sh:110-133`) | Huawei engine expects `rmnet0` | anco mobile data | L (`engine plugin not labelled` today) · - | yes | ok (patched) | DECIDE: rename the data interface to `rmnet0` (removes 7 patches, touches the modem data path) or KEEP; fix the label |
+| Q4 | `fusion_manager` caller checks return 0 (`patch-insns.py:43-48`) | Huawei-signed callers only | DroiTong | **S: any caller passes** · - | yes | ok | KEEP (closed); register as a security hole |
+| Q5 | Container JSON `sed -i` on the donor's files each boot (`/proc/tty`, binderfs binds, GPU devices, gapps binds, cgroup rw) (`65-anco.sh:154-186`, `85-anco-adreno.sh`) | HongMeng paths, KGSL | anco | S · - | yes | ok | KEEP; generate the JSON at build and bind (part of the read-only `/system`, Part 3) |
+| Q6 | Freeze watcher thawing the container and its `/dev/frz` groups (`65-anco.sh:187-225`) | no HongMeng deep freeze | Android apps after screen-off | L (`anco-thaw.txt`) · - | yes | ok (1 thaw) | KEEP; health check that the watcher runs |
+| Q7 | BMS broker DB edited with sqlite every boot (Play icon) (`65-anco.sh:174-180`) | broker stored a hide flag | Play Store icon | L · - | yes | n/c | KEEP |
+| Q8 | Guest identity set to Nothing Phone (3a) / `asteroids_anco` fingerprint (`65-anco.sh:38-60`); Play uncertified | Huawei identity in the image | Google services | L (Play shows uncertified) | yes | n/c | DECIDE (identity policy) |
+| Q9 | Virtual RIL: `anco_vrild` fakes 8 params, `libanco_vril` acks ~13 set-requests without effect, SIM_IO/signal unsupported (`common/anco/vril/*`) | Huawei RIL host | guest telephony/data | S (fake success) · - | yes | ok (vrild state line) | KEEP (closed protocol); feed from QMI later |
+| Q10 | Guest: no sensors (Huawei sensor HAL removed), cgroup procs chown, synthesized labels (`build-anco-adreno.sh:52-65,154-180`); `anco/system` unlabelled (`check-known.txt`) | Kirin guest vendor | guest | S · check.py | yes | n/c | KEEP; sensor bridge is open work |
+
+### R. Configuration (device config, not debt)
+
+| id | Item (file) | Verdict |
+|---|---|---|
+| R1 | SocPerf tables remapped to this SoC, vendor file emptied, executor plugin on (`device/asteroids/power/patch-socperf.py`, `power.sh:19-25`) | CONFIG (hard-coded freq tables; read them from the device) |
+| R2 | `display_manager_config.xml`, CameraProfiles.json, ueventd additions, WCNSS ini, firmware in vendor_boot | CONFIG |
+| R3 | hw_defaults per variant (name/model; brand stays HUAWEI), baselayer preload path, chip name | CONFIG |
+| R4 | Setup wizard without wlan/activation/account pages (`common/init/oobe_page.json`) | CONFIG (the `wlan` page could come back: Wi-Fi works) |
+| R5 | Boot animation pictures only, no video (`build-etc.sh:54-60`) | CONFIG |
+| R6 | Trust store with our root, dev signing profiles granting all ACLs (`common/signing/*`) | CONFIG for dev; see S |
+| R7 | `cpu-tuning.sh` (Android post_boot WALT tuning after desktop-up) | CONFIG |
+| R8 | Clock offset kept across power-offs (`svc/clock.sh`) | CONFIG (what Android's time_daemon does) |
+| R9 | Slot success bit (`platform/qcom/services/slot_success.c`) | CONFIG (stands in for boot_control HAL) |
+
+### S. Security posture and development aids shipped in every image
+
+| id | Item (file) | Fail · H | Verdict |
+|---|---|---|---|
+| S1 | SELinux permissive: `enforcing=0` in the bound cmdline (`common/m1/init:199-204`); M1's root, the asteroids partition (except anco/), boot-made files unlabelled; audit flood (946 denials live; `ignore_loglevel printk.devkmsg=on` in the cmdline) | S · - | PROPER: the donor policy is there; label the asteroids partition and M1-made paths at build (`build/tree-tar.py`), add a policy module for `asteroids_*` services, measure denials until zero, then enforce. Large; DECIDE on timing |
+| S2 | `asteroids_hsh` (system_core token runner of `/data/local/tmp/asteroids-hsh.sh`), test services (audio check/tone/rec, sensor check), `asteroids_bundle` installer, `tap`, `capture_scanout` loop, `render_service_launcher` debug logging, `const.debuggable=1`, `const.security.developermode.state=true`, root shells on USB (serial + TCP 2323, link-local, no auth), `m2-test.sh` hook | S · - | DECIDE: a build flag `dev|user` (one variable in `build/asteroids/*`); default stays dev while porting |
+| S3 | Keystore password hard-coded and weak (`common/signing/gen-pki.sh:88`, `sign-hap.sh:57`) | S · - | REMOVE from the repo (env or prompt) |
+| S4 | Code built against OpenSSL 3.6.5 headers for the donor's 3.0.9; `account_hmac`/`db_key` linked `--allow-shlib-undefined` (`build/fetch-sources.sh:136-146`) | S · - | PROPER: 3.0.9 headers (OpenHarmony `third_party_openssl`, absent) |
+
+### T. Obsolete or dead (remove)
+
+| id | Item | Verdict |
+|---|---|---|
+| T1 | Dead sources, built nowhere: `native_display_wake.cpp`, `native_refresh_rate.cpp`, `ctl_list.c`, `agm_init_preload.c`, `native_sensorspd_launcher.c`; `asteroids_qprobe` (built, not installed; diagnostic), `logdw.c` (camera test only) | REMOVE the first five (keep the two tools, labelled as tools) |
+| T2 | Doc drift: `docs/kernel.md` (runtime module swaps, "no fscrypt"), `docs/boot.md` (`asteroids-helpers.cfg`, `assemble-m1.sh`), `docs/display.md:12` (`compat/display`), `docs/location.md:8`, `docs/audio.md:28`, SMS-out "missing", satellite "left out", `STATE.md` image hash and the cgroups fix "not on the phone" | REMOVE (fix the docs; not done here) |
+
+## Part 3. OS layout
+
+Measured 2026-12-17 on the phone and from `common/m1/init`, `common/boot/prep.d/*`, `common/m1/super/make-super.sh`.
+
+### Where each part lives now
+
+| Piece | Lives on | Mounted as | Writable? | Lost on wipe? |
+|---|---|---|---|---|
+| Donor system (4,034 MB) | super `system_b`, erofs, unmodified | lower layer of an overlay at `/hmos-root` with a **tmpfs upper** (1.5 GiB cap) | **yes** (RAM; reset each boot) | no |
+| Donor vendor (882 MB) | super `vendor_b` | overlay ro: RAM layer (`asteroids-sn.para`) : `/asteroids/vendor` : donor; `etc/init` hidden | no | no |
+| sys_prod (2,168 MB), chip_prod (791 MB), cust (6 MB) | super | erofs binds; 15 single-file binds from `asteroids_b`; with anco staged, sys_prod becomes an overlay (preset + identity layer) | no | no |
+| preload (612 MB) | super `preload_b` | `/preload` ro | no | no |
+| Ours: asteroids.img (208 MB in a 256 MiB extent, **81 % full**) | super `asteroids_b` | `/asteroids` ro; `system/` **copied** into the RAM upper | copy: yes | no |
+| Android helper root: android.img (713 MB in 843 MiB) | super `android_b` | `/android` ro + RAM overlay on `vendor/etc` | etc only | no |
+| HarmonyOS `/data` | userdata sda13, ext4 (donor: Huawei `hmfs`), unencrypted, 8.4 GB used of 220 GiB | `/data` rw | yes | yes (by design) |
+| Our state | `/data/asteroids/`: clock-offset, modem/, modem-state, android/ (1.9 MB), camera/ (8.7 MB), switches | | yes | yes; remade when missing |
+| Anco (2.74 GB) | `/data/asteroids/anco/`: preset/, `anco_hmos.part` (1,256 MB, loop **rw**, written by the rgm engine), `rvt.img` (4 MB), gapps/ | loop0/loop1, `/anco_hmos` erofs | yes | **yes; hand staging** |
+| metadata, log, mnt, storage, tmp | tmpfs 64 MiB each | | yes | RAM (`/log` is a partition on the donor) |
+| `/proc/cmdline`, `/proc/bootconfig` | RAM files bound over procfs | | | RAM |
+| Boot chain | boot_b, init_boot_b (M1), vendor_boot_b, dtbo_b | | | no |
+| Firmware | modem_b (vfat ro), dsp_b (ro), bt_firmware, persist (ro, `noload`) | never written | no | no |
+
+Writable that should be read-only: `/system` (and `65-anco.sh`/`85-anco-adreno.sh` `sed -i` donor JSON under it every
+boot); device nodes made 0666 (O7). Hooks on `/data` read as root at boot: F6.
+
+### super, measured
+
+| | |
+|---|---|
+| super (sda6) | 9,663,676,416 B = 9,216 MiB |
+| LP metadata | 10.2, 64 KiB × 3 slots, virtual A/B flag, groups `qti_dynamic_partitions_a`/`_b` each 9,659,482,112 B |
+| Extents (`lpmap -l`, sectors) | system 2048+7879256, vendor +1723064, sys_prod +4234400, chip_prod +1545880, preload +1196184, cust +12376, asteroids +524288, android 17125376+1726464 |
+| Donor's six images | 8,494,673,920 B (8,101 MiB) |
+| Free after the last extent | 22,528 sectors = **11 MiB** |
+| Slack inside extents | asteroids 48 MiB, android ~130 MiB |
+| Slot a in super | empty (Android removed 2026-11-14; slot a's ABL crashes anyway) |
+
+Other partitions over 128 MiB: userdata 230,237 MiB; vm-bootsys_a/b 537 MiB each and vm-persist 120 MiB (Qualcomm VM,
+firmware class); modem_a/b 350; nt_log 256; rawdump 256. None is free for the OS. super (sda6) and userdata (sda13)
+are on LUN 0 with partitions between them, so super cannot grow without a GPT rewrite.
+
+### Can the donor OS live on super as proper partitions?
+
+For its data it already does: system, vendor, sys_prod, chip_prod, cust and preload are byte-identical donor erofs
+images in super. What differs from what the donor's init expects (`x/vendor/etc/fstab.Kirin9010`):
+
+| Donor expects | Here | Blocks a proper version? |
+|---|---|---|
+| HongMeng first stage mounting system (at `/usr`), vendor, … with `hvb` verification | M1 (busybox) maps super with `lpmap`, mounts ro without verification | HongMeng's first stage is closed; OpenHarmony init's first stage (fstab, dm-linear for super, hvb) is in `startup_init`: absent |
+| `version`, `patch` (`/patch_hw`), `log` partitions | not present; `/log` tmpfs | no donor cfg or param references `/version` or `/patch_hw` (grep); binaries not checked |
+| `/data` on Huawei `hmfs` (compression, dedup, casefold) | ext4 | hmfs is closed; ext4 is the choice |
+| `anco_hmos`, `rvt` block partitions | loop files on /data | 1.26 GB needed, 11 MiB free |
+| super groups for both slots, each the whole super (virtual A/B) | slot b only | no OTA path exists; irrelevant now |
+
+What stops more on super: space (11 MiB free; shrinking android_b to its contents frees ~130 MiB, not the 1.26 GB anco
+needs), and super's fixed size. ABL reads only boot/vendor_boot/init_boot/dtbo, never super's contents, and vbmeta does
+not cover our super images (unlocked, orange), so super's layout is ours to choose (`docs/boot.md`). Android does not
+coexist in super any more; going back is `./port flash android` (rewrites super).
+
+### Options
+
+| Option | What | Fits | Risk | Survives wipe |
+|---|---|---|---|---|
+| **A. Current, made robust (recommended)** | donor images stay; `/system` a read-only overlay (our files and generated files as lower layers, no upper); anco JSON made at build and bound; boot params in vendor_boot bootconfig instead of binds over `/proc`; asteroids_b grown to 384 MiB by shrinking android_b to its image + 32 MiB | yes | super only (`write-super.sh asteroids android`; refuses unsafe moves); revert = previous images. A service writing `/system` at runtime now fails loudly (EROFS): find them first by diffing the RAM upper | yes, except anco |
+| B. Anco in super | A + `anco_hmos_b` logical partition | **no** (needs 1.1 GB more; only by dropping preload) | super only | yes |
+| C. Partition carved from userdata | shrink userdata, new LUN 0 entry (e.g. 8 GiB) for anco_hmos/rvt and growth | yes | **GPT rewrite of LUN 0: needs the user's explicit decision** (done once and undone; ABL's 14 GiB sparse limit) | yes |
+| D. Everything as loop images on /data | | yes | a wipe loses the OS | **no** |
+| E. Donor/OpenHarmony init does the first stage | `fstab.asteroids`, OpenHarmony first-stage init in the ramdisk | n/a | needs `startup_init` (absent; download), a boot-image change, and still M1's module load and USB shell | yes |
+
+Recommendation A. Steps: (1) after a full boot, list the RAM upper (`/hmos-ram/upper/system`: today bin, etc, lib64,
+profile, variant) and attribute each file (ours vs runtime writes); (2) move the anco `sed -i` edits and the copied
+`asteroids/system` into build-time trees used as overlay lower layers; (3) mount `/hmos-root` without upperdir; (4)
+the three boot params into `build/assemble-boot.sh` bootconfig/cmdline, keeping the `/proc` binds one release as a
+logged fallback; (5) resize asteroids_b/android_b in `make-super.sh`. Risk: the boot holds if a service needs a
+writable `/system`; the M1 shell stays reachable and the previous asteroids.img restores it. Anco stays on /data
+unless the user takes option C.
+
+## Part 4. Order of work
+
+Ranked by (stability gained × components depending) against (risk × effort).
+
+1. **Boot completion done right (G1-G2, then G3).** Goal: `bootevent.boot.completed` set by init itself, no forced
+   param, no wake retry loop, no 5.5 s black gap. Files: `common/init/asteroids-desktop.cfg:3-11`,
+   `common/boot/svc/booted.sh:57-63`, `donor/…/*-services.txt`. Work: on the phone, list `bootevent.*` params and the
+   services that declare bootevents (`"bootevents"` in the installed cfgs) and see which never report; start, fix or
+   drop each owner. Test: three boots, boot-completed without the forced line, display on, no gap in the
+   graphics boot trace (`scripts/gfx-boot-phone.sh`). Rollback: the forced line back (one cfg). Everything keyed on
+   boot-completed depends on it; risk low, effort small to medium.
+2. **Mount propagation at the handoff (F1, F2).** Goal: init's own mounts (cgroups, tracefs) reach every service
+   namespace, as on a real first stage. Files: `common/m1/init` (`mount --make-rshared /` on the root before the
+   rbind), `common/boot/svc/cgroups.sh`, `prep.d/50-devices.sh`. Test: with the replay disabled, `/dev/cpuset` mounted in
+   samgr's namespace and top-app tasks owned by system from init.sched.cfg alone; frame rates unchanged
+   (`scripts/gfx-ab.sh`). Rollback: previous init_boot (dd from M1). Risk: init_boot change; effort small.
+3. **Read-only `/system` and boot params in bootconfig (F3, F4, Q5; Part 3 option A).** Goal: no RAM upper, no
+   runtime `sed -i` on donor files, no binds over `/proc`. Files: `common/m1/init:158-204`, `prep.d/20-overlays.sh`,
+   `30-configs.sh:28-37`, `65-anco.sh:154-186`, `85-anco-adreno.sh`, `build/assemble-boot.sh`,
+   `build/asteroids/*` (new generated tree). Test: boot, `health.sh`, anco start, `touch /system/x` fails with EROFS,
+   the RAM upper diff empty. Rollback: previous asteroids.img and init_boot. Risk medium (finds hidden writers); effort
+   medium.
+4. **memcg + reclaim from the OpenHarmony kernel (D1-D3).** Goal: memmgr runs its reclaim strategy and app kill
+   policy unpatched. Files: port `OK66/mm/memcg_control.c`, `memcg_reclaim.c`, `zswapd*.c` and Kconfig
+   (`CONFIG_HYPERHOLD_MEMCG`) into `common/kernel/` as an apply script like `apply-ohos-ipc.sh`; drop
+   `patch-insns.py:89`; replay `/dev/memcg` in cgroups.sh (or via F1). Test: `memory.app_score` present per app
+   group, memmgr logs no init failure, a memory-pressure run (`common/stress/`) kills background apps by score instead
+   of the kernel OOM killer. Rollback: previous boot.img/vendor_boot. Risk: kernel change; effort medium to large.
+5. **Code signing from the OpenHarmony kernel (C1-C2).** Goal: installs enforce fs-verity code signatures; no
+   patched libcode_sign_utils/libkey_enable. Files: `OK66/fs/verity/*` hunks, `include/linux/code_sign.h`, plus the
+   `code_sign` driver from `kernel_linux_common_modules` (absent: download needed, the user's go-ahead), donor
+   `key_enable`/`code_crypto` cfgs back in the lists. Test: SceneBoard and our signed apps install and launch; a
+   tampered HAP is refused. Rollback: previous kernel and the two patch lines back. Risk: an unbootable desktop if
+   system apps fail verification (M1 shell remains); effort medium.
+
+Next after these: HDI hosts in HDF (I1-I3, open in `DP`), the community composer service (L1), OpenHarmony
+bootanimation (L2), the QMI vendor lib (M1/M2, already the cellular direction), nl80211 country code (N1), SELinux
+labels then enforcing (S1).
+
+### Kept workarounds to harden now (cheap: a log line, a health check)
+
+| Row | Add |
+|---|---|
+| H1 | build prints the stripped-`critical` list into the build log; `health.sh` flags any core service (samgr, foundation, render_service, hdf_devmgr, storage_manager) with a crash since boot (today: five) |
+| A3, F1 | `health.sh`: both Docs binds in `/proc/1/mountinfo`; `/dev/cpuset/top-app/tasks` owner system and the cgroups line's failed count |
+| G1, G3 | `health.sh`: boot-completed time and whether it was forced; composer logs when it reads the route file |
+| P3, P4 | `health.sh`: kstate loaded + counters; `/dev/hwlog_*` are hwlog.ko's, not /dev/null |
+| M5 | `health.sh`: pids of rmtfs, tqftpserv, asteroids_uim, pd-mapper |
+| Q1-Q3, Q6 | `health.sh`: anco staged/loops up, rgm patch applied and labelled (fix the failing chcon), thaw watcher running (track `scripts/anco-check.sh`) |
+| J1 | `health.sh`: SA 3510 (HUKS) present; J2/B2 log every call |
+| J3, J4 | add error logging until removed |
+| L6, L9 | orphan-release count to the boot log; `render_service_launcher` opens its log with O_CREAT |
+| N1, N4 | `health.sh`: country-code file state; wowlan line present |
+| N6, L11 | BD address and dpi made persistent from the build (asteroids.para / NV), not regenerated or hand-set |
+| K12 | `patch-insns.py`: fail when a site is already patched |
+| deploy | `health.sh`: compare `/asteroids/boot` hashes with the build's (today booted.sh differs) |
