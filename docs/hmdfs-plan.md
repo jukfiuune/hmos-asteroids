@@ -245,6 +245,20 @@ in DroiTong's FileTransformPage with `fileUri catch failed! {"code":13900012}`. 
   opens with the guest at `boot_completed=1` stall the same way, for the 644 file as well. Logs copied to
   `/data/local/tmp/SERVICE_TIMEOUT_WARNING-{6343,12862}-*.log`. anco.md recorded this route working on 99612dab, so
   this is a regression since then: stage 0 (e19acf84), the audit's 7696d31f, or container state. Not bisected here.
+- **Re-checked 2026-12-17 (anco session, 7696d31f then ad8098b5): not an image regression; the 660 baseline.** With a
+  freshly started Files the route works on both images: `F-Droid-660.apk` reaches DroiTong and fails there with
+  `FileTransformPage ... fileUri catch failed! {"code":13900012}` ("File loading failed, please exit and retry"), and
+  `F-Droid.apk` (644) reaches the guest installer ("Can't install: network verification failed" with the phone
+  offline). This is the stage 2 baseline: 660 refused at DroiTong's open, 644 installs. What made opens "show nothing"
+  is RSS's freezer: SUSPEND_MANAGER freezes a background app ~3 s after it leaves the screen (`/dev/frz/Frozen`: Files,
+  `commonUI`, DroiTong), and starting it again doesn't thaw it. AMS's ScheduleAcceptWant to the frozen process waits,
+  `LIFECYCLE_TIMEOUT` fires after 10 s, AMS kills it, and only then does SUSPEND_MANAGER log `ProcTransitThaw`. The
+  same happens on 99612dab (deployed for the test: Files frozen at 3 s, relaunch thawed only at the kill), so it
+  predates stage 0. RSS's low-power manager logs `SendMsgToKernel: netlink channel is not init` with each action; the
+  thaw on an incoming call looks like it depends on that kernel channel (Huawei's), which our kernel lacks. Also seen:
+  with the screen on and no Android app in front, RSS tries to pause the container every ~6 s (`pause anco result =
+  141`, rolled back), sending PRE_FREEZE to every broker each time. `scripts/anco-check.sh` now reports any broker
+  binder call outstanding for 5 s (`broker round-trip`).
 
 So stage 0 and stage 2 fix the APK install. The other container gaps (A2O, media DB) need `/mnt/data` (section 3) and
 a working FUSE bindfs (its log and `/dev/fuse` access). hmdfs would make `/storage/media/<id>` the device view the

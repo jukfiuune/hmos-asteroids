@@ -15,6 +15,20 @@ say "boot_completed" "$($E /system/bin/getprop sys.boot_completed)"
 say "isulad cgroup" "$(ls -d /proc/1/root/sys/fs/cgroup/unified/isulad/*/ 2>/dev/null | wc -l) container(s)"
 say "start phase" "$(chroot $R /system/bin/param get hmos_fusion_mgr.container.start.phase 2>/dev/null)"
 say "image version" "$(grep -o '"ImageVersion":[^,]*' /data/service/el1/public/hmos_fusion_manager/version.json 2>/dev/null)"
+# The brokers forward HarmonyOS calls into the guest over binder (bms_broker for app queries and launches,
+# anco_service_broker for the rest). A call the guest never answers holds AMS (StartAbility waits on bms_broker) and
+# Files' "open with" of an APK shows nothing; the brokers' watchdogs fire after 20 s. Any outgoing transaction of
+# theirs still outstanding 5 s later is reported as STUCK with its target.
+brokers() { for n in bms_broker anco_service_broker; do for p in $(pgrep -f "^(/system/bin/)?$n\$"); do
+    grep 'outgoing transaction' /sys/kernel/debug/binder/proc/$p 2>/dev/null | sed "s|^ *|$n |"; done; done | sort; }
+brokers > /data/local/tmp/anco-b0; sleep 5; brokers > /data/local/tmp/anco-b1
+stuck=$(grep -xF -f /data/local/tmp/anco-b0 /data/local/tmp/anco-b1 2>/dev/null); rm -f /data/local/tmp/anco-b0 /data/local/tmp/anco-b1
+if [ -n "$stuck" ]; then
+    printf '%s\n' "$stuck" | while read -r l; do t=$(echo "$l" | sed -n 's/.* to \([0-9]*\):.*/\1/p')
+        say "broker round-trip" "STUCK $l -> $(cat /proc/$t/comm 2>/dev/null)"; done
+else
+    say "broker round-trip" "ok (no broker call outstanding for 5 s)"
+fi
 
 echo "== 65-anco.sh"
 grep ' prep: anco' /data/local/tmp/asteroids-boot.log 2>/dev/null | sed 's/^/  /'
