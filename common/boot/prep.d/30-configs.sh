@@ -14,7 +14,7 @@ b baselayer.cfg system/etc/cust/baselayer.cfg
 b ril-common.para chip_prod/etc/ril_param/common.para
 b security/trusted_root_ca.json system/etc/security/trusted_root_ca.json
 b security/trusted_apps_sources.json system/etc/security/trusted_apps_sources.json
-# Thermal (observe-only, device/asteroids/thermal): ours over every path the thermal service and HDI may read (the
+# Thermal (active, device/asteroids/thermal): ours over every path the thermal service and HDI may read (the
 # vendor overlay has them too), so neither the donor's encrypted product policy nor OpenHarmony's sample in /system,
 # which shuts down at 34 C on simulated sensors, is ever the file read.
 for f in thermal_service_config.xml thermal_hdi_config.xml; do

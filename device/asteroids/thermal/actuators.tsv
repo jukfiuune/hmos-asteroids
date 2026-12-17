@@ -1,0 +1,16 @@
+# What the thermal policy acts through (never a CPU or GPU frequency cap). svc/thermal.sh finds each at boot, checks it
+# against this table and links it as /dev/asteroids-thermal/<action>, the path the thermal service's node action
+# writes (powermgr, uid 5528), or REFUSES and leaves the link out (the action then fails, logged, nothing is limited).
+# Checked against the phone and the kernel source on 2026-12-18:
+#   brightness: the cooling device panel0-backlight (msm_cooling_device.c:32, display-drivers), found by type (numbers
+#     change between boots). State S caps the panel at 4095 - 16*S, applied in sde_connector_set_brightness_work for
+#     every update; /sys/class/backlight/.../brightness still reads what the composer set (its read-back check is
+#     unaffected). State 0 = no cap. The device reads 255 until first written, so thermal.sh writes 0 at setup.
+#   charge: /proc/charger/scenario_fcc, the node Nothing's charge service (vendor.noth.hardware.charge-service) writes
+#     its temperature tables to (qti_battery_charger.c NT_SCENARIO_FCC, a firmware property). mA; the firmware then
+#     reports it as battery/charge_control_limit, clamped to its own maximum (4920 mA on 2026-12-18: 9840 reads back
+#     4920). Writing 0 leaves the last limit in place, so the release value is 9840 (no scenario cap). The battery
+#     cooling device (qcom,thermal-mitigation-step) is accepted by the driver but changes nothing the firmware reports.
+# action	kind	target	max_state	scale	release	floor	unit
+brightness	cdev	panel0-backlight	255	16	0	1500	panel level (of 4095)
+charge	proc	/proc/charger/scenario_fcc	-	-	9840	300	mA

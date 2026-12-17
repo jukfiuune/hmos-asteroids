@@ -1,25 +1,39 @@
-# The thermal policy, observe-only (2026-12-17): each level only sets the thermal level HarmonyOS publishes to apps
-# and services ("thermallevel"); no frequency caps, brightness, charge current, app kills or shutdown. The kernel's
-# cooling (passive trips 95-125 C, the CPU's hardware limits) and the charger's firmware act regardless.
-# make-thermal-config.py refuses any other action. Temperatures in millidegrees; clear = back below this.
-# Going active (brightness, charge current) is the user's decision, in a later change.
-# cluster	sensor	order	level	threshold	clear	thermallevel
-shell_hot	shell	asc	1	40000	38000	1
-shell_hot	shell	asc	2	43000	41000	2
-shell_hot	shell	asc	3	46000	44000	3
-shell_hot	shell	asc	4	48000	46000	4
-battery_hot	battery	asc	1	40000	38000	1
-battery_hot	battery	asc	2	43000	41000	2
-battery_hot	battery	asc	3	46000	44000	3
-battery_hot	battery	asc	4	48000	46000	4
-charger_hot	charger	asc	1	50000	47000	1
-charger_hot	charger	asc	2	55000	52000	2
-charger_hot	charger	asc	3	60000	57000	3
-usb_hot	usb	asc	1	45000	42000	2
-usb_hot	usb	asc	2	55000	50000	3
-usb_hot	usb	asc	3	65000	60000	4
-soc_hot	soc	asc	1	75000	70000	1
-soc_hot	soc	asc	2	85000	80000	2
-soc_hot	soc	asc	3	95000	90000	3
-battery_cold	battery	desc	1	-5000	-3000	1
-battery_cold	battery	desc	2	-10000	-8000	2
+# The thermal policy, active (2026-12-18): per cluster and level, the thermal level HarmonyOS publishes to apps and
+# services, and the limits make-thermal-config.py turns into kernel cooling-device states (actuators.tsv):
+#   brightness  cap on the panel level (of 4095), "-" for none; Nothing OS's own caps at its skin levels 9/10/11
+#               (43/45/47 C): ro.vendor.display.thermal_limit_brightness 2802, 2659, 1961, used by atmc.json.
+#   charge      cap on battery charge current in mA, "-" for none, written where Nothing's charge service writes
+#               its own (/proc/charger/scenario_fcc). Its wired 3 A table: 2000 mA from 35 C, 1000 from 41, 300 from
+#               43, stop from 48 (clear 2 C lower). Stopping is left to the charger firmware (scenario 0 = no cap).
+#   shutdown    1 on one level only, of a battery cluster at 60 C or more (make-thermal-config.py refuses anything
+#               lower, so a sample-style 34 C shutdown can't be built). It never powers off directly: the service
+#               raises /dev/asteroids-thermal/shutdown and svc/thermal.sh powers off cleanly (reboot shutdown) only after
+#               both battery zones have read at or above the threshold for 60 s; 68 C is Android's default
+#               (config_shutdownBatteryTemperature), no Nothing-specific value was found.
+# No CPU or GPU frequency caps: under an 8-core load the SoC plateaued at 73-77 C (cpuss-0, 2026-12-17) on the
+# hardware's own limits (LMh), 18 C below the kernel's first passive trip; clocks are not this policy's lever.
+# Temperatures in millidegrees; clear = back below this. Levels per cluster start at 1 and rise with the threshold.
+# cluster	sensor	order	level	threshold	clear	thermallevel	brightness	charge	shutdown
+shell_hot	shell	asc	1	40000	38000	1	-	-	-
+shell_hot	shell	asc	2	43000	41000	2	2802	-	-
+shell_hot	shell	asc	3	45000	43000	3	2659	-	-
+shell_hot	shell	asc	4	47000	45000	4	1961	-	-
+battery_hot	battery	asc	1	40000	38000	1	-	-	-
+battery_hot	battery	asc	2	43000	41000	2	-	-	-
+battery_hot	battery	asc	3	46000	44000	3	2659	-	-
+battery_hot	battery	asc	4	48000	46000	4	1961	-	-
+charge_hot	battery	asc	1	35000	33000	0	-	2000	-
+charge_hot	battery	asc	2	41000	39000	0	-	1000	-
+charge_hot	battery	asc	3	43000	41000	0	-	300	-
+battery_crit	battery	asc	1	68000	65000	5	-	300	1
+charger_hot	charger	asc	1	50000	47000	1	-	-	-
+charger_hot	charger	asc	2	55000	52000	2	-	2000	-
+charger_hot	charger	asc	3	60000	57000	3	-	1000	-
+usb_hot	usb	asc	1	45000	42000	2	-	2000	-
+usb_hot	usb	asc	2	55000	50000	3	-	1000	-
+usb_hot	usb	asc	3	65000	60000	4	-	1000	-
+soc_hot	soc	asc	1	75000	70000	1	-	-	-
+soc_hot	soc	asc	2	85000	80000	2	-	-	-
+soc_hot	soc	asc	3	95000	90000	3	-	-	-
+battery_cold	battery	desc	1	-5000	-3000	1	-	-	-
+battery_cold	battery	desc	2	-10000	-8000	2	-	-	-

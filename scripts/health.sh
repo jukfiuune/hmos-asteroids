@@ -9,6 +9,7 @@
 #   - cellular: asteroids_atd's QMI registrations, SIM, registration and modem-state (scripts/cellular-check.sh)
 #   - user storage: /mnt/data, init_main_user, per-user folders, media FUSE, Docs at both sandbox sources (scripts/storage-check.sh)
 #   - the app freezer: kstate and its two clients, lowpower_manager's channel, apps killed while frozen at launch (scripts/freezer-check.sh)
+#   - thermal: zones, HDI, policy active, actuators linked and writable, mismatches, the shutdown test switch, last action
 #   - the keyboard: Celia running, its HAP (donor or bound copy), enabled languages and their dictionaries, IME crash logs
 # Each line starts with ok or a "!" for something to look at.
 cd "$(dirname "$0")/.."
@@ -74,14 +75,33 @@ r=$(grep "service-watch: service .* restarted (pid" $T/asteroids-boot.log | awk 
 c=$(grep "service-watch: crash: " $T/asteroids-boot.log | cut -d" " -f4-5 | sort | uniq -c | tr -s " \n" " ")
 [ -z "$c" ] || bad "crashes logged: $c"
 grep -q "service-watch: watching" $T/asteroids-boot.log || bad "service-watch not running"
-# Thermal (observe-only): every mapped zone found and plausible (svc/thermal.sh), the HDI published.
+# Thermal (active, svc/thermal.sh): every mapped zone found and plausible, the HDI published, the policy loaded; each
+# actuator linked to its cooling device and writable by powermgr, its state now; MISMATCH lines (a device not holding
+# what the policy asks); the shutdown test switch left on; the last level change and the last action.
 if [ -f /asteroids/etc/thermal/sensors.tsv ]; then
     r=$(grep -c "thermal: REFUSED" $T/asteroids-boot.log)
-    [ "$r" = 0 ] && ok "thermal: $(grep -c "thermal: map " $T/asteroids-boot.log) zones mapped, observe-only" ||
+    [ "$r" = 0 ] && ok "thermal: $(grep -c "thermal: map " $T/asteroids-boot.log) zones mapped" ||
         { bad "thermal: $r refused:"; grep "thermal: REFUSED" $T/asteroids-boot.log | cut -d" " -f3- | sed "s/^/      /"; }
     grep -q "^THERMAL_HDI_PUBLISH_RC=0" $T/asteroids-thermal-hdi.txt 2>/dev/null && ok "thermal HDI published" ||
         bad "thermal HDI not published: $(tail -1 $T/asteroids-thermal-hdi.txt 2>/dev/null)"
-    l=$(grep "thermal: .* level " $T/asteroids-boot.log | tail -1 | cut -d" " -f3-); [ -n "$l" ] && echo "    last level change: $l"
+    p=$(grep "thermal: policy active" $T/asteroids-boot.log | tail -1 | cut -d" " -f3-)
+    [ -n "$p" ] && ok "thermal $p" || bad "thermal policy not reported active (svc/thermal.sh not running?)"
+    pm=$(cat /hmos-root/system/etc/passwd /system/etc/passwd 2>/dev/null | awk -F: "\$1 == \"powermgr\" { print \$3; exit }")   # this shell may be M1 (HarmonyOS under /hmos-root)
+    [ -n "$pm" ] || { bad "thermal: no powermgr uid in HarmonyOS passwd"; pm=none; }
+    for a in brightness charge; do
+        l=/dev/asteroids-thermal/$a
+        if [ -L $l ] && { [ "$(stat -L -c %u $l 2>/dev/null)" = "$pm" ] || stat -L -c %A $l | grep -q "rw-\$"; }; then
+            ok "thermal actuator $a: $(readlink $l | sed "s,/cur_state,,; s,.*/,,") at $(cat $l)"
+        else bad "thermal actuator $a: not linked or not writable by powermgr"; fi
+    done
+    [ "$(stat -c %u /dev/asteroids-thermal/shutdown 2>/dev/null)" = "$pm" ] && ok "thermal shutdown request: $(cat /dev/asteroids-thermal/shutdown)" ||
+        bad "thermal shutdown request file missing or not writable by powermgr"
+    [ -e /dev/asteroids-thermal-shutdown-test ] && bad "thermal shutdown test switch on: a confirmed thermal shutdown is only logged"
+    m=$(grep -c "thermal: MISMATCH" $T/asteroids-boot.log)
+    [ "$m" = 0 ] || { bad "thermal: $m mismatches:"; grep "thermal: MISMATCH" $T/asteroids-boot.log | tail -3 | cut -d" " -f3- | sed "s/^/      /"; }
+    l=$(grep "thermal: .* level [0-9]* -> " $T/asteroids-boot.log | tail -1 | cut -d" " -f3-); [ -n "$l" ] && echo "    last level change: $l"
+    l=$(grep -E "thermal: .*(limit (engaged|changed|released)|shutdown|SHUTTING)" $T/asteroids-boot.log | tail -1 | cut -d" " -f3-)
+    echo "    last action: ${l:-none since boot}"
 fi
 # Keyboard (Celia, com.huawei.hmos.inputmethod; docs/apps.md): its process; the donor HAP (expected hash) and whether
 # prep.d/25-celia.sh bound the Bulgarian copy over it this boot (and that copy is what init sees); the languages
