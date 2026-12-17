@@ -1702,7 +1702,10 @@ static void QmiInput(void)
     } else if (pkt.type == QRTR_TYPE_NEW_SERVER && pkt.service == WMS_SERVICE) {
         /* New MT message indicator on; then what is stored already. */
         static const unsigned char report[] = { 0x10, 1, 0, 1 };
-        static const unsigned char list[] = { 0x01, 1, 0, WMS_STORAGE_NV, 0x12, 1, 0, WMS_MODE_GW };
+        /* LIST needs a tag and refuses a message mode with it (2026-12-17): unread received messages (tag 1), then
+         * read ones (tag 0: a read the proxy didn't finish; the modem answers an error when there are none). */
+        static const unsigned char list[] = { 0x01, 1, 0, WMS_STORAGE_NV, 0x11, 1, 0, 1 };
+        static const unsigned char listRead[] = { 0x01, 1, 0, WMS_STORAGE_NV, 0x11, 1, 0, 0 };
         g_wmsNode = pkt.node;
         g_wmsPort = pkt.port;
         g_wmsUp = 1;
@@ -1711,6 +1714,7 @@ static void QmiInput(void)
         Log("sms: WMS at %u:%u", g_wmsNode, g_wmsPort);
         WmsSend(WMS_EVENT_REPORT, report, sizeof(report));
         WmsSend(WMS_LIST_MESSAGES, list, sizeof(list));
+        WmsSend(WMS_LIST_MESSAGES, listRead, sizeof(listRead));
     } else if (pkt.type == QRTR_TYPE_DEL_SERVER && pkt.service == WMS_SERVICE) {
         g_wmsUp = 0;
         g_wmsQueued = g_wmsKnownCount = 0;
