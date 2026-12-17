@@ -13,7 +13,9 @@ Every task sat in the root cpuset and cpu group. HarmonyOS's init.sched.cfg moun
 pre-init, but here those mounts stay in M1's namespace and the groups became plain directories. `common/boot/svc/cgroups.sh`
 (init service asteroids_cgroups, on bootevent.samgr.ready) mounts both hierarchies in both namespaces, replays init.sched.cfg (106 commands, 18
 cpuset groups; background 0-3 is the silver cluster, system-default 0-6 leaves out prime) and restarts
-resource_schedule_service while it still sees boot complete. Checked: apps go to top-app on launch and to background
+resource_schedule_service while it still sees boot complete. Until 2026-12-17 the replay dropped every chown/chmod line, so
+the group files stayed root-only and resource_schedule_service could place no app (only render_service was in a group);
+fixed in cgroups.sh, not yet on the phone ([baseline/2026-12-16-graphics.md](baseline/2026-12-16-graphics.md), task 5/6). Checked: apps go to top-app on launch and to background
 (cores 0-3) ~30 s after going home; render_service in graphic-high. Commands inside HarmonyOS's namespaces need
 `/system/bin` (M1's PATH isn't there).
 
