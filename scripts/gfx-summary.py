@@ -44,7 +44,7 @@ def summary(g):
     stacks = collections.defaultdict(list)
     last_switch = {}
     switches = []
-    for line in open(f"{d}/trace.txt", errors="replace"):
+    for line in (open(f"{d}/trace.txt", errors="replace") if os.path.exists(f"{d}/trace.txt") else []):
         m = EV.match(line)
         if not m:
             continue
@@ -82,7 +82,10 @@ def summary(g):
                 last_switch[cpu] = (t, n, f.group(4))
 
     # Present timestamps (ns, CLOCK_MONOTONIC like the trace clock here).
-    pres = sorted(int(x) / 1e9 for x in re.findall(r"^\s*(\d{10,})\s*$", open(f"{d}/present.txt").read(), re.M))
+    # Present timestamps are CLOCK_MONOTONIC; runs.txt is /proc/uptime (boottime, counts suspend): clock_offset
+    # (written by gfx-trace-phone.sh) is boottime - monotonic. The trace's clock matches monotonic here.
+    off = float(open(f"{d}/clock_offset").read()) if os.path.exists(f"{d}/clock_offset") else 0.0
+    pres = sorted(int(x) / 1e9 + off for x in re.findall(r"^\s*(\d{10,})\s*$", open(f"{d}/present.txt").read(), re.M))
     pres = [p for p in pres if t0 - 0.5 <= p <= t1 + 0.5]
     vp = [b - a for a, b in zip(vbl, vbl[1:]) if b - a < 0.1]
     period = statistics.median(vp) if vp else None
@@ -182,6 +185,9 @@ def summary(g):
               f"| gpu_busy_percentage avg {statistics.mean(int(c[2]) for c in cw):.0f}%")
         for i, name in ((3, "policy0"), (4, "policy4"), (5, "policy7")):
             print(f"  CPU {name} MHz: p50 {pct([int(c[i]) // 1000 for c in cw], .5)} max {max(int(c[i]) // 1000 for c in cw)}")
+        for i, name in ((3, "policy0"), (4, "policy4"), (5, "policy7")):
+            h = collections.Counter(int(c[i]) // 100000 * 100 for c in cw)
+            print(f"  {name} MHz histogram (50 ms samples, %): " + ", ".join(f"{k}:{100 * v // len(cw)}" for k, v in sorted(h.items()) if 100 * v // len(cw)))
     pw = [c for c in cw if len(c) >= 10]
     if pw:
         # System power ~ USB input power minus what goes into the battery (charger losses ignored; relative only).

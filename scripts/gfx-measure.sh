@@ -3,6 +3,7 @@
 # repetitions), takes render_service's own present timestamps ("composer fps") around it, and copies the result to
 # recordings/gfx/<stamp>/<gesture>/. Then scripts/gfx-summary.py on that directory.
 #   scripts/gfx-measure.sh [runs] gesture...      e.g. scripts/gfx-measure.sh 5 page cc folder app
+# GFX_LIGHT=1: leave the raw trace on the phone (slow link): fps, clocks, power and thread CPU only.
 # The phone must be on the home screen, page 1, unlocked. Holds the screen on during the run and restores it after.
 set -e
 cd "$(dirname "$0")/.."
@@ -24,9 +25,18 @@ for g in "$@"; do
     ./port hsh 'hidumper -s RenderService -a "composer fps"' > "/tmp/gfx-fps-$g.txt" 120
     mkdir -p "$OUT/$g"
     mv "/tmp/gfx-fps-$g.txt" "$OUT/$g/present.txt"
+    if [ -n "$GFX_LIGHT" ]; then
+        # Slow link: check the trace on the phone (lock screen, stray app windows), keep only a slice list of
+        # render_service's RenderFrame durations, and leave the raw trace behind.
+        $S sh "cd /data/asteroids/gfx/$g; grep -q 'OnDraw\[SCBScreenLock' trace.txt && echo lock > INVALID;
+               o=\$(grep -o 'OnDraw\[WindowScene_[A-Za-z.]*' trace.txt | sort -u | grep -v -E 'contacts|settings'); [ -n \"\$o\" ] && echo \"\$o\" >> INVALID;
+               rm trace.txt" 120 >/dev/null
+    fi
     $S sh "cd /data/asteroids/gfx/$g && tar -cf /data/asteroids/gfx/$g.tar ." 60 >/dev/null
     $S get /data/asteroids/gfx/$g.tar "$OUT/$g.tar" >/dev/null
     tar -xf "$OUT/$g.tar" -C "$OUT/$g" && rm "$OUT/$g.tar"
+    if [ -f "$OUT/$g/INVALID" ]; then echo "invalid run ($g): $(cat "$OUT/$g/INVALID")" >&2; exit 1; fi
+    [ -f "$OUT/$g/trace.txt" ] || { $S sh "rm -rf /data/asteroids/gfx/$g /data/asteroids/gfx/$g.tar" 10 >/dev/null; continue; }
     # A run on the lock screen (e.g. PIN after a restart) measures the wrong thing: stop.
     if grep -q 'OnDraw\[SCBScreenLock' "$OUT/$g/trace.txt"; then
         echo "lock screen was drawn during $g: unlock the phone and run again" | tee "$OUT/$g/INVALID" >&2; exit 1

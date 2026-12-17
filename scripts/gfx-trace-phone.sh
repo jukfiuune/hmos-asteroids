@@ -38,6 +38,8 @@ snap() {  # $1 = before|after
     threads > $O/threads.$1
     cat /proc/stat | head -9 > $O/procstat.$1
     cut -d' ' -f1 /proc/uptime > $O/uptime.$1
+    # boottime - monotonic (they differ after a suspend): render_service's present timestamps are monotonic.
+    awk -v u=$(cut -d' ' -f1 /proc/uptime) '/now at/ {printf "%.3f\n", u - $3 / 1e9; exit}' /proc/timer_list > $O/clock_offset
 }
 
 one() {
