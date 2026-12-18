@@ -821,11 +821,10 @@ int SubmitDirect(uint32_t layerId, const Layer &layer, int32_t &presentFence)
     presentFence = -1;
     uint64_t timing[6]{MonotonicNs()};
     const auto &b = layer.buffer.value;
-    if (layer.buffer.fence >= 0) {
-        pollfd p{layer.buffer.fence, POLLIN, 0}; int rc;
-        do { rc = poll(&p, 1, 1000); } while (rc < 0 && errno == EINTR);
-        if (rc <= 0 || !(p.revents & POLLIN) || (p.revents & (POLLERR | POLLHUP | POLLNVAL))) return FAIL;
-    }
+    // asteroids: like the client path, the commit doesn't block: the kernel waits for the layer's rendering (its
+    // acquire fence as the plane's input fence) and for the vblank. Polling the fence here and then committing
+    // blocking held render_service's composer thread for the GPU and the flip, 8.3 ms per frame at the median and
+    // 16 ms at p90 (two IPC calls of ~4 ms each), which is the whole 120 Hz frame budget.
     timing[1] = MonotonicNs();
     uint32_t handle = 0, fb = 0;
     if (drmPrimeFDToHandle(drm, b.fd, &handle)) return FAIL;
@@ -848,8 +847,19 @@ int SubmitDirect(uint32_t layerId, const Layer &layer, int32_t &presentFence)
     timing[2] = MonotonicNs();
     uint64_t presentSlot = UINT64_MAX, releaseSlot = UINT64_MAX;
     bool valid = ScanoutProperties(request, fb, layer.crop, &presentSlot, &releaseSlot, true);
+    // SDE waits on its own "input_fence" plane property; IN_FENCE_FD is the generic one.
+    if (layer.buffer.fence >= 0 &&
+        Property(request, plane, DRM_MODE_OBJECT_PLANE, "input_fence", layer.buffer.fence) < 0 &&
+        Property(request, plane, DRM_MODE_OBJECT_PLANE, "IN_FENCE_FD", layer.buffer.fence) < 0) valid = false;
     timing[3] = MonotonicNs();
-    rc = valid ? drmModeAtomicCommit(drm, request, DRM_MODE_ATOMIC_ALLOW_MODESET, nullptr) : FAIL;
+    rc = valid ? drmModeAtomicCommit(drm, request, DRM_MODE_ATOMIC_ALLOW_MODESET | DRM_MODE_ATOMIC_NONBLOCK, nullptr) : FAIL;
+    // The previous frame's commit still pending: queue behind it (counted, in the submit log as busy_total).
+    if (rc && valid && errno == EBUSY) {
+        ++pipelineBusy;
+        for (uint64_t *slot : {&presentSlot, &releaseSlot})
+            if (*slot <= INT_MAX) { close(int(*slot)); *slot = UINT64_MAX; }
+        rc = drmModeAtomicCommit(drm, request, DRM_MODE_ATOMIC_ALLOW_MODESET, nullptr);
+    }
     error = errno;
     timing[4] = MonotonicNs();
     if (!rc) { ++frameAtomicTotal; frameAtomicEnd = timing[4]; }
