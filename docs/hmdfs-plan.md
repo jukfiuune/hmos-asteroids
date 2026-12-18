@@ -420,7 +420,7 @@ self-binds made shared, `appdata/el1/base`). The fix keeps HarmonyOS's own order
   over it again) or no module. Data risk: medium. Writes from many apps to the user's real Docs, with ownership
   decided by our code. Test first on a scratch lower dir with insmod.
 
-### Stage 2 design, for review (not implemented)
+### Stage 2 design (implemented 2026-12-18 as described below, "Stage 2: done"; kept for the reasoning)
 Our own code in the kernel's permission path, so it is written down first.
 
 **S3: per-mount override in sharefs.** Today the open code turns override on for the whole build
@@ -464,6 +464,51 @@ parent, delete refused without `_support_delete`. (b) On the phone: the 660 APK 
 stall, section 4, is fixed); an app without a grant can't read Docs (with DEC) or is noted (without). (c) The file
 manager still lists, creates and deletes in Docs. **Data risk:** writes into the user's real Docs by many apps under
 our ownership rules. Test with a copy first.
+
+### Stage 2: done (2026-12-18, asteroids.img a97ae648)
+
+**DEC ABI** (what dec.ko implements; sources: OpenHarmony `accesscontrol_sandbox_manager`
+`services/sandbox_manager/main/cpp/src/mac/mac_adapter.cpp`, `startup_appspawn` `modules/sandbox/sandbox_dec.{c,h}`;
+`kernel_linux_common_modules/dec/dec_misc.c` only logs, so it is not usable):
+- `/dev/dec`, `ioctl(fd, _IOWR('s', nr, struct dec_policy_info))`, the struct 0x2e0 bytes on arm64: u64 tokenId, u64
+  timestamp, 8 x {char *path; u32 pathLen; u32 mode; bool result}, u32 pathNum, s32 userId, u64 reserved[64], bool
+  persist. Per-path `result` is written back; sandbox_manager treats 0 as failure.
+- Modes: READ 1, WRITE 2, CREATE 4, DELETE 8, RENAME 16, DENY_READ 32, DENY_WRITE 64; deny rules also carry
+  DENY_RENAME 0x80, DENY_REMOVE 0x100, DENY_INHERIT 0x200.
+- Commands seen in the donor's binaries (request constants in `libsandbox_manager_service.z.so` and
+  `libappspawn_sandbox.z.so`, all 0xc2e073nn except one): 1 SET, 2 UNSET, 3 QUERY, 4 CHECK, 5 DESTROY (token +
+  timestamp), 7 DEL_BY_USER, 9 DENY, 10 DEL_DENY (sandbox_manager); 1, 8 SET_PREFIX, 12 (ignore-case dirs) (appspawn).
+  Not in the open code: 12 (accepted, not enforced) and sandbox_manager's 0x8010730d = `_IOR('s', 13, 16 bytes)`
+  (refused; seen once per boot). appspawn on the phone also sends 6 (CONSTRAINT, open code; refused).
+- Token ids: appspawn passes the full token (attribute bits such as system-app in the high half, as `current->token`
+  holds it), sandbox_manager the 32-bit AccessTokenID UPMS grants to. dec.ko keys rules by the low 32 bits.
+- "Mac not enable, default success": sandbox_manager found no `/dev/dec` when it started, and every policy call is a
+  no-op returning success. With the node present but not openable it fails instead, so the node must exist and
+  belong to sandbox_manager (uid 3076) before sandbox_manager starts: prep.d/40-data.sh makes it (mknod) and
+  ueventd-asteroids.config keeps the owner.
+
+**What appspawn and sandbox_manager put there** (`/sys/module/dec/parameters/rules`, root only): appspawn gives each
+app read/write on its own `/storage/Users/currentUser/Download/<bundle>` and the permission dec-paths
+(READ_WRITE_DOWNLOAD_DIRECTORY: Download, and so on); sandbox_manager's `file_deny_policy.json` puts no-rename/no-remove
+rules on the top Docs directories; UPMS grants arrive as SET for the grantee's token and are destroyed when it exits.
+
+**Enforcement**: sharefs patch 0003 on override mounts only (storage_daemon's `currentUser/other`, bound onto
+`sharefs/docs/currentUser`, every ordinary app's `/storage/Users`): owner, group and root by the lower mode; other
+callers' directory traversal by the mode; any read or write by other callers needs `dec_check(token,
+"/storage/Users/currentUser/<path>", mask)`. booted.sh no longer binds ext4 over that view.
+
+**Tests, hands-free** (inputs injected with `uinput`, apps started with `aa`, both under a borrowed native token through
+a scratch helper that sets `/dev/access_token_id`, not part of the image):
+- Default deny: as Notepad (its uid, groups and token, in its mount namespace) reading
+  `/storage/Users/currentUser/Download/F-Droid-660.apk` and the 0644 `F-Droid.apk`, and listing Download: all
+  "Permission denied" (before, the 0644 file and the listing were readable).
+- DroiTong APK: Files, My phone, Download, F-Droid-660.apk: UPMS SetPolicy for DroiTong's token, sandbox_manager
+  `SetPolicyToMac`, DroiTong `transformFile -> pre open file`, `transferApk ret:0`, the Android installer shows F-Droid
+  ("No threats found"; cancelled, not installed), the grant destroyed when DroiTong exits.
+- Notepad text: a 0660 `share-test.txt` shared from Files to Notepad: read through the grant, copied into Notepad's
+  distributedfiles (step 1), saved as an "Attachment note".
+- Not covered: creates, deletes and renames through the view (the module is built without SHAREFS_SUPPORT_WRITE);
+  grants outside Docs (`/storage/External`, `/mnt/data/fuse`, ...); appspawn's prefix and ignore-case rules.
 
 ### Stage 3: hmdfs local mode
 - Kernel: hmdfs.ko with H1-H7 and `-DCONFIG_HMDFS_FS_PERMISSION`; no ENCRYPTION (no peers).

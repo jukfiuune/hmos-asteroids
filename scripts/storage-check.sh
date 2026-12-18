@@ -65,6 +65,9 @@ for p in sharefs nosharefs; do
             nosharefs:1) ok "Docs at $p: storage_daemon'"'"'s bind";;
             sharefs:2) f=$(grep " $U " $MI | head -1 | sed "s/.* - \([^ ]*\) .*/\1/")
                 ok "Docs at $p: booted.sh'"'"'s bind over storage_daemon'"'"'s $f mount (same Docs; sharefs has no override, gaps.md A7)";;
+            sharefs:1) f=$(grep " $U " $MI | head -1 | sed "s/.* - \([^ ]*\) .*/\1/")
+                [ "$f" = sharefs ] && ok "Docs at $p: storage_daemon'"'"'s sharefs view (apps other than owner and group by DEC grant, gaps.md A7)" ||
+                    ok "Docs at $p: one $f mount (booted.sh made the path: storage_daemon made none)";;
             *:1) ok "Docs at $p: one bind (booted.sh made the path: storage_daemon made none)";;
             *) bad "Docs at $p: $n mounts stacked";;
         esac

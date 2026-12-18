@@ -142,6 +142,13 @@ Notepad copied the photo in, then found it "not exist" and dropped the note. Tes
 photo shared from Gallery to Notepad was saved as an "Image note"; on reopening, Notepad decoded the image from its
 distributedfiles. The test note is still in Notepad.
 
+**A7, the DEC stand-in (2026-12-18, asteroids.img a97ae648):** dec.ko keeps the per-app grants sandbox_manager and
+appspawn push into `/dev/dec`, and storage_daemon's sharefs view of Docs (now uncovered: booted.sh no longer binds over it) lets
+apps other than the owner and group in only through them, as on the donor ([hmdfs-plan.md](hmdfs-plan.md), "Stage 2:
+done"). The 660 APK now opens in DroiTong (the Android installer comes up), and a 0660 text shared to Notepad is
+saved as an attachment note. Apps without a grant no longer read Docs by mode, the 0644 files included: that is the
+donor's behaviour. Files (`nosharefs`, FILE_ACCESS_MANAGER) is unaffected. `/data/asteroids/no-dec` keeps dec.ko out.
+
 ## Backups
 
 - This phone's unique partitions (EFS, and what is still to be taken): [flashing.md](flashing.md), "Before you start".
