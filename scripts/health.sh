@@ -12,6 +12,7 @@
 #   - thermal: zones, HDI, policy active, actuators linked and writable, mismatches, the shutdown test switch, last action
 #   - the keyboard: Celia running, its HAP (donor or bound copy), enabled languages and their dictionaries, IME crash logs
 #   - display: the composer's scanout route, queued commits and direct-scanout failures (hilog)
+#   - the GPU shader cache: Turnip's pipeline disk cache set for render_service and filled
 # Each line starts with ok or a "!" for something to look at.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -151,4 +152,12 @@ case "$l" in
     route=DIRECT*direct_failures=0) echo "ok  display: $l" ;;
     "") echo "    display: no composer submit line in hilog yet (no frames since the log rotated?)" ;;
     *) echo "!   display: $l (docs/display.md)" ;;
+esac
+# Turnip's pipeline disk cache (render_service_launcher sets MESA_SHADER_CACHE_DIR): render_service runs with it and
+# the cache holds files (empty only before the first frames after a fresh install).
+l=$(python3 scripts/m0net.py sh 'p=$(pidof render_service); c=/hmos-root/data/service/el0/render_service/mesa_cache
+    tr "\0" "\n" < /proc/$p/environ | grep -q "^MESA_SHADER_CACHE_DIR=" && echo "set $(find $c -type f 2>/dev/null | wc -l) files $(du -sk $c 2>/dev/null | cut -f1) KB"' 20)
+case "$l" in
+    "set 0 files"*|"") echo "!   GPU shader cache: ${l:-MESA_SHADER_CACHE_DIR not set for render_service} (render_service_launcher)" ;;
+    *) echo "ok  GPU shader cache: $l" ;;
 esac
