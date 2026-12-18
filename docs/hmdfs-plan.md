@@ -523,6 +523,20 @@ a scratch helper that sets `/dev/access_token_id`, not part of the image):
   group (file_manager) may not reach them. The rollback needs a recorded `chown` pass (a script in the repo) over
   `hmdfs/account/files`, or test (a) on a copy only until (b) is settled.
 
+**Copy test (2026-12-18; hmdfs.ko from `common/kernel/hmdfs/build-hmdfs.sh`, loaded by hand, not in any image):** on a
+fresh copy of user 100's account tree under /data/local/tmp (the real tree untouched; the real trees were also saved
+to /data/asteroids/backup first, `scripts/phone-tools/docs-backup.sh`, restore proven on a scratch tree):
+- The donor's exact mount data (`...,merge,no_delete_name=.remote_share`) is refused (EINVAL): **H7 is required**
+  before storage_daemon can mount hmdfs.
+- Without `no_delete_name` it mounts (`insensitive,merge_enable`). `device_view/local` shows the real files with their
+  owners and modes; `merge_view/data/<bundle>` takes each folder's owner from `/config/hmdfs/<bundle>/appid` (20000000
+  without it, as sharefs before stage 1: BMS writes both trees at boot, so hmdfs.ko must load before BMS, in prep.d).
+- With Notepad's appid there, Notepad's uid writes and reads through `merge_view/data/com.huawei.hmos.notepad`. The
+  lower file is owned by the app (20020068:1009, 0640) with an `user.hmdfs.perm` xattr. That new file was the only
+  change on the copy: listing and reading re-owned nothing and set no xattr on existing files.
+- Stopped there (the user's go is needed for the real tree): next are H7, loading hmdfs.ko in prep.d, the property back
+  to true, and dropping prep.d/42-hmdfs-local.sh (A6).
+
 ### Not planned
 Cross-device hmdfs (sockets, TLS, `/sys/fs/hmdfs` cmd protocol, FORBID_OPEN), the cloud view (Huawei account,
 cloudfiledaemon's FUSE), sharefs `sniffer`, FBEX encryption.
