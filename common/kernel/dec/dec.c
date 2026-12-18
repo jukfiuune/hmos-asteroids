@@ -69,6 +69,12 @@ struct dec_rule {
 	char path[];
 };
 
+/*
+ * Rules are keyed by the AccessTokenID, the low 32 bits: appspawn passes the full token (attribute flags such as
+ * system-app in the high half, as current->token holds it), sandbox_manager the 32-bit id UPMS names the grantee by.
+ */
+#define DEC_TOKEN(t) ((u64)(u32)(t))
+
 static DEFINE_HASHTABLE(dec_rules, 8);
 static DEFINE_RWLOCK(dec_lock);
 static unsigned int dec_nrules;
@@ -89,6 +95,7 @@ int dec_check(u64 token, const char *path, int mask)
 	size_t tlen = strlen(path);
 	u32 want = 0, have = 0, denied = 0;
 
+	token = DEC_TOKEN(token);
 	if (mask & MAY_READ)
 		want |= DEC_READ;
 	if (mask & (MAY_WRITE | MAY_APPEND))
@@ -137,6 +144,7 @@ static bool dec_add(u64 token, const struct dec_policy_info *info, const char *p
 	struct dec_rule *r;
 	size_t len = strlen(path);
 
+	token = DEC_TOKEN(token);
 	write_lock(&dec_lock);
 	hash_for_each_possible(dec_rules, r, node, token) {
 		if (r->token == token && r->deny == deny && r->len == len && !memcmp(r->path, path, len)) {
@@ -179,6 +187,7 @@ static unsigned int dec_del(u64 token, bool all_tokens, const char *path, bool d
 	size_t len = path ? strlen(path) : 0;
 	HLIST_HEAD(gone);
 
+	token = DEC_TOKEN(token);
 	write_lock(&dec_lock);
 	hash_for_each_safe(dec_rules, bkt, tmp, r, node) {
 		if (!all_tokens && r->token != token)
@@ -208,6 +217,7 @@ static bool dec_has(u64 token, const char *path, u32 mode, bool exact)
 	size_t len = strlen(path);
 	u32 have = 0;
 
+	token = DEC_TOKEN(token);
 	read_lock(&dec_lock);
 	hash_for_each_possible(dec_rules, r, node, token) {
 		if (r->token != token || r->deny)
