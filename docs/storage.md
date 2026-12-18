@@ -133,6 +133,15 @@ What is behind each failure:
 
 `scripts/storage-check.sh` reports the two gaps as "!" lines until they are fixed.
 
+**A6, interim fix (2026-12-18, asteroids.img c54b8aaa):** `prep.d/42-hmdfs-local.sh` binds the local hmdfs tree at
+`/mnt/hmdfs/<user>/account/merge_view` and `account/device_view/local`, and the `non_account` tree at its merge view.
+Both binds are needed: appspawn makes `el2/distributedfiles` from `merge_view/data/<bundle>`, and file_api's LOCAL
+`access()` on a distributedfiles path checks `device_view/local/data/<bundle>/...` instead. With merge_view alone,
+Notepad copied the photo in, then found it "not exist" and dropped the note. Tested hands-free: input injected with
+`uinput` and apps started with `aa`, both under a borrowed native token (a scratch helper, not in the image). The
+photo shared from Gallery to Notepad was saved as an "Image note"; on reopening, Notepad decoded the image from its
+distributedfiles. The test note is still in Notepad.
+
 ## Backups
 
 - This phone's unique partitions (EFS, and what is still to be taken): [flashing.md](flashing.md), "Before you start".
