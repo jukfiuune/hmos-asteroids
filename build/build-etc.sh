@@ -21,7 +21,10 @@ cp $X/sys_prod/etc/oobe/hwupgrade_extend_pages.json $O/oobe/
 cp $COMMON/init/oobe_page.json $O/oobe/
 # The phone's name and model per variant; NearLink off (no such radio); the refresh-rate choice in Settings; no HDR
 # photos (Gallery decodes them into 10-bit buffers our allocator and Turnip don't have). Brand and manufacturer stay
-# HUAWEI, which Huawei's services check. prep.sh binds the one for the running variant.
+# HUAWEI, which Huawei's services check. prep.sh binds the one for the running variant. The volume bar next to this
+# phone's volume keys (left edge, lower than the donor's: device.conf VOLUME_KEY_*).
+grep -q '^const.systemui.volume_key_top_padding=' $X/sys_prod/etc/param/hw_defaults.para ||
+    { echo "build-etc: the donor's hw_defaults.para has no volume_key_top_padding" >&2; exit 1; }
 for v in BASE PRO; do
     eval "name=\$NAME_$v model=\$MODEL_$v"
     { sed -e 's/^const.nearlink.enable=true$/const.nearlink.enable=false/; /^const.settings.refresh_rate_seenable=/d' \
@@ -29,7 +32,10 @@ for v in BASE PRO; do
           -e 's/^const.display.support_aihdr_picture=true$/const.display.support_aihdr_picture=false/' \
           -e 's/^const.display.aihdr_picture_default_enable=true$/const.display.aihdr_picture_default_enable=false/' \
           -e "s/^const.product.name=.*/const.product.name=$name/; /^const.product.model=/d" \
+          -e "s/^const.systemui.volume_key_top_padding=.*/const.systemui.volume_key_top_padding=$VOLUME_KEY_TOP_PADDING/" \
+          -e '/^const.systemui.volume_key_direction=/d' \
           $X/sys_prod/etc/param/hw_defaults.para
+      echo const.systemui.volume_key_direction=$VOLUME_KEY_DIRECTION
       echo const.settings.refresh_rate_seenable=true
       echo const.product.model=$model; } > $O/hw_defaults-$model.para
 done

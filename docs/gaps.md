@@ -19,7 +19,7 @@ configuration; not debt). Paths: `OK66` = `~/harmony-build/ref/ohos-kernel-6.6` 
 "absent" = not on this machine (would be downloaded from gitee openharmony; not downloaded).
 
 Counts (rows below): PROPER 30 (plus 9 rows retired by those), KEEP 43, REMOVE 17, DECIDE 13, CONFIG 19 = 131.
-Since the audit: F1, A1 and A6 DONE (2026-12-18), A7 added (KEEP), A8 added (DECIDE), A2 now a REMOVE candidate.
+Since the audit: F1, A1 and A6 DONE (2026-12-18), A7 added (KEEP), A8 added (DECIDE), A2 now a REMOVE candidate, R3a added (CONFIG).
 
 ## Measured on the phone today, worth knowing first
 
@@ -253,6 +253,7 @@ Since the audit: F1, A1 and A6 DONE (2026-12-18), A7 added (KEEP), A8 added (DEC
 | R1 | SocPerf tables remapped to this SoC, vendor file emptied, executor plugin on (`device/asteroids/power/patch-socperf.py`, `power.sh:19-25`) | CONFIG (hard-coded freq tables; read them from the device) |
 | R2 | `display_manager_config.xml`, CameraProfiles.json, ueventd additions, WCNSS ini, firmware in vendor_boot | CONFIG |
 | R3 | hw_defaults per variant (name/model; brand stays HUAWEI), baselayer preload path, chip name | CONFIG |
+| R3a | Volume bar at this phone's keys (2026-12-18): our hw_defaults.para (`build-etc.sh`, values in `device/asteroids/device.conf` VOLUME_KEY_*) sets `const.systemui.volume_key_direction=0:left,1:left` (unset on the donor = right) and `const.systemui.volume_key_top_padding` 134 → 293 vp, which SceneBoard's volumepanelcomponent reads at start: the bar comes out of the left edge between volume up and down. Build stops if the donor file lacks the padding line; `health.sh` "volume bar" line compares the live params with the bound file. Landscape: SceneBoard ignores the direction when rotated | CONFIG |
 | R4 | Setup wizard without wlan/activation/account pages (`common/init/oobe_page.json`) | CONFIG (the `wlan` page could come back: Wi-Fi works) |
 | R5 | Boot animation pictures only, no video (`build-etc.sh:54-60`) | CONFIG |
 | R6 | Trust store with our root, dev signing profiles granting all ACLs (`common/signing/*`) | CONFIG for dev; see S |

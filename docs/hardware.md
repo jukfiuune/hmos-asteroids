@@ -46,7 +46,11 @@ Measured on the phone with stock Android on 2026-11-11; the inventory below was 
 
 - ramoops 4 MiB at 0x81f20000; ABL log at 0x81ce4000; Gunyah virtual watchdog (11 s bark, never unload).
 - Touch: IRQ GPIO 19, reset GPIO 20; firmware in the controller's flash.
-- Keys: Power and Vol- on the PMK8550 PON, Vol+ on PMXR2230 GPIO 6, the Essential key on TLMM GPIO 71.
+- Keys: Power and Vol- on the PMK8550 PON, Vol+ on PMXR2230 GPIO 6, the Essential key on TLMM GPIO 71. Volume up and
+  down are separate buttons on the LEFT edge at 34.6-41.9 % and 43.7-51.1 % of the body height from the top; power
+  (38.3-47.4 %) and the Essential key (54-60 %) on the right. Measured on the hardware-layout drawings of Nothing's user
+  guides (Phone (3a), Czech, and Phone (3a) Pro, English: same positions; ~1 mm uncertain). On the display (387 ppi, top
+  bezel ~3.3 mm assumed): volume keys at rows ~813-1224 of 2392, the gap between them at ~1017.
 - Panel camera hole: a 43 px square at (519, 47) from the device tree's cutout path.
 - The bootloader picks NullDebris's asteroids-base or asteroids-pro overlay (same board ID, OEM ID 1 or 2).
 

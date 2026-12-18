@@ -68,6 +68,12 @@ if [ -f $BL ]; then
 else
     bad "no $BL (image older than the boot-events check)"
 fi
+# The volume bar side and height (device.conf VOLUME_KEY_*, in our hw_defaults.para): the live parameters equal the
+# bound file (a const parameter set earlier, or the donor file bound back, would leave the bar on the right).
+vd=$(bp const.systemui.volume_key_direction); vt=$(bp const.systemui.volume_key_top_padding)
+fd=$(sed -n "s/^const.systemui.volume_key_direction=//p" /hmos-root/sys_prod/etc/param/hw_defaults.para | tr -d " ")
+case $vd in *left*) [ "$vd" = "$fd" ] && [ "$vt" != 134 ] && ok "volume bar: $vd, top $vt vp" ||
+    bad "volume bar: params $vd/$vt, file $fd";; *) bad "volume bar on the donor side (direction \"$vd\", top $vt)";; esac
 # Service exits and crashes since boot, as svc/service-watch.sh logged them (restarts by service, crashes by
 # process and signal).
 r=$(grep "service-watch: service .* restarted (pid" $T/asteroids-boot.log | awk "{print \$4}" | sort | uniq -c | tr -s " \n" " ")
