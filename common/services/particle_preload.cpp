@@ -149,6 +149,12 @@ struct Api {
     int (*canvasWidth)(const void*);
     int (*canvasHeight)(const void*);
     void (*matrixDtor)(void*);
+    std::shared_ptr<void> (*canvasGpuContext)(void*);
+    std::shared_ptr<void> (*surfaceMakeRenderTarget)(void*, bool, const ImageInfoRaw&);
+    std::shared_ptr<void> (*surfaceCanvas)(void*);
+    std::shared_ptr<void> (*surfaceSnapshot)(const void*);
+    void (*canvasClear)(void*, uint32_t);
+    void (*canvasDrawImageRect)(void*, const void*, const float (&)[4], const SamplingRaw&);
     float (*matrixGet)(const void*, int);
 };
 Api g;
@@ -207,6 +213,14 @@ void Init()
     Sym(g.canvasTotalMatrix, D, "_ZNK4OHOS5Rosen7Drawing10CoreCanvas14GetTotalMatrixEv", miss);
     Sym(g.canvasWidth, D, "_ZNK4OHOS5Rosen7Drawing10CoreCanvas8GetWidthEv", miss);
     Sym(g.canvasHeight, D, "_ZNK4OHOS5Rosen7Drawing10CoreCanvas9GetHeightEv", miss);
+    Sym(g.canvasGpuContext, D, "_ZN4OHOS5Rosen7Drawing10CoreCanvas13GetGPUContextEv", miss);
+    Sym(g.surfaceMakeRenderTarget, D, "_ZN4OHOS5Rosen7Drawing7Surface16MakeRenderTargetEPNS1_10GPUContextEbRKNS1_9Im"
+        "ageInfoE", miss);
+    Sym(g.surfaceCanvas, D, "_ZN4OHOS5Rosen7Drawing7Surface9GetCanvasEv", miss);
+    Sym(g.surfaceSnapshot, D, "_ZNK4OHOS5Rosen7Drawing7Surface16GetImageSnapshotEv", miss);
+    Sym(g.canvasClear, D, "_ZN4OHOS5Rosen7Drawing10CoreCanvas5ClearEj", miss);
+    Sym(g.canvasDrawImageRect, D, "_ZN4OHOS5Rosen7Drawing10CoreCanvas13DrawImageRectERKNS1_5ImageERKNS1_5RectFERKNS1_"
+        "15SamplingOptionsE", miss);
     Sym(g.matrixDtor, D, "_ZN4OHOS5Rosen7Drawing6MatrixD1Ev", miss);
     Sym(g.matrixGet, D, "_ZNK4OHOS5Rosen7Drawing6Matrix3GetEi", miss);
     if (!miss.empty()) {
@@ -360,10 +374,14 @@ struct EffectState {
     // stats
     unsigned frames = 0, spawned = 0, maskReads = 0;
     double msRead = 0, msSim = 0, msDraw = 0;
+    std::shared_ptr<void> maskSurface;  // Drawing::Surface, a quarter of the mask's size, on render_service's GPU
+    int maskSrcW = 0, maskSrcH = 0, maskW = 0, maskH = 0;
+    bool maskPrimed = false;
     ~EffectState()
     {
-        LOGP("effect done: %u particles, %u spawned, %u frames, %u mask reads; ms per frame: read %.2f sim %.2f "
-             "draw %.2f\n", (unsigned)ps.size(), spawned, frames, maskReads, frames ? msRead / frames : 0,
+        LOGP("effect done: %u particles, %u spawned, %u frames, %u mask reads (%dx%d read as %dx%d); ms per frame: "
+             "read %.2f sim %.2f draw %.2f\n", (unsigned)ps.size(), spawned, frames, maskReads, maskSrcW, maskSrcH,
+             mask.w, mask.h, frames ? msRead / frames : 0,
              frames ? msSim / frames : 0, frames ? msDraw / frames : 0);
     }
 };
@@ -635,6 +653,62 @@ void Draw(void* canvas, EffectState& s)
     g.bitmapDtor(&bm);
 }
 
+// The ablation mask, drawn into a quarter-size render target on the GPU and read back from there one frame later.
+// A synchronous full-size read cost ~5 ms per frame on render_service's thread, mostly waiting for the GPU; reading
+// last frame's copy finds it already rendered. The cost: spawning sees the mask one frame late (the first frame reads
+// synchronously), and the program samples it bilinearly at normalised uv from a 1/4-size copy, so the spawn front
+// moves by at most ~2 source pixels.
+bool MaskSurface(void* canvas, EffectState& s, const Image* img)
+{
+    int w0 = g.imageWidth(img), h0 = g.imageHeight(img);
+    if (w0 <= 0 || h0 <= 0) return false;
+    if (s.maskSurface && s.maskSrcW == w0 && s.maskSrcH == h0) return true;
+    int w = std::max(1, (w0 + 3) / 4), h = std::max(1, (h0 + 3) / 4);
+    std::shared_ptr<void> ctx = g.canvasGpuContext(canvas);
+    ImageInfoRaw info{w, h, kRGBA8888, kPremul, nullptr, nullptr};
+    s.maskSurface = ctx ? g.surfaceMakeRenderTarget(ctx.get(), true, info) : nullptr;
+    s.maskSrcW = w0;
+    s.maskSrcH = h0;
+    s.maskPrimed = false;
+    s.maskW = w;
+    s.maskH = h;
+    return s.maskSurface != nullptr;
+}
+
+bool DrawMask(EffectState& s, const Image* img)
+{
+    std::shared_ptr<void> c = g.surfaceCanvas(s.maskSurface.get());
+    if (!c) return false;
+    SamplingRaw linear{false, 0, 0, kFilterLinear, 0};
+    float dst[4] = {0, 0, (float)s.maskW, (float)s.maskH};
+    g.canvasClear(c.get(), 0);
+    g.canvasDrawImageRect(c.get(), img, dst, linear);
+    return true;
+}
+
+bool ReadMaskSurface(EffectState& s)
+{
+    std::shared_ptr<void> snap = g.surfaceSnapshot(s.maskSurface.get());
+    return snap && ReadImage((const Image*)snap.get(), s.mask);
+}
+
+bool ReadMask(void* canvas, EffectState& s, const Image* img)
+{
+    if (!MaskSurface(canvas, s, img)) {
+        RateLimitedLog("mask render target failed: mask read at full size, synchronously", "");
+        return ReadImage(img, s.mask);
+    }
+    bool ok = true;
+    if (s.maskPrimed) {
+        ok = ReadMaskSurface(s);  // last frame's mask, rendered by now
+        if (!DrawMask(s, img)) s.maskPrimed = false;
+    } else {
+        ok = DrawMask(s, img) && ReadMaskSurface(s);  // first frame: wait for it
+        s.maskPrimed = ok;
+    }
+    return ok;
+}
+
 } // namespace
 
 // ---- interposed wrappers ----------------------------------------------------------------------------------------------
@@ -781,7 +855,7 @@ void CoreCanvas::DrawParticle(std::shared_ptr<ParticleEffect> effect)
     if (st->mask.pending) {
         // Only while particles wait to spawn: after that the program never samples the mask again.
         if (NeedsMask(*st)) {
-            if (ReadImage(st->mask.pending.get(), st->mask)) st->maskReads++;
+            if (ReadMask(this, *st, st->mask.pending.get())) st->maskReads++;
             else RateLimitedLog("ReadPixels failed for ablationMaskTexture", "");
         }
         st->mask.pending.reset();
