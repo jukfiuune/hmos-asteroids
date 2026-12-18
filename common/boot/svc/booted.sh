@@ -56,6 +56,9 @@ chmod 666 $VIDEO_NODES
         else how="storage_daemon made no mount in $((i * 2)) s; path made here"; fi
         if [ ! -d $DOCS ]; then log "user docs: $DOCS missing after $((i * 2)) s; $U not mounted"
         elif grep -q " ${DOCS#/data} $U " /proc/1/mountinfo; then log "user docs at $U: already mounted by storage_daemon"  # mountinfo's root is /data's fs
+        # storage_daemon's sharefs view of Docs (override mount, our sharefs patch 0003): apps' access decided there by
+        # owner, group and DEC grants. Binding ext4 over it would hide that (before stage 2 it was bound over).
+        elif grep " $U " /proc/1/mountinfo | grep -q " - sharefs "; then log "user docs at $U: storage_daemon's sharefs view (DEC grants apply)"
         elif ! mkpath $U; then log "user docs: mkdir $U failed ($how)"
         elif mount --bind $DOCS $U; then log "user docs mounted at $U ($how)"
         else log "user docs mount at $U failed ($how)"; fi

@@ -26,6 +26,17 @@ mkdir -p $R/storage/media && chmod 0711 $R/storage/media
 # files shared to that app). Loaded before HarmonyOS starts, so BMS finds /config/sharefs when it writes each bundle's
 # id there (every boot, BundleDataMgr::RestoreUidAndGid); without the ids every bundle directory shows as uid
 # <user>*200000. /data/asteroids/no-sharefs turns it off.
+# dec.ko: the /dev/dec stand-in (docs/hmdfs-plan.md, stage 2). sandbox_manager (uid sandbox_manager) and appspawn (root)
+# push per-app path grants into it; sharefs's Docs view (storage_daemon's override mount) lets other apps in only
+# through them. Without the node they log "Mac not enable, default success" and grants change nothing (gaps.md A7).
+# Loaded before sharefs, which looks it up per access. /data/asteroids/no-dec keeps it out (Docs then read-only by mode
+# for other apps).
+if [ -e /data/asteroids/no-dec ]; then log "storage: dec off (/data/asteroids/no-dec)"
+elif grep -q '^dec ' /proc/modules || insmod $A/modules/dec.ko 2>/tmp/dec-insmod.err; then
+    i=0; while [ ! -c /dev/dec ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+    if [ -c /dev/dec ] && chown 3076:3076 /dev/dec && chmod 0660 /dev/dec; then log "storage: dec loaded, /dev/dec for sandbox_manager"
+    else log "storage: dec loaded but /dev/dec not usable ($(ls -l /dev/dec 2>&1))"; fi
+else log "storage: dec not loaded ($(cat /tmp/dec-insmod.err)); Docs grants change nothing"; fi
 if [ -e /data/asteroids/no-sharefs ]; then log "storage: sharefs off (/data/asteroids/no-sharefs); /mnt/share stays a plain directory"
 elif grep -q '^sharefs ' /proc/modules; then log "storage: sharefs already loaded"
 elif insmod $A/modules/sharefs.ko 2>/tmp/sharefs-insmod.err; then log "storage: sharefs loaded"

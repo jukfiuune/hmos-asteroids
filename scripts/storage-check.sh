@@ -48,7 +48,7 @@ grep -q " /config .* - configfs " /proc/$(pidof foundation | cut -d" " -f1)/moun
     bad "foundation sees no configfs at /config (BMS cannot write bundle ids)"
 [ -d $I/mnt/hmdfs/100/account/merge_view/data ] && ok "app el2/distributedfiles backed: merge_view is the local hmdfs tree (prep.d/42-hmdfs-local.sh, interim, gaps.md A6)" ||
     bad "app el2/distributedfiles is an empty root dir (no hmdfs merge_view): apps cannot save there, the Notepad share-in saves nothing (gaps.md A6)"
-[ -e $I/dev/dec ] && ok "/dev/dec present (Docs URI grants enforced)" ||
+[ -c $I/dev/dec ] && ok "/dev/dec: dec.ko (stand-in, gaps.md A7) owner $(stat -c %u $I/dev/dec); ioctls by command: $(cat /sys/module/dec/parameters/stats 2>/dev/null)" ||
     bad "no /dev/dec: a Docs URI grant gives no access, the app reads Docs by file mode only; 0660 files fail (DroiTong APK, Notepad: EACCES) (gaps.md A7)"
 for p in sharefs nosharefs; do
     U=/mnt/user/100/$p/docs/currentUser

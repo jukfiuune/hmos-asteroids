@@ -3,14 +3,17 @@
 # Huawei's log devices, which the anco container needs (kernel/hwlog/hwlog.c). In the partition, /asteroids/modules:
 # kstate.ko again (prep.d/15-kstate.sh loads it in place of vendor_boot's when they differ, so a kstate change ships with
 # this partition), and sharefs.ko (OpenHarmony's fs/sharefs, kernel/sharefs/build-sharefs.sh), loaded by prep.d/40-data.sh before the
-# handoff so storage_daemon can mount /mnt/share/<user> (docs/hmdfs-plan.md, stage 1).
-SRC="common/power/kstate.c common/power/Kbuild common/power/build-kstate.sh common/kernel/hwlog common/kernel/sharefs
+# handoff so storage_daemon can mount /mnt/share/<user> (docs/hmdfs-plan.md, stage 1), and dec.ko (kernel/dec), the /dev/dec stand-in
+# sharefs's Docs view asks for per-app grants (stage 2), loaded just before it.
+SRC="common/power/kstate.c common/power/Kbuild common/power/build-kstate.sh common/kernel/hwlog common/kernel/sharefs common/kernel/dec
      build/kernel-env.sh"
 EXT="$HB/src/out/kernel/Module.symvers $HB/src/out/kernel/include/config/kernel.release $HB/ref/ohos-kernel-6.6/fs/sharefs"
 build() {
     bash $COMMON/power/build-kstate.sh >/dev/null
     bash $COMMON/kernel/hwlog/build-hwlog.sh >/dev/null
     bash $COMMON/kernel/sharefs/build-sharefs.sh >/dev/null
+    bash $COMMON/kernel/dec/build-dec.sh >/dev/null
     install -D -m 644 $WORK/out-kernel/sharefs.ko $R/modules/sharefs.ko
+    install -D -m 644 $WORK/out-kernel/dec.ko $R/modules/dec.ko
     install -D -m 644 $WORK/out-power/kstate.ko $R/modules/kstate.ko
 }

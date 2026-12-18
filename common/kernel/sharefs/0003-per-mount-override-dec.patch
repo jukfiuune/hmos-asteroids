@@ -1,0 +1,107 @@
+sharefs override mounts (storage_daemon's Docs view, data "override" or "override_support_delete"): the lower inodes' owner and
+mode, no level model; callers other than owner, group and root get read/write only through a DEC grant
+(common/kernel/dec, dec_check by the caller's access token on "/storage/Users/currentUser/<path>"), directory traversal by
+the mode. Without dec.ko loaded: the mode, read-only for others. Huawei's override build returns 0 from permission()
+and leaves DEC as the only gate. docs/hmdfs-plan.md, stage 2.
+
+diff -ru a/fs/sharefs/inode.c b/fs/sharefs/inode.c
+--- a/fs/sharefs/inode.c	2026-12-18 01:57:18.136495863 +0200
++++ b/fs/sharefs/inode.c	2026-12-18 01:57:53.087208305 +0200
+@@ -55,11 +55,62 @@
+ 	return err;
+ }
+ 
++/* dec.ko's check; taken per call with symbol_get so sharefs loads and works without it. */
++extern int dec_check(u64 token, const char *path, int mask);
++
++/* The path apps see the override mount at, which is what DEC grants name (UPMS's SetPolicy, appspawn's dec-paths). */
++#define SHAREFS_DOCS_PREFIX "/storage/Users/currentUser"
++
++int sharefs_override_permission(struct inode *inode, int mask)
++{
++	int (*check)(u64, const char *, int);
++	struct dentry *dentry;
++	char *buf, *rel;
++	int err;
++
++	/* owner, group and root: the lower file's mode, as on the real file system */
++	if (uid_eq(current_fsuid(), inode->i_uid) || in_group_p(inode->i_gid) || capable_wrt_inode_uidgid(
++	    &nop_mnt_idmap, inode, CAP_DAC_OVERRIDE))
++		return generic_permission(&nop_mnt_idmap, inode, mask);
++	/* others: traversal by the mode (Docs' directories are --x for others) */
++	if (S_ISDIR(inode->i_mode) && !(mask & (MAY_READ | MAY_WRITE)))
++		return generic_permission(&nop_mnt_idmap, inode, mask);
++	if (mask & MAY_NOT_BLOCK)
++		return -ECHILD;
++	check = symbol_get(dec_check);
++	if (!check) {
++		/* no DEC: the mode for reading, no writes by others (gaps.md A7, read-only interim) */
++		if (mask & (MAY_WRITE | MAY_APPEND))
++			return -EACCES;
++		return generic_permission(&nop_mnt_idmap, inode, mask);
++	}
++	err = -EACCES;
++	dentry = d_find_alias(inode);
++	buf = kmalloc(PATH_MAX, GFP_KERNEL);
++	if (dentry && buf) {
++		rel = dentry_path_raw(dentry, buf + sizeof(SHAREFS_DOCS_PREFIX) - 1,
++				      PATH_MAX - sizeof(SHAREFS_DOCS_PREFIX) + 1);
++		if (!IS_ERR(rel)) {
++			rel -= sizeof(SHAREFS_DOCS_PREFIX) - 1;
++			memcpy(rel, SHAREFS_DOCS_PREFIX, sizeof(SHAREFS_DOCS_PREFIX) - 1);
++			if (!strcmp(rel + sizeof(SHAREFS_DOCS_PREFIX) - 1, "/"))	/* the root itself */
++				rel[sizeof(SHAREFS_DOCS_PREFIX) - 1] = 0;
++			err = check(current->token, rel, mask);
++		}
++	}
++	kfree(buf);
++	dput(dentry);
++	symbol_put(dec_check);
++	return err;
++}
++
+ static int sharefs_permission(struct mnt_idmap *idmap, struct inode *inode, int mask)
+ {
+ #ifdef CONFIG_SHAREFS_SUPPORT_OVERRIDE
+ 	return 0;
+ #endif
++	if (sharefs_is_override(inode->i_sb))
++		return sharefs_override_permission(inode, mask);
+ 	unsigned short mode = inode->i_mode;
+ 	kuid_t cur_uid = current_fsuid();
+ 	if (uid_eq(cur_uid, ROOT_UID))
+diff -ru a/fs/sharefs/lookup.c b/fs/sharefs/lookup.c
+--- a/fs/sharefs/lookup.c	2026-12-18 01:57:18.136538864 +0200
++++ b/fs/sharefs/lookup.c	2026-12-18 01:57:53.087143684 +0200
+@@ -326,7 +326,8 @@
+ 	/* update parent directory's atime */
+ 	fsstack_copy_attr_atime(d_inode(parent),
+ 				sharefs_lower_inode(d_inode(parent)));
+-	fixup_perm_from_level(d_inode(parent), dentry);
++	if (!sharefs_is_override(dentry->d_sb))
++		fixup_perm_from_level(d_inode(parent), dentry);
+ out:
+ #ifdef CONFIG_SHAREFS_SUPPORT_OVERRIDE
+ 	sharefs_revert_fsids(saved_cred);
+diff -ru a/fs/sharefs/sharefs.h b/fs/sharefs/sharefs.h
+--- a/fs/sharefs/sharefs.h	2026-12-18 01:57:18.136603805 +0200
++++ b/fs/sharefs/sharefs.h	2026-12-18 01:57:53.087079514 +0200
+@@ -113,6 +113,18 @@
+ /* superblock to private data */
+ #define SHAREFS_SB(super) ((struct sharefs_sb_info *)(super)->s_fs_info)
+ 
++/*
++ * Override mounts ("override" or "override_support_delete" in the mount data, as storage_daemon mounts Docs at
++ * /mnt/user/<id>/currentUser/other): the lower inodes' owners and modes as they are, and access for callers other than
++ * the owner and group decided by DEC's per-token grants (dec.ko's dec_check), as Huawei's override build does with
++ * its DEC. Other mounts (/mnt/share/<id>) keep the level model. asteroids patch 0003.
++ */
++static inline bool sharefs_is_override(struct super_block *sb)
++{
++	return SHAREFS_SB(sb)->override || SHAREFS_SB(sb)->override_support_delete;
++}
++int sharefs_override_permission(struct inode *inode, int mask);
++
+ /* file to private Data */
+ #define SHAREFS_F(file) ((struct sharefs_file_info *)((file)->private_data))
+ 
