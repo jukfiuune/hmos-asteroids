@@ -50,7 +50,8 @@ Measured on the phone with stock Android on 2026-11-11; the inventory below was 
   down are separate buttons on the LEFT edge at 34.6-41.9 % and 43.7-51.1 % of the body height from the top; power
   (38.3-47.4 %) and the Essential key (54-60 %) on the right. Measured on the hardware-layout drawings of Nothing's user
   guides (Phone (3a), Czech, and Phone (3a) Pro, English: same positions; ~1 mm uncertain). On the display (387 ppi, top
-  bezel ~3.3 mm assumed): volume keys at rows ~813-1224 of 2392, the gap between them at ~1017.
+  bezel ~3.3 mm assumed): volume keys at rows ~813-1224 of 2392, the gap between them at ~1017. The volume bar is centred on them
+  (top 273 vp, device.conf), confirmed by the user by eye on 2026-12-18.
 - Panel camera hole: a 43 px square at (519, 47) from the device tree's cutout path.
 - The bootloader picks NullDebris's asteroids-base or asteroids-pro overlay (same board ID, OEM ID 1 or 2).
 
