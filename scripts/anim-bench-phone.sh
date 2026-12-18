@@ -13,6 +13,8 @@
 #   page     page slide right and back (page-right, page-left): no blur change, the control
 #   scroll   in Settings' main list: fling up (scroll-up), fling down (scroll-down)
 #   settings in Settings: into "Sounds & vibration" (settings-in), back gesture (settings-out)
+#   lock     power key (lock-off), power key (lock-wake: the lock screen comes back), swipe up (unlock: to the desktop)
+#   appfast  Phone, Messages, Browser from the dock, each opened and sent home after 0.6 s (fastopen-N, fasthome-N)
 # Per run: render_service's present timestamps (hidumper "composer fps", cleared before the run, so the ~380-record
 # ring never overflows) in present.<run>. For the whole gesture: clocks.txt every 50 ms (uptime GPU-Hz busy%
 # policy0/4/7-kHz usb-uA usb-uV battery-uA battery-uV), thermal.txt per run (uptime shell soc gpu battery mC,
@@ -66,6 +68,10 @@ one() {
     folder)  touch_ folder-open; $X 930 960 60; sleep 1.5; touch_ folder-close; $X swipe 2 1200 400 1200 150; sleep 1.5 ;;
     page)    touch_ page-right; $X swipe 900 1200 150 1200 200; sleep 1.2; touch_ page-left; $X swipe 150 1200 900 1200 200; sleep 1.2 ;;
     scroll)  touch_ scroll-up; $X swipe 540 1900 540 700 120; sleep 2; touch_ scroll-down; $X swipe 540 700 540 1900 120; sleep 2 ;;
+    lock)    touch_ lock-off; $X key 116 80; sleep 2; touch_ lock-wake; $X key 116 80; sleep 1.2
+             touch_ unlock; $X swipe 540 2000 540 600 200; sleep 2 ;;
+    appfast) for a in 150 410 670; do touch_ fastopen-$a; $X $a 2210 60; sleep 0.6
+                 touch_ fasthome-$a; $X swipe 540 2388 540 1500 150; sleep 0.6; done; sleep 1.5 ;;
     settings) touch_ settings-in; $X 405 1874 60; sleep 1.5; touch_ settings-out; $X swipe 2 1200 400 1200 150; sleep 1.5 ;;
     *) echo "unknown gesture $G" > $O/error; echo done > $O/done; exit 1 ;;
     esac

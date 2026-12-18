@@ -6,6 +6,8 @@ b display_manager_config.xml sys_prod/etc/window/resources/display_manager_confi
 b hgm_policy_config.xml sys_prod/etc/graphic/hgm_policy_config.xml
 b socperf_resource_config.xml sys_prod/etc/soc_perf/socperf_resource_config.xml
 b socperf_boost_config.xml sys_prod/etc/soc_perf/socperf_boost_config.xml
+b socperf_boost_config_ext.xml sys_prod/etc/soc_perf/socperf_boost_config_ext.xml
+b socperf_power_config.xml sys_prod/etc/efficiency_manager/socperf_power_config.xml
 b bluetooth_service.json system/profile/bluetooth_service.json
 b audio_policy_config.xml vendor/etc/audio/audio_policy_config.xml
 b CameraProfiles.json sys_prod/etc/camera/CameraProfiles.json

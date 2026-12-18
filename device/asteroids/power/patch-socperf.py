@@ -2,6 +2,7 @@
 """The donor's SocPerf boosts, moved to this phone's clusters and GPU.
 
     patch-socperf.py <socperf_resource_config.xml> <socperf_boost_config.xml> <out resources> <out boosts>
+                     [<in> <out>]...   more boost-style files moved the same way (by element name, or tagId)
 
 resource_schedule_service's SocPerf raises frequency floors for what the UI does: app start, click, slide, list
 fling, page push and pop, the status bar and Control Center (status_bar), animations (animation_boost),
@@ -15,6 +16,12 @@ resource's frequency list, so both files are rewritten:
     governor, EAS and cgroup knobs) is left out
   - boosts: the same commands and durations, each frequency moved to the same place in this phone's range (rounded up
     to a real step, at most cpu-tuning.sh's sched_fmax_cap) and every other resource dropped
+The donor has two more files that drive the same resources, and both must be moved too, or they write Kirin numbers
+into our ranges: sys_prod's soc_perf/socperf_boost_config_ext.xml (66 Huawei boosts, the same ids as above plus
+many more, by element name) and efficiency_manager/socperf_power_config.xml (component scheduling's power modes, by
+tagId). The latter's "power_normal_mode" (applied on every screen-on, power mode 600) limits the clusters to
+1.55/2.18/2.30 GHz: the Kirin's own maxima, so no cap on the donor, but 1.50/2.07/2.21 GHz here (below the gold and
+prime tops). The extra pairs of arguments take such files; elements that aren't our resources are dropped.
 GPU floors stop at 362 MHz: the boosts' gain came from the CPU (Control Center's frames wait on the render thread;
 the GPU ran ~16% busy), and a 644 MHz animation floor only spent power. KGSL's governor still raises the clock on
 real load.
@@ -52,6 +59,8 @@ def move(name, value):
     """A donor frequency for resource <name> at the same place in our range, rounded up to one of our steps."""
     kind = name.split("_")[0]
     steps, lo, cap = (CPU[kind][1:] if kind in CPU else GPU)
+    if name.endswith("_max_freq"):
+        cap = steps[-1]  # a ceiling: the donor's top means no limit, so our top (WALT's fmax_cap is not a hard cap)
     d = donor[name]
     pos = min(max((value - d[0]) / (d[-1] - d[0]), 0), 1)
     want = lo + pos * (cap - lo)
@@ -81,22 +90,44 @@ resource(1021, "gpu_max_freq", 1020, GPU_PATH + "/max_freq", GPU[0], GPU[0][-1],
 lines.extend(["  </Resource>", "</Configs>", ""])
 open(res_out, "w").write("\n".join(lines))
 
-# The boosts: each Action keeps its duration and the resources above, moved.
-root = ET.parse(boost_src).getroot()
-kept = dropped = 0
-for cmd in root.iter("cmd"):
-    for action in cmd.findall("Action"):
-        for item in list(action):
-            if item.tag == "duration":
-                continue
-            if item.tag in ids:
-                item.text = str(move(item.tag, int(item.text)))
-                kept += 1
-            else:
-                action.remove(item)
-                dropped += 1
-        if len(action) == 1 and cmd.findall("Action").index(action) > 0:
-            cmd.remove(action)  # nothing left but the duration
-ET.indent(root, "  ")
-open(boost_out, "wb").write(b'<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root) + b"\n")
-print(f"{len(list(root.iter('cmd')))} boosts: {kept} frequency settings moved, {dropped} other settings dropped")
+
+
+def resource_name(item):
+    """Our resource name for a setting: its element name, or (power config) its tagId, which are the same ids."""
+    if item.tag in ids:
+        return item.tag
+    by_id = {v: k for k, v in ids.items()}
+    tag = item.get("tagId")
+    return by_id.get(int(tag)) if tag and tag.isdigit() else None
+
+
+def patch(src, out):
+    """Each cmd keeps its duration and our resources, moved; every other setting is dropped."""
+    root = ET.parse(src).getroot()
+    kept = dropped = 0
+    for cmd in root.iter("cmd"):
+        groups = cmd.findall("Action") or [cmd]
+        for action in groups:
+            for item in list(action):
+                if item.tag == "duration":
+                    continue
+                name = resource_name(item)
+                if name and re.fullmatch(r"-?\d+", (item.text or "").strip()) and int(item.text) >= 0:
+                    item.text = str(move(name, int(item.text)))
+                    kept += 1
+                else:
+                    action.remove(item)
+                    dropped += 1
+        if groups[0] is not cmd:  # drop Actions with no setting left (only a duration, or nothing); keep one
+            empty = [a for a in groups if not [i for i in a if i.tag != "duration"]]
+            for a in empty[:len(empty) - (len(empty) == len(groups))]:
+                cmd.remove(a)
+    ET.indent(root, "  ")
+    open(out, "wb").write(b'<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(root) + b"\n")
+    print(f"{out}: {len(list(root.iter('cmd')))} cmds, {kept} frequency settings moved, {dropped} other settings dropped")
+
+
+patch(boost_src, boost_out)
+extra = sys.argv[5:]
+for i in range(0, len(extra) - 1, 2):
+    patch(extra[i], extra[i + 1])

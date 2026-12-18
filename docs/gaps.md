@@ -19,7 +19,7 @@ configuration; not debt). Paths: `OK66` = `~/harmony-build/ref/ohos-kernel-6.6` 
 "absent" = not on this machine (would be downloaded from gitee openharmony; not downloaded).
 
 Counts (rows below): PROPER 30 (plus 9 rows retired by those), KEEP 43, REMOVE 17, DECIDE 13, CONFIG 19 = 131.
-Since the audit: F1, A1 and A6 DONE (2026-12-18), A7 added (KEEP), A8 added (DECIDE), A2 now a REMOVE candidate, R3a added (CONFIG), L14 added (KEEP, 2026-12-19).
+Since the audit: F1, A1 and A6 DONE (2026-12-18), A7 added (KEEP), A8 added (DECIDE), A2 now a REMOVE candidate, R3a added (CONFIG), L14 added (KEEP, 2026-12-19), R1 extended to the ext boosts and power modes (2026-12-19).
 
 ## Measured on the phone today, worth knowing first
 
@@ -252,7 +252,7 @@ Since the audit: F1, A1 and A6 DONE (2026-12-18), A7 added (KEEP), A8 added (DEC
 
 | id | Item (file) | Verdict |
 |---|---|---|
-| R1 | SocPerf tables remapped to this SoC, vendor file emptied, executor plugin on (`device/asteroids/power/patch-socperf.py`, `power.sh:19-25`) | CONFIG (hard-coded freq tables; read them from the device) |
+| R1 | SocPerf tables remapped to this SoC, vendor file emptied, executor plugin on; since 2026-12-19 also the donor's ext boosts (`soc_perf/socperf_boost_config_ext.xml`) and component scheduling's power-mode limits (`efficiency_manager/socperf_power_config.xml`), whose unmoved "power_normal_mode" capped the clusters at 1.50/2.07/2.21 GHz on every screen-on (`device/asteroids/power/patch-socperf.py`, `power.sh`, `prep.d/30-configs.sh`; health.sh "SocPerf" line) | CONFIG (hard-coded freq tables; read them from the device) |
 | R2 | `display_manager_config.xml`, CameraProfiles.json, ueventd additions, WCNSS ini, firmware in vendor_boot | CONFIG |
 | R3 | hw_defaults per variant (name/model; brand stays HUAWEI), baselayer preload path, chip name | CONFIG |
 | R3a | Volume bar at this phone's keys (2026-12-18): our hw_defaults.para (`build-etc.sh`, values in `device/asteroids/device.conf` VOLUME_KEY_*) sets `const.systemui.volume_key_direction=0:left,1:left` (unset on the donor = right) and `const.systemui.volume_key_top_padding` 134 → 273 vp, which SceneBoard's volumepanelcomponent reads at start: the bar is on the left edge, centred on the volume keys (confirmed by the user by eye, 2026-12-18; 293 vp, emerging between the keys, looked worse and was reverted). Build stops if the donor file lacks the padding line; `health.sh` "volume bar" line compares the live params with the bound file. Landscape: SceneBoard ignores the direction when rotated | CONFIG |

@@ -28,12 +28,19 @@ build() {
         > $R/vendor/etc/param/thermal.para
     grep -qx 'persist.thermal.log.enable=false' $R/vendor/etc/param/thermal.para ||
         { echo "power: persist.thermal.log.enable not found in the donor's thermal.para" >&2; exit 1; }
-    for f in resource boost; do
-        cat $DONOR/../../sys_prod/etc/soc_perf/socperf_${f}_config.xml > out-services/socperf_${f}_config.xml.donor
-    done
-    python3 $DEVICE/power/patch-socperf.py out-services/socperf_resource_config.xml.donor out-services/socperf_boost_config.xml.donor \
-        out-services/socperf_resource_config.xml out-services/socperf_boost_config.xml >/dev/null
-    install -m 644 out-services/socperf_resource_config.xml out-services/socperf_boost_config.xml -t $R/etc
+    SP=$DONOR/../../sys_prod/etc
+    cat $SP/soc_perf/socperf_resource_config.xml > out-services/socperf_resource_config.xml.donor
+    cat $SP/soc_perf/socperf_boost_config.xml > out-services/socperf_boost.donor
+    cat $SP/soc_perf/socperf_boost_config_ext.xml > out-services/socperf_boost_config_ext.donor
+    cat $SP/efficiency_manager/socperf_power_config.xml > out-services/socperf_power_config.xml.donor
+    # The ext boosts and component scheduling's power modes drive the same resources: moved too (the power mode's
+    # "normal" limit would otherwise cap gold and prime below their tops on every screen-on).
+    python3 $DEVICE/power/patch-socperf.py out-services/socperf_resource_config.xml.donor out-services/socperf_boost.donor \
+        out-services/socperf_resource_config.xml out-services/socperf_boost_config.xml \
+        out-services/socperf_boost_config_ext.donor out-services/socperf_boost_config_ext.xml \
+        out-services/socperf_power_config.xml.donor out-services/socperf_power_config.xml >/dev/null
+    install -m 644 out-services/socperf_resource_config.xml out-services/socperf_boost_config.xml \
+        out-services/socperf_boost_config_ext.xml out-services/socperf_power_config.xml -t $R/etc
     printf '<?xml version="1.0" encoding="utf-8"?>\n<Configs>\n</Configs>\n' > $R/vendor/etc/soc_perf/socperf_resource_config.xml
     printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<pluginlist>' \
         '  <plugin libpath="libsocperf_plugin.z.so" libpathexe="libsocperf_executor_plugin.z.so" switch="1"/>' \

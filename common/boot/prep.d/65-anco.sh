@@ -25,6 +25,7 @@ rm -f /data/service/el1/public/hmos_fusion_manager/version.json
 # captured first and bound back on top.
 SPB="etc/bootanimation/bootanimation_custom_config.json etc/oobe etc/window/resources/display_manager_config.xml \
 etc/graphic/hgm_policy_config.xml etc/soc_perf/socperf_resource_config.xml etc/soc_perf/socperf_boost_config.xml \
+etc/soc_perf/socperf_boost_config_ext.xml etc/efficiency_manager/socperf_power_config.xml \
 etc/camera/CameraProfiles.json etc/param/hw_defaults.para \
 etc/thermal_config/thermal_service_config.xml etc/thermal_config/thermal_hdi_config.xml"
 CAP=/hmos-ram/anco-sysprod

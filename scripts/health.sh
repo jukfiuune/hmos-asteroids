@@ -13,6 +13,7 @@
 #   - the keyboard: Celia running, its HAP (donor or bound copy), enabled languages and their dictionaries, IME crash logs
 #   - display: the composer's scanout route, queued commits and direct-scanout failures (hilog)
 #   - the GPU shader cache: Turnip's pipeline disk cache set for render_service and filled
+#   - SocPerf: the moved ext boosts and power-mode limits bound, clusters not capped below their tops
 # Each line starts with ok or a "!" for something to look at.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -169,4 +170,15 @@ case "$l" in
     *"effect done"*|*armed*) echo "ok  particles: ${l#ASTEROIDS_PARTICLES }" ;;
     "") echo "    particles: preloaded, no particle effect since render_service started" ;;
     *) echo "!   particles: ${l#ASTEROIDS_PARTICLES } (gaps L14)" ;;
+esac
+# SocPerf ceilings (gaps R1): the donor's ext boosts and power-mode limits are moved to this SoC's tables and bound
+# over sys_prod's; unmoved, "power_normal_mode" capped gold and prime below their tops on every screen-on. With the
+# screen on and no power-save mode, each cluster's scaling_max_freq is its hardware max.
+l=$(python3 scripts/m0net.py sh 'r=/hmos-root/sys_prod/etc; n=0; for f in soc_perf/socperf_boost_config_ext.xml efficiency_manager/socperf_power_config.xml; do grep -q "$r/$f " /proc/mounts && n=$((n+1)); done
+    c=""; for p in /sys/devices/system/cpu/cpufreq/policy*; do [ "$(cat $p/scaling_max_freq)" = "$(cat $p/cpuinfo_max_freq)" ] || c="$c ${p##*/}=$(cat $p/scaling_max_freq)"; done
+    echo "$n${c:+ capped:$c}"' 20)
+case "$l" in
+    2) echo "ok  SocPerf: ext boosts and power modes bound; clusters at their hardware max" ;;
+    2\ capped:*) echo "    SocPerf: bound;${l#2} (a boost ceiling or power-save mode is active, or the screen is off)" ;;
+    *) echo "!   SocPerf: ext boosts/power modes bound: ${l%% *} of 2${l#?} (gaps R1)" ;;
 esac
