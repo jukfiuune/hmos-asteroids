@@ -322,6 +322,25 @@ static int dec_stats_get(char *buf, const struct kernel_param *kp)
 static const struct kernel_param_ops dec_stats_ops = { .get = dec_stats_get };
 module_param_cb(stats, &dec_stats_ops, NULL, 0444);
 
+/* /sys/module/dec/parameters/rules (root only): "token mode[D] path" per rule, newest bucket order, cut at a page */
+static int dec_rules_get(char *buf, const struct kernel_param *kp)
+{
+	struct dec_rule *r;
+	int bkt, n = 0;
+
+	read_lock(&dec_lock);
+	hash_for_each(dec_rules, bkt, r, node) {
+		if (n > PAGE_SIZE - 300)
+			break;
+		n += scnprintf(buf + n, PAGE_SIZE - n, "%llu %x%s %.200s\n", r->token, r->mode, r->deny ? "D" : "",
+			       r->path);
+	}
+	read_unlock(&dec_lock);
+	return n;
+}
+static const struct kernel_param_ops dec_rules_ops = { .get = dec_rules_get };
+module_param_cb(rules, &dec_rules_ops, NULL, 0400);
+
 static int __init dec_init(void)
 {
 	BUILD_BUG_ON(sizeof(struct dec_policy_info) != 0x2e0);	/* the donor's request size, 0xc2e073nn */

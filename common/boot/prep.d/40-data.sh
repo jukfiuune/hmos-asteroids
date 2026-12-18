@@ -33,7 +33,9 @@ mkdir -p $R/storage/media && chmod 0711 $R/storage/media
 # for other apps).
 if [ -e /data/asteroids/no-dec ]; then log "storage: dec off (/data/asteroids/no-dec)"
 elif grep -q '^dec ' /proc/modules || insmod $A/modules/dec.ko 2>/tmp/dec-insmod.err; then
-    i=0; while [ ! -c /dev/dec ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+    # M1's hotplug helper is gone by now and ueventd makes the node only later (root 0660 before its rule from
+    # ueventd-asteroids.config applies); sandbox_manager checks the node once when it starts: made here, owned by it.
+    [ -c /dev/dec ] || mknod /dev/dec c $(tr : ' ' < /sys/class/misc/dec/dev)
     if [ -c /dev/dec ] && chown 3076:3076 /dev/dec && chmod 0660 /dev/dec; then log "storage: dec loaded, /dev/dec for sandbox_manager"
     else log "storage: dec loaded but /dev/dec not usable ($(ls -l /dev/dec 2>&1))"; fi
 else log "storage: dec not loaded ($(cat /tmp/dec-insmod.err)); Docs grants change nothing"; fi
