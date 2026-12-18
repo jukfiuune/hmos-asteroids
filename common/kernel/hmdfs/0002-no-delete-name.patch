@@ -1,0 +1,153 @@
+H7: hmdfs accepts storage_daemon's no_delete_name=<name> (the account view is mounted with no_delete_name=.remote_share;
+the open code refuses the option, so storage_daemon's first hmdfs mount fails EINVAL). Entries of that name can't be
+unlinked, removed or renamed (or renamed over) in the local and merge views: -EPERM. Shown in /proc/mounts.
+
+diff -ru a/fs/hmdfs/hmdfs.h b/fs/hmdfs/hmdfs.h
+--- a/fs/hmdfs/hmdfs.h	2026-12-18 03:06:08.913685336 +0200
++++ b/fs/hmdfs/hmdfs.h	2026-12-18 03:06:08.929158985 +0200
+@@ -132,6 +132,8 @@
+ 	char *local_src;
+ 	char *cache_dir;
+ 	char *cloud_dir;
++	/* no_delete_name=<name>: entries of that name can't be removed or renamed (asteroids H7) */
++	char *no_delete_name;
+ 	/* seq number for hmdfs super block */
+ 	unsigned int seq;
+ 
+@@ -227,6 +229,14 @@
+ 	return sb->s_fs_info;
+ }
+ 
++/* storage_daemon mounts the account view with no_delete_name=.remote_share: that name is never deleted or renamed. */
++static inline bool hmdfs_is_no_delete(struct dentry *dentry)
++{
++	const char *name = hmdfs_sb(dentry->d_sb)->no_delete_name;
++
++	return name && dentry->d_name.len == strlen(name) && !memcmp(dentry->d_name.name, name, dentry->d_name.len);
++}
++
+ static inline bool hmdfs_is_stash_enabled(const struct hmdfs_sb_info *sbi)
+ {
+ 	return sbi->s_offline_stash;
+diff -ru a/fs/hmdfs/inode_local.c b/fs/hmdfs/inode_local.c
+--- a/fs/hmdfs/inode_local.c	2026-12-18 03:06:08.916239203 +0200
++++ b/fs/hmdfs/inode_local.c	2026-12-18 03:06:08.929632530 +0200
+@@ -539,6 +539,8 @@
+ {
+ 	int err = 0;
+ 
++	if (hmdfs_is_no_delete(dentry))
++		return -EPERM;
+ 	if (hmdfs_file_type(dentry->d_name.name) != HMDFS_TYPE_COMMON) {
+ 		err = -EACCES;
+ 		goto out;
+@@ -608,6 +610,8 @@
+ 
+ int hmdfs_unlink_local(struct inode *dir, struct dentry *dentry)
+ {
++	if (hmdfs_is_no_delete(dentry))
++		return -EPERM;
+ 	if (hmdfs_file_type(dentry->d_name.name) != HMDFS_TYPE_COMMON)
+ 		return -EACCES;
+ 
+@@ -710,6 +714,9 @@
+ 	int err = 0;
+ 	int ret = 0;
+ 
++	if (hmdfs_is_no_delete(old_dentry) || (d_really_is_positive(new_dentry) && hmdfs_is_no_delete(new_dentry)))
++		return -EPERM;
++
+ 	trace_hmdfs_rename_local(old_dir, old_dentry, new_dir, new_dentry,
+ 				 flags);
+ 	if (hmdfs_file_type(old_dentry->d_name.name) != HMDFS_TYPE_COMMON ||
+diff -ru a/fs/hmdfs/inode_merge.c b/fs/hmdfs/inode_merge.c
+--- a/fs/hmdfs/inode_merge.c	2026-12-18 03:06:08.914516150 +0200
++++ b/fs/hmdfs/inode_merge.c	2026-12-18 03:06:08.930175876 +0200
+@@ -1154,6 +1154,8 @@
+ {
+ 	int ret = 0;
+ 
++	if (hmdfs_is_no_delete(dentry))
++		return -EPERM;
+ 	if (hmdfs_file_type(dentry->d_name.name) != HMDFS_TYPE_COMMON) {
+ 		ret = -EACCES;
+ 		goto out;
+@@ -1216,6 +1218,8 @@
+ {
+ 	int ret = 0;
+ 
++	if (hmdfs_is_no_delete(dentry))
++		return -EPERM;
+ 	if (hmdfs_file_type(dentry->d_name.name) != HMDFS_TYPE_COMMON) {
+ 		ret = -EACCES;
+ 		goto out;
+@@ -1346,6 +1350,9 @@
+ 	struct dentry *new_dir_dentry = NULL;
+ 	int ret = 0;
+ 
++	if (hmdfs_is_no_delete(old_dentry) || (d_really_is_positive(new_dentry) && hmdfs_is_no_delete(new_dentry)))
++		return -EPERM;
++
+ 	if (hmdfs_file_type(old_dentry->d_name.name) != HMDFS_TYPE_COMMON ||
+ 	    hmdfs_file_type(new_dentry->d_name.name) != HMDFS_TYPE_COMMON) {
+ 		ret = -EACCES;
+diff -ru a/fs/hmdfs/main.c b/fs/hmdfs/main.c
+--- a/fs/hmdfs/main.c	2026-12-18 03:06:08.916335222 +0200
++++ b/fs/hmdfs/main.c	2026-12-18 03:06:08.929419392 +0200
+@@ -296,6 +296,7 @@
+ 	kfree(sbi->real_dst);
+ 	kfree(sbi->cache_dir);
+ 	kfree(sbi->cloud_dir);
++	kfree(sbi->no_delete_name);
+ 	kfifo_free(&sbi->notify_fifo);
+ 	sb->s_fs_info = NULL;
+ 	sbi->lower_sb = NULL;
+@@ -423,6 +424,8 @@
+ 		seq_printf(m, ",real_dst=%s", sbi->real_dst);
+ 	if (sbi->cloud_dir)
+ 		seq_printf(m, ",cloud_dir=%s", sbi->cloud_dir);
++	if (sbi->no_delete_name)
++		seq_printf(m, ",no_delete_name=%s", sbi->no_delete_name);
+ 
+ 	seq_printf(m, ",%soffline_stash", sbi->s_offline_stash ? "" : "no_");
+ 	seq_printf(m, ",%sdentry_cache", sbi->s_dentry_cache ? "" : "no_");
+@@ -993,6 +996,7 @@
+ 		kfree(sbi->real_dst);
+ 		kfree(sbi->cache_dir);
+ 		kfree(sbi->cloud_dir);
++		kfree(sbi->no_delete_name);
+ 		kfree(sbi->s_server_statis);
+ 		kfree(sbi->s_client_statis);
+ 		kfree(sbi);
+diff -ru a/fs/hmdfs/super.c b/fs/hmdfs/super.c
+--- a/fs/hmdfs/super.c	2026-12-18 03:06:08.914875532 +0200
++++ b/fs/hmdfs/super.c	2026-12-18 03:06:08.929278709 +0200
+@@ -23,6 +23,7 @@
+ 	OPT_NO_OFFLINE_STASH,
+ 	OPT_NO_DENTRY_CACHE,
+ 	OPT_USER_ID,
++	OPT_NO_DELETE_NAME,
+ 	OPT_ERR,
+ };
+ 
+@@ -37,6 +38,7 @@
+ 	{ OPT_NO_OFFLINE_STASH, "no_offline_stash" },
+ 	{ OPT_NO_DENTRY_CACHE, "no_dentry_cache" },
+ 	{ OPT_USER_ID, "user_id=%s"},
++	{ OPT_NO_DELETE_NAME, "no_delete_name=%s"},
+ 	{ OPT_ERR, NULL },
+ };
+ 
+@@ -136,6 +138,12 @@
+ 			if (err)
+ 				goto out;
+ 			break;
++		case OPT_NO_DELETE_NAME:
++			kfree(sbi->no_delete_name);
++			err = hmdfs_match_strdup(&args[0], &sbi->no_delete_name);
++			if (err)
++				goto out;
++			break;
+ 		case OPT_S_CASE:
+ 			sbi->s_case_sensitive = true;
+ 			break;

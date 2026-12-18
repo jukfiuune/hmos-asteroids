@@ -53,6 +53,7 @@ hmdfs.ko 6.7 MB. These are the patch-sized items:
 | H3 | `fs/hmdfs/hmdfs_trace.h:588` | drop the stray `__entry->ret` argument from `TP_printk` | `-Wformat-extra-args` |
 | H4 | `fs/hmdfs/inode_local.c:191` | `__maybe_unused` on `__lookup_nosensitive` | `-Wunused-function` |
 | H5 | `fs/hmdfs/file_cloud.c:178` `filemap_remove_folio()` | in the readahead error path, leave the folio `!uptodate` and unlock it (the VFS rereads it through `read_folio`), as other filesystems do | not exported by our kernel (only `__filemap_remove_folio` is). The alternative is a one-line `EXPORT_SYMBOL` in `mm/filemap.c`, a boot-image change for a cloud-view error path |
+| H7 | `no_delete_name=` (storage_daemon's account mount) | parsed, entries of that name not deletable or renamable (`0002-no-delete-name.patch`, done 2026-12-18) | without it the donor's first hmdfs mount fails EINVAL |
 | H6 | the module's Kbuild | `ccflags-y += -DCONFIG_HMDFS_FS_PERMISSION` (and for sharefs `-DCONFIG_SHAREFS_SUPPORT_*` if used) | in an external build the Kconfig bools don't reach `autoconf.h` |
 
 With these, `modinfo` shows `depends:` empty, license GPL v2, import_ns as above. The modules would be built like
@@ -534,8 +535,31 @@ to /data/asteroids/backup first, `scripts/phone-tools/docs-backup.sh`, restore p
 - With Notepad's appid there, Notepad's uid writes and reads through `merge_view/data/com.huawei.hmos.notepad`. The
   lower file is owned by the app (20020068:1009, 0640) with an `user.hmdfs.perm` xattr. That new file was the only
   change on the copy: listing and reading re-owned nothing and set no xattr on existing files.
-- Stopped there (the user's go is needed for the real tree): next are H7, loading hmdfs.ko in prep.d, the property back
-  to true, and dropping prep.d/42-hmdfs-local.sh (A6).
+- Stopped there (the user's go is needed for the real tree).
+
+**H7 done (2026-12-18, `common/kernel/hmdfs/0002-no-delete-name.patch`), proven on a copy:** hmdfs.ko parses
+`no_delete_name=<name>`, shows it in /proc/mounts, and refuses (EPERM) unlink, rmdir, rename and rename-over of entries
+with that name in the local and merge views. On a working copy made from the backup, both trees mounted with the
+donor's exact data strings (account with `no_delete_name=.remote_share`, non_account without). As Notepad, removing,
+renaming or renaming over `.remote_share` gave "Operation not permitted", while ordinary files could be created,
+renamed and deleted. A full walk of both merge views (478 entries) took 0.2 s. The copies' manifests (owner, mode,
+size, xattrs) were unchanged afterwards.
+
+**The real conversion, for the user's yes or no.** What changes: asteroids.img loads hmdfs.ko in prep.d before
+the handoff, so BMS fills `/config/hmdfs` at boot as it does `/config/sharefs`. The distributed-file property goes back to
+the donor's `true`, so storage_daemon mounts hmdfs over `/data/service/el2/100/hmdfs/account` and `non_account` at
+`/mnt/hmdfs/100/...` with the donor's options, and prep.d/42-hmdfs-local.sh (A6's binds) is dropped. No conversion
+pass runs and nothing is re-owned at mount: the 35 MB account tree and its 27 MB of Docs keep their owners, modes and
+xattrs, as the copy showed. From then on, files apps create through hmdfs are owned by the app (uid, group 1009) and
+get a `user.hmdfs.perm` xattr; existing files only change when apps write them. Expected time: none beyond a boot.
+Not proven until that boot: the cloud view (a third hmdfs mount over `cloud_fuse`, marked no_return by
+storage_daemon, so a failure there doesn't stop the others), Docs created through Files on hmdfs (owner and group not
+tested), and the account-verification and preunlock paths the property turns back on. If it fails: the user sees an
+empty Files and Gallery, and apps may report "App data is being decrypted" (the state before the property was set
+false), but the boot completes. Rollback: from M1's shell, put back asteroids.img a97ae648
+(~/harmony-scratch/prev-stage2/) and reboot. Files made in the meantime stay usable, because the A6 binds give each
+app the same folders. The backup (/data/asteroids/backup, `docs-backup.sh restore` + `verify`, proven on a scratch
+tree) is only for damaged data, and it would revert files that existed on 2026-12-18 to that day's contents.
 
 ### Not planned
 Cross-device hmdfs (sockets, TLS, `/sys/fs/hmdfs` cmd protocol, FORBID_OPEN), the cloud view (Huawei account,
