@@ -17,6 +17,8 @@ int main(void)
     }
     setenv("MESA_LOG_FILE", "/data/local/tmp/render-mesa.log", 1);
     setenv("MESA_SHADER_CACHE_DIR", "/data/service/el0/render_service/mesa_cache", 1);
+    // The Drawing particle backend DDGR would provide (notification delete/clear-all dissolve; gaps.md L10).
+    setenv("LD_PRELOAD", "/system/lib64/libasteroids_particles.so", 1);
     dprintf(STDERR_FILENO, "RENDER_NATIVE_LAUNCH uid=%d gid=%d\n", getuid(), getgid());
     execl("/system/bin/render_service", "render_service", (char *)0);
     perror("render exec");

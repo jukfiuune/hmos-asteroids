@@ -161,3 +161,12 @@ case "$l" in
     "set 0 files"*|"") echo "!   GPU shader cache: ${l:-MESA_SHADER_CACHE_DIR not set for render_service} (render_service_launcher)" ;;
     *) echo "ok  GPU shader cache: $l" ;;
 esac
+# Drawing particles (gaps L14): libasteroids_particles.so arms on the first particle effect after render_service
+# starts; it disables itself (DISABLED line) when the donor code differs from the build it was pinned against.
+l=$(python3 scripts/m0net.py sh 'f=/hmos-root/data/local/tmp/render-stderr.log; tr "\0" "\n" < /proc/$(pidof render_service)/environ | grep -q "^LD_PRELOAD=.*asteroids_particles" || { echo "not preloaded"; exit; }
+    sed -n "$(grep -n RENDER_NATIVE_LAUNCH $f | tail -1 | cut -d: -f1),\$p" $f | grep "ASTEROIDS_PARTICLES" | grep -v "does not support" | tail -1' 20)
+case "$l" in
+    *"effect done"*|*armed*) echo "ok  particles: ${l#ASTEROIDS_PARTICLES }" ;;
+    "") echo "    particles: preloaded, no particle effect since render_service started" ;;
+    *) echo "!   particles: ${l#ASTEROIDS_PARTICLES } (gaps L14)" ;;
+esac

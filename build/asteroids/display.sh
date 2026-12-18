@@ -5,7 +5,7 @@
 # diagnostics go to stderr, which render_service otherwise discards).
 DEPS="gpu"
 SRC="platform/qcom/display common/include common/services/capture_scanout.c common/services/render_service_launcher.c
-     device/asteroids/display donor/pura70proplus-7.0.0.107/patches/patch-insns.py"
+     common/services/particle_preload.cpp device/asteroids/display donor/pura70proplus-7.0.0.107/patches/patch-insns.py"
 EXT="$WORK/ohos-stage"
 build() {
     bash $QCOM/display/build-vdi.sh >/dev/null
@@ -26,4 +26,11 @@ build() {
     $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld \
         $COMMON/services/render_service_launcher.c -o out-services/render_service_launcher
     install -m 755 out-services/render_service_launcher $R/system/bin/render_service_launcher
+    [ -f ohos-link/libc++-system.so ] || { mkdir -p ohos-link && cp $DONOR/lib64/libc++.so ohos-link/libc++-system.so; }
+    $N/llvm/bin/clang++ --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -std=c++17 -fno-exceptions \
+        -fno-rtti -nostdlib++ -include $COMMON/include/platform_cpp_config.h -fuse-ld=lld -shared -fPIC -Wl,-z,defs \
+        -Wl,-soname,libasteroids_particles.so $COMMON/services/particle_preload.cpp ohos-link/libc++-system.so -ldl \
+        -o out-services/libasteroids_particles.so
+    mkdir -p $R/system/lib64
+    install -m 644 out-services/libasteroids_particles.so $R/system/lib64/
 }

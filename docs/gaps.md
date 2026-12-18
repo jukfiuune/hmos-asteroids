@@ -19,7 +19,7 @@ configuration; not debt). Paths: `OK66` = `~/harmony-build/ref/ohos-kernel-6.6` 
 "absent" = not on this machine (would be downloaded from gitee openharmony; not downloaded).
 
 Counts (rows below): PROPER 30 (plus 9 rows retired by those), KEEP 43, REMOVE 17, DECIDE 13, CONFIG 19 = 131.
-Since the audit: F1, A1 and A6 DONE (2026-12-18), A7 added (KEEP), A8 added (DECIDE), A2 now a REMOVE candidate, R3a added (CONFIG).
+Since the audit: F1, A1 and A6 DONE (2026-12-18), A7 added (KEEP), A8 added (DECIDE), A2 now a REMOVE candidate, R3a added (CONFIG), L14 added (KEEP, 2026-12-19).
 
 ## Measured on the phone today, worth knowing first
 
@@ -175,6 +175,7 @@ Since the audit: F1, A1 and A6 DONE (2026-12-18), A7 added (KEEP), A8 added (DEC
 | L11 | `persist.window.screen.dpi=460` set by hand (`docs/display.md:42`) | donor default 540 | UI scale | S · - | **no** | ok (460) | REMOVE as hand state: put it in `asteroids.para` (CONFIG) |
 | L12 | Anco display: guest UBWC off, guest libgui patched to the old delegator protocol, QTI gralloc handle conversion (`build-anco-adreno.sh:42,189-205`, `platform/qcom/display/gralloc_priv.cpp`) | Kirin broker/libdelegator | Android apps' display | L at build · - | yes | n/c | KEEP (closed broker) |
 | L13 | Composer direct scanout: a commit that finds the previous one still pending (EBUSY) is retried blocking; a failed direct commit falls back to client composition (a GPU redraw) for that frame (`composer_vdi.cpp` SubmitDirect, CommitFrame) | one in-flight atomic commit per CRTC in DRM | render_service frame pacing | S (shows as `busy_total`, `direct_failures` in the composer's hilog submit line) · - | yes | ok | KEEP (standard DRM pacing); `health.sh` display line |
+| L14 | Drawing particle backend on the CPU: `libasteroids_particles.so` (`common/services/particle_preload.cpp`), preloaded into render_service by `render_service_launcher`, interposes `ParticleBuilder`/`ParticleEffect` and `CoreCanvas::DrawParticle`; runs a C++ port of `GEParticleAblationFilter`'s one SkSL compute program (pinned by hash) and DDGR's particle draw (recovered from the donor's `libddgr.z.so`: soft disc, PLUS) | particles exist only in DDGR (L3); without it notification delete and clear-all draw the raw card ~2x over the shade for ~0.6 s | notification delete/clear-all (any other particle program: logged, still glitches) | L · H | yes | ok (40f32cc7: delete and clear-all dissolve, ~7 ms render-thread CPU per frame for ~0.5 s) | KEEP (closed: DDGR is Huawei's; proper = DDGR or a Ganesh compute path); self-check pins the donor code by hash and disables itself, loudly, on a mismatch; health.sh particles line |
 
 ### M. Telephony
 
