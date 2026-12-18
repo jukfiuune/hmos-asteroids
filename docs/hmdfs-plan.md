@@ -11,7 +11,7 @@ booted.sh's Docs binds).
 | sharefs at `/mnt/share/<id>` (per-app share dirs, `user_id=` only) | **Feasible as is**: OpenHarmony's code as a module, two one-line build fixes |
 | sharefs over Docs (`/mnt/user/<id>/currentUser/other`, `override_support_delete`) | **Not without implementing the override semantics ourselves**, plus a DEC stand-in for per-token grants to match HarmonyOS. This is the stage that fixes DroiTong's 660 APK install (section 4): the open code parses the option and ignores it, and its level-based permission model is wrong for Docs (below). About a 150-line patch to sharefs, our design |
 | sharefs on appdata (`sniffer,...`) | **Not without reimplementing `sniffer`**: an unknown Huawei option that the open code rejects (EINVAL). Not needed: storage_daemon tolerates the failure |
-| hmdfs, local (single-device) mode | **Feasible with listed patches**: four build fixes, one unexported symbol avoided, and the Huawei mount option `no_delete_name=` added. Without that last one the account mount fails, and with `distributed_file_property=true` the user's storage then doesn't mount at all |
+| hmdfs, local (single-device) mode | **Done 2026-12-18 (stage 3, deployed). Feasible with listed patches**: four build fixes, one unexported symbol avoided, and the Huawei mount option `no_delete_name=` added. Without that last one the account mount fails, and with `distributed_file_property=true` the user's storage then doesn't mount at all |
 | hmdfs, cross-device mode | Not needed here (no peer devices); untested; the donor also uses an ioctl the open code lacks |
 
 Two findings outside the kernel come first (section 3) and need no kernel change: storage_daemon's
@@ -560,6 +560,34 @@ false), but the boot completes. Rollback: from M1's shell, put back asteroids.im
 (~/harmony-scratch/prev-stage2/) and reboot. Files made in the meantime stay usable, because the A6 binds give each
 app the same folders. The backup (/data/asteroids/backup, `docs-backup.sh restore` + `verify`, proven on a scratch
 tree) is only for damaged data, and it would revert files that existed on 2026-12-18 to that day's contents.
+
+### Stage 3: done (2026-12-18, the user's "Yes, switch"; asteroids.img f4096b0d)
+- Image: hmdfs.ko in `/asteroids/modules` (build/asteroids/kmod.sh), loaded by `prep.d/42-hmdfs.sh`; the
+  distributed_file.para bind dropped (the donor's `true`). Fallback, logged "FALLBACK": `/data/asteroids/no-hmdfs` or
+  a failed insmod binds `distributed_file-off.para` and the A6 binds as before. booted.sh leaves storage_daemon's hmdfs
+  bind of Docs at `nosharefs/docs/currentUser` alone (the first deploy, fbdd255d, still bound ext4 over it).
+- Before: both trees saved again (`/data/asteroids/backup/hmdfs-100-{account,non_account}-preswitch`, 35 MB and 816 KB,
+  manifests), the running image's extent in super hashed (a97ae648) and kept in ~/harmony-scratch/prev-stage2/, and a
+  rollback kit on the phone (`/data/asteroids/rollback`: asteroids.img a97ae648, super-head.img, layout.txt,
+  write-super.sh). Rehearsed in M1's hold up to the write: super unmapped, every extent as layout.txt, the image's
+  hash. Rollback: `sh /data/asteroids/rollback/write-super.sh /data/asteroids/rollback asteroids` from M1's shell
+  (also under a running system), then reboot.
+- Mounts as on the donor: account at `/mnt/hmdfs/100/account` with `insensitive,merge_enable,...,
+  no_delete_name=.remote_share,offline_stash,dentry_cache`, non_account, and the cloud view over `cloud_fuse`
+  (`merge_disable`; mounted, empty); `/storage/media/100` = device_view, `/storage/cloud/100` = cloud_merge_view,
+  appdata `el2/distributedfiles`, Files' Docs. 202 appids in `/config/hmdfs`. No `*_preunlock` sandboxes, no hmdfs
+  kernel errors, no new storage errors in hilog (one QuotaManager `GetFileData` realpath failure, storage statistics,
+  not compared with the old image). User 0 is not mounted (gaps.md A8).
+- The existing trees: manifest compare after each boot, nothing re-owned and no xattr added; the only changes were
+  files apps wrote (Files' thumbnail database, Notepad's new attachment).
+- Tests on the real tree, hands-free: see storage.md, "hmdfs local mode". Boot to desktop 39 s on both boots (38.9 s
+  on a97ae648).
+- One false rollback: on the first deploy, Gallery's grid was black and lookups in the cloud view failed for some
+  names. Both were measurement errors: the grid is black on a97ae648 too (rendering, not storage), and the lookups
+  ran from M1's shell, outside HarmonyOS's root. cloud_merge_view resolves `real_dst` (`/mnt/hmdfs/100/account`) by
+  path in the caller's namespace (`inode_cloud_merge.c`, `cloud_merge_lookup_comrade`), so only names already cached
+  resolved. Lookups from inside HarmonyOS's root resolve every entry. The image was rolled back (data verified
+  against the manifest), then deployed once more.
 
 ### Not planned
 Cross-device hmdfs (sockets, TLS, `/sys/fs/hmdfs` cmd protocol, FORBID_OPEN), the cloud view (Huawei account,

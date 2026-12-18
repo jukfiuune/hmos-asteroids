@@ -1,8 +1,8 @@
 #!/bin/bash
 # Builds hmdfs.ko, OpenHarmony's hmdfs (fs/hmdfs of kernel_linux_6.6, pinned by build/fetch-sources.sh at
-# $HARMONY_BUILD/ref/ohos-kernel-6.6) with the patches here (H1-H5), CONFIG_HMDFS_FS_PERMISSION on (H6, passed as a
+# $HARMONY_BUILD/ref/ohos-kernel-6.6) with the patches here (H1-H5, H7), CONFIG_HMDFS_FS_PERMISSION on (H6, passed as a
 # define: an external build's Kconfig bools don't reach autoconf.h), no ENCRYPTION (no peers), as an external module
-# against the phone's kernel build. docs/hmdfs-plan.md, stage 3. Not in any image yet: tested on a copy only.
+# against the phone's kernel build. docs/hmdfs-plan.md, stage 3. In asteroids.img (build/asteroids/kmod.sh).
 # Output: $WORK/out-kernel/hmdfs.ko.
 set -e
 . "$(dirname "$0")/../../../build/env.sh"

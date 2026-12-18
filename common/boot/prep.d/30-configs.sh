@@ -2,7 +2,6 @@
 b() { mount --bind $A/etc/$1 $R/$2 || log "$1 not bound over $2"; }
 b bootanimation_custom_config.json sys_prod/etc/bootanimation/bootanimation_custom_config.json
 b oobe sys_prod/etc/oobe
-b distributed_file.para system/etc/param/distributed_file.para
 b display_manager_config.xml sys_prod/etc/window/resources/display_manager_config.xml
 b hgm_policy_config.xml sys_prod/etc/graphic/hgm_policy_config.xml
 b socperf_resource_config.xml sys_prod/etc/soc_perf/socperf_resource_config.xml

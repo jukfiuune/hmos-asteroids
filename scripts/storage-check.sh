@@ -46,8 +46,27 @@ elif [ -e /data/asteroids/no-sharefs ]; then ok "sharefs off (/data/asteroids/no
 else bad "sharefs not loaded (/asteroids/modules/sharefs.ko)"; fi
 grep -q " /config .* - configfs " /proc/$(pidof foundation | cut -d" " -f1)/mountinfo && ok "configfs visible to foundation (system sandbox)" ||
     bad "foundation sees no configfs at /config (BMS cannot write bundle ids)"
-[ -d $I/mnt/hmdfs/100/account/merge_view/data ] && ok "app el2/distributedfiles backed: merge_view is the local hmdfs tree (prep.d/42-hmdfs-local.sh, interim, gaps.md A6)" ||
-    bad "app el2/distributedfiles is an empty root dir (no hmdfs merge_view): apps cannot save there, the Notepad share-in saves nothing (gaps.md A6)"
+# hmdfs local mode (prep.d/42-hmdfs.sh, docs/hmdfs-plan.md stage 3): storage_daemon mounts account (as the donor, with
+# no_delete_name=.remote_share), non_account and the cloud view; BMS writes the appid of each bundle to /config/hmdfs.
+if grep -q "^hmdfs " /proc/modules; then
+    for m in account:no_delete_name=.remote_share non_account:merge_enable cloud:merge_disable; do
+        o=$(grep " /mnt/hmdfs/100/${m%%:*} hmdfs " /proc/1/mounts | head -1)
+        case "$o" in
+            *"${m#*:}"*) ok "hmdfs: /mnt/hmdfs/100/${m%%:*} mounted ($(echo "$o" | cut -d" " -f4 | tr , "\n" | grep -E "^(insensitive|merge_enable|merge_disable|no_delete_name=.*)$" | tr "\n" " "))";;
+            "") bad "hmdfs: /mnt/hmdfs/100/${m%%:*} not mounted";;
+            *) bad "hmdfs: /mnt/hmdfs/100/${m%%:*} mounted without ${m#*:}";;
+        esac
+    done
+    a=$(ls /sys/kernel/config/hmdfs 2>/dev/null | wc -l)
+    [ -d $I/mnt/hmdfs/100/account/merge_view/data ] && [ -d $I/mnt/hmdfs/100/account/cloud_merge_view/files ] &&
+        ok "hmdfs: merge_view and cloud_merge_view present; $a bundle appids in /config/hmdfs" ||
+        bad "hmdfs: merge_view/data or cloud_merge_view/files missing ($a appids in /config/hmdfs)"
+    o=$(stat -c %u $I/mnt/hmdfs/100/account/merge_view/data/com.huawei.hmos.notepad 2>/dev/null)
+    case "$o" in 20000000|"") bad "hmdfs: Notepad folder in merge_view owned by ${o:-?} (no appid from BMS)";;
+        *) ok "hmdfs: app folders in merge_view owned per app (Notepad uid $o)";; esac
+elif [ -d $I/mnt/hmdfs/100/account/merge_view/data ]; then
+    ok "app el2/distributedfiles backed: merge_view is the local tree bound by prep.d/42-hmdfs.sh (hmdfs off: FALLBACK, gaps.md A6)"
+else bad "app el2/distributedfiles is an empty root dir (no hmdfs merge_view): apps cannot save there, the Notepad share-in saves nothing (gaps.md A6)"; fi
 [ -c $I/dev/dec ] && ok "/dev/dec: dec.ko (stand-in, gaps.md A7) owner $(stat -c %u $I/dev/dec); ioctls by command: $(cat /sys/module/dec/parameters/stats 2>/dev/null)" ||
     bad "no /dev/dec: a Docs URI grant gives no access, the app reads Docs by file mode only; 0660 files fail (DroiTong APK, Notepad: EACCES) (gaps.md A7)"
 for p in sharefs nosharefs; do
@@ -62,7 +81,8 @@ for p in sharefs nosharefs; do
               print n }" $MI)
     if [ -d $I$U/Download ]; then
         case "$p:$n" in
-            nosharefs:1) ok "Docs at $p: storage_daemon'"'"'s bind";;
+            nosharefs:1) f=$(grep " $U " $MI | head -1 | sed "s/.* - \([^ ]*\) .*/\1/")
+                ok "Docs at $p: storage_daemon'"'"'s bind ($f)";;
             sharefs:2) f=$(grep " $U " $MI | head -1 | sed "s/.* - \([^ ]*\) .*/\1/")
                 ok "Docs at $p: booted.sh'"'"'s bind over storage_daemon'"'"'s $f mount (same Docs; sharefs has no override, gaps.md A7)";;
             sharefs:1) f=$(grep " $U " $MI | head -1 | sed "s/.* - \([^ ]*\) .*/\1/")

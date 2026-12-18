@@ -11,10 +11,11 @@ X=$HB/donor/pura70proplus-7.0.0.107/x
 . $DEVICE/device.conf
 rm -rf $O && mkdir -p $O/oobe
 
-# Storage without hmdfs (this kernel has none; sheng's apply-storage-local-v1.sh): with distributed files off,
-# storage_daemon mounts each user's storage locally, so user 100 starts and apps get unlocked sandboxes.
+# Storage without hmdfs, the fallback only (prep.d/42-hmdfs.sh binds it when hmdfs.ko is off or doesn't load; sheng's
+# apply-storage-local-v1.sh): with distributed files off, storage_daemon mounts each user's storage locally. With
+# hmdfs.ko loaded the donor's own file (true) stays, and storage_daemon mounts hmdfs (docs/hmdfs-plan.md, stage 3).
 sed 's/^const.distributed_file_property.enabled=true$/const.distributed_file_property.enabled=false/' \
-    $X/system/system/etc/param/distributed_file.para > $O/distributed_file.para
+    $X/system/system/etc/param/distributed_file.para > $O/distributed_file-off.para
 # The setup wizard offline (sheng's oobe_page_offline.json): no Wi-Fi, activation-lock or account pages.
 cp $X/sys_prod/etc/oobe/hwupgrade_extend_pages.json $O/oobe/
 cp $COMMON/init/oobe_page.json $O/oobe/

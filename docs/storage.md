@@ -64,10 +64,12 @@ that layout) moved HarmonyOS's data to the top and our state into `/data/asteroi
   init.cfg's synchronous `sdc filecrypt init_main_user` used to hold init 20 s and fail. samgr had aborted on
   `/dev/urandom` (M1's mdev made it 0660), and sdc waited for it. Since 2026-12-17, prep.d/50-devices.sh sets the
   memory and tty nodes to 0666 before the handoff, and it passes. Services start about 20 s earlier.
-- User 100's storage needs hmdfs, which this kernel lacks (ENODEV). As sheng (apply-storage-local-v1.sh):
-  `const.distributed_file_property.enabled=false` (prep.sh binds a copy of distributed_file.para), so storage_daemon
-  mounts user storage locally; the account is then verified and appspawn stops building `*_preunlock` sandboxes
-  ("App data is being decrypted").
+- User 100's storage needs hmdfs, which the kernel image lacks (ENODEV). Until 2026-12-18, as sheng
+  (apply-storage-local-v1.sh): `const.distributed_file_property.enabled=false` (a bound copy of
+  distributed_file.para), so storage_daemon mounted user storage locally; the account was then verified and appspawn
+  stopped building `*_preunlock` sandboxes ("App data is being decrypted"). Since then hmdfs.ko (OpenHarmony's, H1-H7)
+  is loaded in prep.d/42-hmdfs.sh, the donor's `true` stands and storage_daemon mounts hmdfs as on the donor (below,
+  "hmdfs local mode"). The `false` copy is the fallback when hmdfs.ko is off or fails to load.
 - Files showed only the gallery folder. Apps' `/storage/Users` is a sandbox bind of one of two storage_daemon paths
   (`/system/etc/sandbox/appdata-sandbox.json`): `/mnt/user/<id>/sharefs/docs` for ordinary apps (flag
   FILE_ACCESS_COMMON_DIR), `/mnt/user/<id>/nosharefs/docs` for apps with ohos.permission.FILE_ACCESS_MANAGER (gids
@@ -133,7 +135,7 @@ What is behind each failure:
 
 `scripts/storage-check.sh` reports the two gaps as "!" lines until they are fixed.
 
-**A6, interim fix (2026-12-18, asteroids.img c54b8aaa):** `prep.d/42-hmdfs-local.sh` binds the local hmdfs tree at
+**A6, interim fix (2026-12-18, asteroids.img c54b8aaa):** `prep.d/42-hmdfs-local.sh` (since stage 3 the fallback in `prep.d/42-hmdfs.sh`) bound the local hmdfs tree at
 `/mnt/hmdfs/<user>/account/merge_view` and `account/device_view/local`, and the `non_account` tree at its merge view.
 Both binds are needed: appspawn makes `el2/distributedfiles` from `merge_view/data/<bundle>`, and file_api's LOCAL
 `access()` on a distributedfiles path checks `device_view/local/data/<bundle>/...` instead. With merge_view alone,
@@ -141,6 +143,21 @@ Notepad copied the photo in, then found it "not exist" and dropped the note. Tes
 `uinput` and apps started with `aa`, both under a borrowed native token (a scratch helper, not in the image). The
 photo shared from Gallery to Notepad was saved as an "Image note"; on reopening, Notepad decoded the image from its
 distributedfiles. The test note is still in Notepad.
+
+**hmdfs local mode (2026-12-18, asteroids.img f4096b0d; A6's binds retired, kept as the fallback):** prep.d/42-hmdfs.sh
+loads hmdfs.ko before the handoff, BMS writes each bundle's appid to `/config/hmdfs`, and storage_daemon mounts
+`/data/service/el2/100/hmdfs/account` at `/mnt/hmdfs/100/account` (the donor's options:
+`insensitive,merge_enable,...,no_delete_name=.remote_share`), `non_account`, and the cloud view over
+`/mnt/data/100/cloud_fuse` (empty: no cloudfiledaemon content). From those it binds `/storage/media/100` (device_view),
+`/storage/cloud/100` (cloud_merge_view), Files' `nosharefs/docs` (device_view/local/files/Docs) and appdata's
+`el2/distributedfiles`; the Android container binds Docs and Photo from the same views. Nothing was converted: the
+existing tree kept every owner, mode and xattr (manifest compare). New files made by apps through hmdfs are owned by
+the app (Notepad's attachment 20020068:1009, Files' new folder 20001006:1006, as Download's other entries) and carry
+`user.hmdfs.perm`. booted.sh leaves storage_daemon's hmdfs bind of Docs alone. Tested hands-free on two boots: Files'
+My phone lists the existing folders (counts and hashes as the backup), Gallery as before the switch (albums, the
+Dec 17 photo opens; its picture renders black on the old image too, not storage), Notepad share-in of a 0660 text
+saved and reopened through the DEC grant, default deny for apps without one, the DroiTong APK to the installer
+(cancelled), deletes through Files. Not seen: user 0 (A8: no hmdfs mount, its distributedfiles empty again).
 
 **A7, the DEC stand-in (2026-12-18, asteroids.img a97ae648):** dec.ko keeps the per-app grants sandbox_manager and
 appspawn push into `/dev/dec`, and storage_daemon's sharefs view of Docs (now uncovered: booted.sh no longer binds over it) lets

@@ -59,6 +59,9 @@ chmod 666 $VIDEO_NODES
         # storage_daemon's sharefs view of Docs (override mount, our sharefs patch 0003): apps' access decided there by
         # owner, group and DEC grants. Binding ext4 over it would hide that (before stage 2 it was bound over).
         elif grep " $U " /proc/1/mountinfo | grep -q " - sharefs "; then log "user docs at $U: storage_daemon's sharefs view (DEC grants apply)"
+        # With hmdfs (prep.d/42-hmdfs.sh, stage 3) storage_daemon binds hmdfs's device_view/local/files/Docs here, as on
+        # the donor: the same Docs, through hmdfs (new files owned per hmdfs's rules); binding ext4 over it would bypass that.
+        elif grep " $U " /proc/1/mountinfo | grep -q " - hmdfs "; then log "user docs at $U: storage_daemon's hmdfs view"
         elif ! mkpath $U; then log "user docs: mkdir $U failed ($how)"
         elif mount --bind $DOCS $U; then log "user docs mounted at $U ($how)"
         else log "user docs mount at $U failed ($how)"; fi
