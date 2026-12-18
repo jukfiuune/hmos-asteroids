@@ -1,0 +1,202 @@
+hmdfs as an external module against the asteroids kernel (docs/hmdfs-plan.md section 1, items H1-H5):
+H1 MODULE_IMPORT_NS for GKI's VFS namespace; H2 the zero-length arrays in comm/protocol.h as flexible arrays
+(FORTIFY_SOURCE); H3 a stray TP_printk argument; H4 __maybe_unused on __lookup_nosensitive; H5 file_cloud.c's
+readahead error path without filemap_remove_folio (not exported here): the folio is left !uptodate and unlocked.
+
+--- a/fs/hmdfs/comm/protocol.h
++++ b/fs/hmdfs/comm/protocol.h
+@@ -188,7 +188,7 @@
+ 	__u8 file_type;
+ 	__le32 flags;
+ 	__le32 path_len;
+-	char buf[0];
++	char buf[];
+ } __packed;
+ 
+ struct open_response {
+@@ -218,7 +218,7 @@
+ 	__le32 path_len;
+ 	__le32 file_len;
+ 	__le64 reserved2[4];
+-	char buf[0];
++	char buf[];
+ } __packed;
+ 
+ struct atomic_open_response {
+@@ -252,7 +252,7 @@
+ } __packed;
+ 
+ struct readpage_response {
+-	char buf[0];
++	char buf[];
+ } __packed;
+ 
+ struct writepage_request {
+@@ -260,7 +260,7 @@
+ 	__le32 file_id;
+ 	__le64 index;
+ 	__le32 count;
+-	char buf[0];
++	char buf[];
+ } __packed;
+ 
+ struct writepage_response {
+@@ -277,7 +277,7 @@
+ 	__le64 num;
+ 	__le32 verify_cache;
+ 	__le32 path_len;
+-	char path[0];
++	char path[];
+ } __packed;
+ 
+ struct hmdfs_inodeinfo_response {
+@@ -295,7 +295,7 @@
+ 	__le32 path_len;
+ 	__le32 name_len;
+ 	__le16 mode;
+-	char path[0];
++	char path[];
+ } __packed;
+ 
+ struct create_request {
+@@ -303,19 +303,19 @@
+ 	__le32 name_len;
+ 	__le16 mode;
+ 	__u8 want_excl;
+-	char path[0];
++	char path[];
+ } __packed;
+ 
+ struct rmdir_request {
+ 	__le32 path_len;
+ 	__le32 name_len;
+-	char path[0];
++	char path[];
+ } __packed;
+ 
+ struct unlink_request {
+ 	__le32 path_len;
+ 	__le32 name_len;
+-	char path[0];
++	char path[];
+ } __packed;
+ 
+ struct rename_request {
+@@ -324,12 +324,12 @@
+ 	__le32 old_name_len;
+ 	__le32 new_name_len;
+ 	__le32 flags;
+-	char path[0];
++	char path[];
+ } __packed;
+ 
+ struct drop_push_request {
+ 	__le32 path_len;
+-	char path[0];
++	char path[];
+ } __packed;
+ 
+ struct setattr_request {
+@@ -343,13 +343,13 @@
+ 	__le64 mtime;
+ 	__le32 mtime_nsec;
+ 	__le32 path_len;
+-	char buf[0];
++	char buf[];
+ } __packed;
+ 
+ struct getattr_request {
+ 	__le32 lookup_flags;
+ 	__le32 path_len;
+-	char buf[0];
++	char buf[];
+ } __packed;
+ 
+ struct getattr_response {
+@@ -379,7 +379,7 @@
+ 
+ struct statfs_request {
+ 	__le32 path_len;
+-	char path[0];
++	char path[];
+ } __packed;
+ 
+ struct statfs_response {
+@@ -410,12 +410,12 @@
+ 	__le32 path_len;
+ 	__le32 name_len;
+ 	__le32 size;
+-	char buf[0];
++	char buf[];
+ } __packed;
+ 
+ struct getxattr_response {
+ 	__le32 size;
+-	char value[0]; /* xattr value may non-printable */
++	char value[]; /* xattr value may non-printable */
+ } __packed;
+ 
+ struct setxattr_request {
+@@ -424,18 +424,18 @@
+ 	__le32 size;
+ 	__le32 flags;
+ 	__u8 del; /* remove xattr */
+-	char buf[0];
++	char buf[];
+ } __packed;
+ 
+ struct listxattr_request {
+ 	__le32 path_len;
+ 	__le32 size;
+-	char buf[0];
++	char buf[];
+ } __packed;
+ 
+ struct listxattr_response {
+ 	__le32 size;
+-	char list[0];
++	char list[];
+ } __packed;
+ 
+ struct connection_rekey_request {
+--- a/fs/hmdfs/file_cloud.c
++++ b/fs/hmdfs/file_cloud.c
+@@ -175,7 +175,7 @@
+ 		vunmap(pages_buf);
+ 	for (idx = 0; idx < cnt; ++idx) {
+ 		folio_clear_uptodate((struct folio *)vec[idx]);
+-		filemap_remove_folio((struct folio *)vec[idx]);
++		/* left !uptodate: the VFS rereads it through read_folio */
+ 		unlock_page(vec[idx]);
+ 		put_page(vec[idx]);
+ 	}
+--- a/fs/hmdfs/hmdfs_trace.h
++++ b/fs/hmdfs/hmdfs_trace.h
+@@ -585,7 +585,7 @@
+ 	),
+ 
+ 	TP_printk("cnt:%d, pos:%llx",
+-		  __entry->cnt, __entry->pos, __entry->ret)
++		  __entry->cnt, __entry->pos)
+ );
+ 
+ TRACE_EVENT(hmdfs_client_recv_readpage,
+--- a/fs/hmdfs/inode_local.c
++++ b/fs/hmdfs/inode_local.c
+@@ -188,7 +188,7 @@
+ 	return true;
+ }
+ 
+-static int __lookup_nosensitive(struct path *lower_parent_path,
++static int __maybe_unused __lookup_nosensitive(struct path *lower_parent_path,
+ 				struct dentry *child_dentry, unsigned int flags,
+ 				struct path *lower_path)
+ {
+--- a/fs/hmdfs/main.c
++++ b/fs/hmdfs/main.c
+@@ -1132,3 +1132,4 @@
+ MODULE_LICENSE("GPL v2");
+ MODULE_AUTHOR("LongPing.WEI, Jingjing.Mao");
+ MODULE_DESCRIPTION("Harmony distributed file system");
++MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+Only in hmdfs: tmp
