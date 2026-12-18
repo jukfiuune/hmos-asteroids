@@ -174,6 +174,7 @@ Since the audit: F1, A1 and A6 DONE (2026-12-18), A7 added (KEEP), A8 added (DEC
 | L10 | Composer vsync thread 5 ms poll while vsync off (`composer_vdi.cpp:286`); software vsync (no chipset_vsync_service) | - | CPU | S · - | yes | n/c | KEEP (ours; fix in the VDI) |
 | L11 | `persist.window.screen.dpi=460` set by hand (`docs/display.md:42`) | donor default 540 | UI scale | S · - | **no** | ok (460) | REMOVE as hand state: put it in `asteroids.para` (CONFIG) |
 | L12 | Anco display: guest UBWC off, guest libgui patched to the old delegator protocol, QTI gralloc handle conversion (`build-anco-adreno.sh:42,189-205`, `platform/qcom/display/gralloc_priv.cpp`) | Kirin broker/libdelegator | Android apps' display | L at build · - | yes | n/c | KEEP (closed broker) |
+| L13 | Composer direct scanout: a commit that finds the previous one still pending (EBUSY) is retried blocking; a failed direct commit falls back to client composition (a GPU redraw) for that frame (`composer_vdi.cpp` SubmitDirect, CommitFrame) | one in-flight atomic commit per CRTC in DRM | render_service frame pacing | S (shows as `busy_total`, `direct_failures` in the composer's hilog submit line) · - | yes | ok | KEEP (standard DRM pacing); `health.sh` display line |
 
 ### M. Telephony
 

@@ -16,8 +16,12 @@ composer VDI → panel. Allocator: Huawei's allocator_host with our buffer VDI.
   (told every layer is client composition) redrew its layer into the framebuffer every frame and imported the buffer
   afresh each time (~9500 imports in minutes, 15-28 fps after a while), and a "black shape" was the framebuffer
   scanned out while still drawn into. Multi-layer frames still take the client path, where the shape could appear.
-- Commits are `DRM_MODE_ATOMIC_NONBLOCK` with the GPU fence as the plane's input fence (blocking fallback on EBUSY,
-  never seen); power-on and test commits block.
+- Commits are `DRM_MODE_ATOMIC_NONBLOCK` with the GPU fence as the plane's input fence (blocking fallback on EBUSY);
+  power-on and test commits block. Until 2026-12-18 only the client path did this: the direct path (every frame)
+  polled the fence and committed blocking, which held render_service's composer thread 8.3 ms per frame (p90 16 ms);
+  now 4.4 / 8.3 ms, app open 79 -> 87 fps (docs/baseline/2026-12-16-graphics.md, round 2026-12-18). The periodic
+  `submit` hilog line (ACE5_DISPLAY) ends with `route=DIRECT|CLIENT busy_total=<EBUSY retries>
+  direct_failures=<n>`; scripts/health.sh reads it.
 - Present-fence leak (sheng's present-fence-export, found again): Huawei's `libdisplay_composer_service_1.5` dups each
   commit's present fence and then `Move()`s the original without closing it: +100 fds/s while the screen moved
   (limit 32768). `donor/pura70proplus-7.0.0.107/patches/patch-insns.py` NOPs the two Moves after `replyCommandCnt_++`; the library is in the

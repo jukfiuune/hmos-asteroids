@@ -11,6 +11,7 @@
 #   - the app freezer: kstate and its two clients, lowpower_manager's channel, apps killed while frozen at launch (scripts/freezer-check.sh)
 #   - thermal: zones, HDI, policy active, actuators linked and writable, mismatches, the shutdown test switch, last action
 #   - the keyboard: Celia running, its HAP (donor or bound copy), enabled languages and their dictionaries, IME crash logs
+#   - display: the composer's scanout route, queued commits and direct-scanout failures (hilog)
 # Each line starts with ok or a "!" for something to look at.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -142,3 +143,12 @@ pgrep -f powerlog-phone >/dev/null && echo "    (powerlog is running)"
 scripts/cellular-check.sh
 scripts/storage-check.sh
 scripts/freezer-check.sh
+# Display: the composer VDI's last periodic submit line (hilog, through asteroids_hsh): the route render_service's
+# frames take (DIRECT: its buffer on an SDE plane; CLIENT: a GPU redraw per frame), commits queued behind a pending one
+# (busy_total) and direct-scanout failures since composer_host started. Logged only while frames are submitted.
+l=$(./port hsh 'hilog -x | grep "ACE5_DISPLAY" | grep "submit frames=" | tail -1' 2>/dev/null | grep -o "route=.*")
+case "$l" in
+    route=DIRECT*direct_failures=0) echo "ok  display: $l" ;;
+    "") echo "    display: no composer submit line in hilog yet (no frames since the log rotated?)" ;;
+    *) echo "!   display: $l (docs/display.md)" ;;
+esac

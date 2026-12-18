@@ -680,12 +680,16 @@ struct SubmitMetrics {
         if (total>maximum) maximum=total;
         if (total>25000000ULL) ++slow;
         if (t[5]-begin < 2000000000ULL) return;
-        Ace5Log("submit frames=%llu span_ms=%llu avg_us fence=%llu import=%llu props=%llu commit=%llu cleanup=%llu max_us=%llu over25ms=%llu",
+        // asteroids: route, EBUSY retries (a commit queued behind the previous one, then blocking) and direct-scanout
+        // failures (each falls back to client composition: a GPU redraw per frame) since start; scripts/health.sh.
+        Ace5Log("submit frames=%llu span_ms=%llu avg_us fence=%llu import=%llu props=%llu commit=%llu cleanup=%llu max_us=%llu over25ms=%llu "
+            "route=%s busy_total=%llu direct_failures=%llu",
             (unsigned long long)frames, (unsigned long long)((t[5]-begin)/1000000),
             (unsigned long long)(sum[0]/frames/1000), (unsigned long long)(sum[1]/frames/1000),
             (unsigned long long)(sum[2]/frames/1000), (unsigned long long)(sum[3]/frames/1000),
             (unsigned long long)(sum[4]/frames/1000), (unsigned long long)(maximum/1000),
-            (unsigned long long)slow);
+            (unsigned long long)slow, directRoute ? "DIRECT" : "CLIENT", (unsigned long long)pipelineBusy,
+            (unsigned long long)directFailures);
         Metric("submit frames=%llu span_ms=%llu avg_us fence=%llu import=%llu props=%llu commit=%llu cleanup=%llu max_us=%llu over25ms=%llu busy_total=%llu",
             (unsigned long long)frames, (unsigned long long)((t[5]-begin)/1000000),
             (unsigned long long)(sum[0]/frames/1000), (unsigned long long)(sum[1]/frames/1000),
@@ -933,6 +937,9 @@ int CommitFrame(int32_t &fence)
     }
     if (result) {
         ++directFailures; preparedDirectLayer = 0; requireClientFrame = true;
+        if (directFailures == 1 || directFailures % 100 == 0)
+            Ace5Log("direct scanout failed (%llu so far, errno=%d): client composition for this frame",
+                (unsigned long long)directFailures, errno);
         submitMetrics.continuous = false;
     }
     return result;
