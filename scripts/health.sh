@@ -17,6 +17,8 @@
 #   - mounts: the mount table under 3000 entries (gaps F9); /dev/null a character device (gaps F10)
 #   - UBWC: the scan-out buffer compressed, no fallback marker (gaps L15)
 #   - the Android container build identity: the guest reports the configured fingerprint (gaps Q8)
+#   - Huawei customisation: devmodel/vendorcountry taken, region layer listed, our model and corner radius kept, a
+#     default theme activated, none of the region's nine apps installed from its packages (gaps A9, A11)
 # Each line starts with ok or a "!" for something to look at.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -224,3 +226,36 @@ case "$l" in
     char) echo "ok  /dev/null: character device" ;;
     *) echo "!   /dev/null: not a character device: $l (gaps F10)" ;;
 esac
+# Huawei customisation (gaps A9, A11): cust init took devmodel/vendorcountry from the command line (device.conf
+# CUST_*), the region layer is in the layer list, our name/model and corner radius kept over the HBN-AL10 and region
+# parameter files, a default theme activated for user 100, and none of the region's nine apps installed from the
+# region's packages (an installed HAP identical to one in region_comm/china/app) unless /data/asteroids/region-apps
+# allows them. The same bundle installed from elsewhere (com.droi.tong was, 2026-12-17, a newer build) is only noted.
+python3 scripts/m0net.py sh '
+. /asteroids/boot/device.conf
+bp() { chroot /hmos-root /system/bin/param get "$1" 2>/dev/null | grep -v "fail!" | tr -d " \n"; }
+d=$(bp const.cust.devmodel); v=$(bp const.cust.vendor)/$(bp const.cust.region); l=$(bp const.cust.config_dir_layer)
+case "$d $v:$l" in
+    "$CUST_DEVMODEL $CUST_VENDORCOUNTRY:"*/sys_prod/variant/region_comm/china*) echo "ok  cust: devmodel $d, $v, region layer in the layer list";;
+    *) echo "!   cust: devmodel \"$d\", vendor/region \"$v\", region layer $(echo "$l" | grep -q region_comm && echo in || echo MISSING) (gaps A9)";;
+esac
+m=$(bp const.product.model); r=$(bp const.product.device_radius); st=$(bp const.telephony.satellite.supported)
+case "$m" in "$MODEL_BASE"|"$MODEL_PRO") [ "$r" != 48 ] && [ "$st" != 1 ] && echo "ok  model $m kept, corner radius not the Pura 48, no satellite" ||
+    echo "!   corner radius $r / satellite.supported $st: the HBN-AL10 or region file bound back? (gaps A9)";; *) echo "!   const.product.model \"$m\": the HBN-AL10 parameter file won (gaps A9)";; esac
+T=/hmos-root/data/service/el1/public/themes/100
+[ -n "$(find $T/a/system $T/b/system -mindepth 1 2>/dev/null | head -1)" ] && echo "ok  theme: default theme activated for user 100" ||
+    echo "!   theme: none activated for user 100 (wallpaper sets fail; gaps A9)"
+RA=/hmos-root/sys_prod/variant/region_comm/china/app; P=/hmos-root/data/app/el1/bundle/public; i=""; o=""
+for e in com.droi.tong:DroiTong com.huawei.hmos.fut:FeedbackAssistant com.huawei.hmos.hiskytone:HiSkyTone \
+        com.huawei.hmsapp.hiai:HwAIEngine com.huawei.hmos.motiongesture:HwMotionGesture com.huawei.hmos.quickpay:HwQuickPay \
+        com.huawei.hmos.newcallingdcsdk:newcallingdcsdk com.huawei.hmos.penglaimodeassistant:PenglaiModeAssistant \
+        com.huawei.hmos.skytone:SkyTone; do
+    b=${e%%:*}; [ -d $P/$b ] || continue; s=""
+    for h in $P/$b/*.hap; do for g in $RA/${e#*:}/*.hap; do cmp -s "$h" "$g" && s=1; done; done
+    [ -n "$s" ] && i="$i $b" || o="$o $b"
+done
+[ -n "$o" ] && echo "    region-named bundles installed from elsewhere (not the region package):$o"
+if [ -e /data/asteroids/region-apps ]; then echo "    region apps allowed (/data/asteroids/region-apps): from the region:${i:- none}";
+elif [ -z "$i" ]; then echo "ok  region apps kept out (none of the nine installed from the region; gaps A11)";
+else echo "!   region apps installed from the region though kept out:$i (gaps A11)"; fi
+' 30

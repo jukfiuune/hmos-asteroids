@@ -48,9 +48,33 @@ sed 's/"run-on-create" *: *false/"run-on-create": true/; s/"auto-restart" *: *tr
 sed -e '/<pipe name="offload_output"/,/<\/pipe>/d' -e 's/,offload_output//g' \
     -e '/name="Speaker_Out"/s/supportPipes="[^"]*"/supportPipes="primary_output"/' \
     $X/vendor/etc/audio/audio_policy_config.xml > $O/audio_policy_config.xml
-# Preload apps: the preload partition's policy directory added to the base layers (Huawei's OEM info would select it).
-{ cat $X/system/system/etc/cust/baselayer.cfg; printf '\n# asteroids: the preload partition\n/preload/HBN-AL10/all/cn\n'; } \
-    > $O/baselayer.cfg
+# The customisation layers' parameters (gaps.md A9). With devmodel/vendorcountry in the command line (device.conf
+# CUST_*), cust init adds sys_prod/variant/hw_oem/$CUST_DEVMODEL and its region layer region_comm/china, above
+# /sys_prod: their hw_defaults.para would set the donor's model and name (and the region's corner radius) over ours.
+# Ours: the hw_oem file with our name and model per variant (the donor's software.model left out, as before:
+# "default"), without its satellite parameters (const.telephony.satellite.*: supported=1 adds a "Satellite network"
+# page to Settings; this phone has no satellite radio, telephony.para's 0 stays), and the region file without
+# const.product.device_radius (48, the Pura's; ours stays real_device_radius 44.4).
+HO=$X/sys_prod/variant/hw_oem/$CUST_DEVMODEL/etc/param/hw_defaults.para
+RC=$X/sys_prod/variant/region_comm/china/etc/param/hw_defaults.para
+for f in $HO $RC; do [ -f $f ] || { echo "build-etc: no $f" >&2; exit 1; }; done
+for v in BASE PRO; do
+    eval "name=\$NAME_$v model=\$MODEL_$v"
+    sed -e "s/^const.product.name=.*/const.product.name=$name/; s/^const.product.model=.*/const.product.model=$model/" \
+        -e '/^const.software.model=/d; /^const.telephony.satellite\./d' $HO > $O/hw_oem_defaults-$model.para
+    grep -q "^const.product.model=$model$" $O/hw_oem_defaults-$model.para || { echo "build-etc: model not set in $HO" >&2; exit 1; }
+done
+sed '/^const.product.device_radius=/d' $RC > $O/region_defaults.para
+# The region layer's preinstalled apps kept out (gaps.md A11, the user's choice): empty copies of its install list and
+# of the privilege lists that exist for those apps, bound over the region's own (prep.d/30-configs.sh); the donor's
+# files and the system's own install lists are not touched. The build stops if the region's list names other apps.
+RA=$X/sys_prod/variant/region_comm/china/etc/app
+mkdir -p $O/region-app-off
+n=$(grep -c '"app_dir"' $RA/install_list.json)
+[ "$n" = 9 ] || { echo "build-etc: the region's install list has $n apps, not the 9 gaps.md A11 names" >&2; exit 1; }
+echo '{"install_list": []}' > $O/region-app-off/install_list.json
+echo '{"install_list": []}' > $O/region-app-off/install_list_capability.json
+echo '[]' > $O/region-app-off/install_list_permissions.json
 # The RIL host: the donor's AT vendor library (OpenHarmony's reference one) through asteroids_atd's pty, instead of
 # Huawei's Balong transport.
 { sed -e 's|^const.sys.radio.vendorlib.path=.*|const.sys.radio.vendorlib.path=libril_vendor.z.so|' \

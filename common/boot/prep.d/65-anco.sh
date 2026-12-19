@@ -27,7 +27,10 @@ SPB="etc/bootanimation/bootanimation_custom_config.json etc/oobe etc/window/reso
 etc/graphic/hgm_policy_config.xml etc/soc_perf/socperf_resource_config.xml etc/soc_perf/socperf_boost_config.xml \
 etc/soc_perf/socperf_boost_config_ext.xml etc/efficiency_manager/socperf_power_config.xml \
 etc/camera/CameraProfiles.json etc/param/hw_defaults.para \
-etc/thermal_config/thermal_service_config.xml etc/thermal_config/thermal_hdi_config.xml"
+etc/thermal_config/thermal_service_config.xml etc/thermal_config/thermal_hdi_config.xml \
+variant/hw_oem/$CUST_DEVMODEL/etc/param/hw_defaults.para variant/region_comm/china/etc/param/hw_defaults.para \
+variant/region_comm/china/etc/app/install_list.json variant/region_comm/china/etc/app/install_list_capability.json \
+variant/region_comm/china/etc/app/install_list_permissions.json"
 CAP=/hmos-ram/anco-sysprod
 for d in $SPB; do
     [ -e "$R/sys_prod/$d" ] || continue

@@ -11,7 +11,6 @@ b socperf_power_config.xml sys_prod/etc/efficiency_manager/socperf_power_config.
 b bluetooth_service.json system/profile/bluetooth_service.json
 b audio_policy_config.xml vendor/etc/audio/audio_policy_config.xml
 b CameraProfiles.json sys_prod/etc/camera/CameraProfiles.json
-b baselayer.cfg system/etc/cust/baselayer.cfg
 b ril-common.para chip_prod/etc/ril_param/common.para
 b security/trusted_root_ca.json system/etc/security/trusted_root_ca.json
 b security/trusted_apps_sources.json system/etc/security/trusted_apps_sources.json
@@ -28,9 +27,36 @@ mount --bind $A/android/bluetooth/libbt_vendor_sheng.so $R/vendor/lib64/libbt_ve
 # the device tree's model (the base or Pro overlay, chosen by OEM ID).
 PBID=$(sed -n 's/^androidboot.pbid = "\(.*\)"$/\1/p' /proc/bootconfig)
 if [ "$PBID" = Pro ] || { [ -z "$PBID" ] && grep -q Pro /proc/device-tree/model 2>/dev/null; }; then
-    b hw_defaults-$MODEL_PRO.para sys_prod/etc/param/hw_defaults.para
+    MODEL=$MODEL_PRO
 else
-    b hw_defaults-$MODEL_BASE.para sys_prod/etc/param/hw_defaults.para
+    MODEL=$MODEL_BASE
+fi
+b hw_defaults-$MODEL.para sys_prod/etc/param/hw_defaults.para
+# Huawei customisation (gaps.md A9): devmodel= and vendorcountry= in HarmonyOS's command line, as a stock phone's
+# bootloader passes them from OEMINFO; libhmos_cust_init sets const.cust.devmodel/vendor/region from them and builds
+# the layer list (hw_oem/$CUST_DEVMODEL, its region layer region_comm/china with the default theme, cust/hw/cn, the
+# preload layer). Their parameter files sit above /sys_prod: ours over them keep this phone's name and model and
+# its corner radius (build-etc.sh).
+if [ -f /hmos-ram/cmdline ] && [ -n "$CUST_DEVMODEL" ] && [ -n "$CUST_VENDORCOUNTRY" ]; then
+    c=$(sed -e 's/ devmodel=[^ ]*//g; s/ vendorcountry=[^ ]*//g' /hmos-ram/cmdline)
+    echo "$c devmodel=$CUST_DEVMODEL vendorcountry=$CUST_VENDORCOUNTRY" > /hmos-ram/cmdline
+    log "cust: devmodel=$CUST_DEVMODEL vendorcountry=$CUST_VENDORCOUNTRY"
+    b hw_oem_defaults-$MODEL.para sys_prod/variant/hw_oem/$CUST_DEVMODEL/etc/param/hw_defaults.para
+    b region_defaults.para sys_prod/variant/region_comm/china/etc/param/hw_defaults.para
+    # The region's nine preinstalled apps kept out (gaps.md A11): empty install and privilege lists over its own,
+    # unless /data/asteroids/region-apps exists (then the stock lists stay and the installer adds the apps).
+    if [ -e /data/asteroids/region-apps ]; then
+        log "cust: region apps ALLOWED (/data/asteroids/region-apps): the region's install lists stay (gaps.md A11)"
+    else
+        k=0
+        for f in install_list.json install_list_capability.json install_list_permissions.json; do
+            mount --bind $A/etc/region-app-off/$f $R/sys_prod/variant/region_comm/china/etc/app/$f && k=$((k+1))
+        done
+        [ $k = 3 ] && log "cust: region apps kept out (empty install lists over region_comm/china/etc/app; gaps.md A11)" ||
+            log "cust: region apps NOT kept out: $k of 3 empty lists bound (gaps.md A11)"
+    fi
+else
+    log "cust: NOT set (no /hmos-ram/cmdline or device.conf CUST_*): no region layer, no default theme (gaps.md A9)"
 fi
 # The chip's name for apps: deviceInfo.chipType is ohos.boot.hardware, which M1 passes as "asteroids" in the command
 # line and bootconfig it binds over /proc (any name without Kirin configs will do). Init takes the value up to the

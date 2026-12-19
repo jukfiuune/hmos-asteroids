@@ -62,7 +62,8 @@ images are kept on the build PC in `~/harmony-build-ref/m1-backup/` (the read-on
      tmpfs for metadata/log/mnt/storage/tmp, `/dev`, `/proc`, `/sys` rbound, binderfs.
   7. Hides every partition's `etc/init` and installs the service set (`/asteroids/init`: make-m1-services.py's plus ours).
   8. Writes HarmonyOS's `/proc/cmdline` and `/proc/bootconfig` (bound over the real ones): `ohos.boot.hardware`,
-     `ohos.boot.selinux=permissive`, `enforcing=0`.
+     `ohos.boot.selinux=permissive`, `enforcing=0`. prep.d/30-configs.sh adds the chip name and, as a stock phone's bootloader does from OEMINFO,
+     `devmodel=` and `vendorcountry=` (device.conf `CUST_*`), from which cust init picks the customisation layers (gaps.md A9).
   9. Runs `/asteroids/boot/prep.sh` (its steps in `prep.d/`, [framework.md](framework.md)), which also binds
      `/asteroids` into the root for the init services in `/asteroids/init/asteroids-helpers.cfg`.
   10. Waits for `/tmp/m1-go` if `/data/asteroids/hold` exists (else goes straight on), then binds the root
