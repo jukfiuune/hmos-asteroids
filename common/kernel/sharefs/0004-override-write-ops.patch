@@ -1,0 +1,237 @@
+sharefs override mounts (storage_daemon's Docs view, data "override" or "override_support_delete"): the write operations
+CONFIG_SHAREFS_SUPPORT_WRITE carries (create, mkdir; unlink, rmdir, rename with override_support_delete), built always
+and refused on other mounts as a build without it refuses them. Access is decided above, by patch 0003's permission
+(mode for owner and group, a DEC grant on the directory for other apps); the lower call runs as the owner of the lower
+directory, so a granted app's new file in Docs gets the file manager's owner (20001006:file_manager under setgid) and
+hmdfs's mode check below does not refuse it. Without this no app other than the owner could create anything in Docs
+(the browser's downloads into Download/<bundle> failed "access deny"). docs/hmdfs-plan.md patch S3, write half;
+gaps.md A7.
+Also: the negative lookup takes the lower dentry through lookup_one_len_unlocked (revalidated) instead of d_lookup,
+which handed back hmdfs's stale dentry of a deleted name, so creating a name again after deleting it failed EEXIST.
+diff -ru a/fs/sharefs/inode.c b/fs/sharefs/inode.c
+--- a/fs/sharefs/inode.c	2026-12-19 23:06:36.274735959 +0200
++++ b/fs/sharefs/inode.c	2026-12-19 23:06:58.038737401 +0200
+@@ -10,9 +10,7 @@
+  */
+ 
+ #include "sharefs.h"
+-#ifdef CONFIG_SHAREFS_SUPPORT_WRITE
+ #include "authentication.h"
+-#endif
+ 
+ static int sharefs_getattr(struct mnt_idmap *idmap, const struct path *path, struct kstat *stat, 
+                           u32 request_mask, unsigned int flags)
+@@ -127,7 +125,33 @@
+ 	return -EACCES;
+ }
+ 
+-#ifdef CONFIG_SHAREFS_SUPPORT_WRITE
++/*
++ * Write operations on override mounts (asteroids patch 0004; docs/hmdfs-plan.md patch S3, write half): built always,
++ * refused on other mounts as a build without CONFIG_SHAREFS_SUPPORT_WRITE refuses them. Access was decided above the
++ * lower file system by sharefs_override_permission (the mode for owner and group, a DEC grant for other apps); the
++ * lower call then runs as the owner of the lower directory, so new entries in Docs get the owner the file manager
++ * gives them (20001006:file_manager under setgid) and the lower mode check does not refuse a granted app.
++ * "override" allows create and mkdir; "override_support_delete" also unlink, rmdir and rename.
++ */
++static const struct cred *sharefs_as_lower_owner(struct inode *lower_dir)
++{
++	struct cred *cred = prepare_creds();
++
++	if (!cred)
++		return NULL;
++	cred->fsuid = lower_dir->i_uid;
++	cred->fsgid = lower_dir->i_gid;
++	return override_creds(cred);
++}
++
++static void sharefs_revert_owner(const struct cred *old_cred)
++{
++	const struct cred *cur_cred = current->cred;
++
++	revert_creds(old_cred);
++	put_cred(cur_cred);
++}
++
+ static int sharefs_create(struct mnt_idmap *idmap, struct inode *dir, struct dentry *dentry,
+ 			 umode_t mode, bool want_excl)
+ {
+@@ -136,9 +160,10 @@
+ 	struct dentry *lower_parent_dentry = NULL;
+ 	struct path lower_path;
+ 	const struct cred *saved_cred = NULL;
+-	__u16 child_perm;
+ 
+-	saved_cred = sharefs_override_file_fsids(dir, &child_perm);
++	if (!sharefs_is_override(dir->i_sb))
++		return -EACCES;
++	saved_cred = sharefs_as_lower_owner(sharefs_lower_inode(dir));
+ 	if (!saved_cred) {
+ 		err = -ENOMEM;
+ 		return err;
+@@ -160,7 +185,7 @@
+ out:
+ 	unlock_dir(lower_parent_dentry);
+ 	sharefs_put_lower_path(dentry, &lower_path);
+-	sharefs_revert_fsids(saved_cred);
++	sharefs_revert_owner(saved_cred);
+ 	return err;
+ }
+ 
+@@ -171,9 +196,10 @@
+ 	struct dentry *lower_parent_dentry = NULL;
+ 	struct path lower_path;
+ 	const struct cred *saved_cred = NULL;
+-	__u16 child_perm;
+ 
+-	saved_cred = sharefs_override_file_fsids(dir, &child_perm);
++	if (!sharefs_is_override(dir->i_sb))
++		return -EPERM;
++	saved_cred = sharefs_as_lower_owner(sharefs_lower_inode(dir));
+ 	if (!saved_cred) {
+ 		err = -ENOMEM;
+ 		return err;
+@@ -198,7 +224,7 @@
+ out:
+ 	unlock_dir(lower_parent_dentry);
+ 	sharefs_put_lower_path(dentry, &lower_path);
+-	sharefs_revert_fsids(saved_cred);
++	sharefs_revert_owner(saved_cred);
+ 	return err;
+ }
+ 
+@@ -209,7 +235,13 @@
+ 	struct inode *lower_dir_inode = sharefs_lower_inode(dir);
+ 	struct dentry *lower_dir_dentry = NULL;
+ 	struct path lower_path;
++	const struct cred *saved_cred = NULL;
+ 
++	if (!sharefs_is_override(dir->i_sb) || !SHAREFS_SB(dir->i_sb)->override_support_delete)
++		return -EPERM;
++	saved_cred = sharefs_as_lower_owner(sharefs_lower_inode(dir));
++	if (!saved_cred)
++		return -ENOMEM;
+ 	sharefs_get_lower_path(dentry, &lower_path);
+ 	lower_dentry = lower_path.dentry;
+ 	dget(lower_dentry);
+@@ -228,6 +260,7 @@
+ 	unlock_dir(lower_dir_dentry);
+ 	dput(lower_dentry);
+ 	sharefs_put_lower_path(dentry, &lower_path);
++	sharefs_revert_owner(saved_cred);
+ 	return err;
+ }
+ 
+@@ -237,7 +270,13 @@
+ 	struct dentry *lower_dentry;
+ 	struct dentry *lower_dir_dentry;
+ 	struct path lower_path;
++	const struct cred *saved_cred = NULL;
+ 
++	if (!sharefs_is_override(dir->i_sb) || !SHAREFS_SB(dir->i_sb)->override_support_delete)
++		return -EPERM;
++	saved_cred = sharefs_as_lower_owner(sharefs_lower_inode(dir));
++	if (!saved_cred)
++		return -ENOMEM;
+ 	sharefs_get_lower_path(dentry, &lower_path);
+ 	lower_dentry = lower_path.dentry;
+ 	lower_dir_dentry = lock_parent(lower_dentry);
+@@ -255,6 +294,7 @@
+ out:
+ 	unlock_dir(lower_dir_dentry);
+ 	sharefs_put_lower_path(dentry, &lower_path);
++	sharefs_revert_owner(saved_cred);
+ 	return err;
+ }
+ 
+@@ -270,10 +310,16 @@
+ 	struct dentry *trap = NULL;
+ 	struct path lower_old_path, lower_new_path;
+ 	struct renamedata rename_data;
++	const struct cred *saved_cred = NULL;
+ 
+ 	if (flags)
+ 		return -EINVAL;
+ 
++	if (!sharefs_is_override(new_dir->i_sb) || !SHAREFS_SB(new_dir->i_sb)->override_support_delete)
++		return -EPERM;
++	saved_cred = sharefs_as_lower_owner(sharefs_lower_inode(new_dir));
++	if (!saved_cred)
++		return -ENOMEM;
+ 	sharefs_get_lower_path(old_dentry, &lower_old_path);
+ 	sharefs_get_lower_path(new_dentry, &lower_new_path);
+ 	lower_old_dentry = lower_old_path.dentry;
+@@ -318,9 +364,9 @@
+ 	dput(lower_new_dir_dentry);
+ 	sharefs_put_lower_path(old_dentry, &lower_old_path);
+ 	sharefs_put_lower_path(new_dentry, &lower_new_path);
++	sharefs_revert_owner(saved_cred);
+ 	return err;
+ }
+-#endif
+ 
+ static int sharefs_setattr(struct mnt_idmap *idmap, struct dentry *dentry, struct iattr *ia)
+ {
+@@ -410,13 +456,11 @@
+ 	.getattr	= sharefs_getattr,
+ 	.listxattr	= sharefs_listxattr,
+ 	.setattr	= sharefs_setattr,
+-#ifdef CONFIG_SHAREFS_SUPPORT_WRITE
+ 	.unlink		= sharefs_unlink,
+ 	.rmdir		= sharefs_rmdir,
+ 	.rename		= sharefs_rename,
+ 	.create		= sharefs_create,
+ 	.mkdir		= sharefs_mkdir,
+-#endif
+ };
+ 
+ const struct inode_operations sharefs_main_iops = {
+diff -ru a/fs/sharefs/lookup.c b/fs/sharefs/lookup.c
+--- a/fs/sharefs/lookup.c	2026-12-19 23:06:36.274830716 +0200
++++ b/fs/sharefs/lookup.c	2026-12-19 23:12:47.254909830 +0200
+@@ -207,7 +207,6 @@
+ 	struct dentry *lower_dentry;
+ 	const char *name;
+ 	struct path lower_path;
+-	struct qstr this;
+ 	struct dentry *ret_dentry = NULL;
+ 
+ 	/* must initialize dentry operations */
+@@ -244,29 +243,17 @@
+ 	if (err && err != -ENOENT)
+ 		goto out;
+ 
+-	/* instantiate a new negative dentry */
+-	this.name = name;
+-	this.len = strlen(name);
+-	this.hash = full_name_hash(lower_dir_dentry, this.name, this.len);
+-	lower_dentry = d_lookup(lower_dir_dentry, &this);
+-	if (lower_dentry)
+-		goto setup_lower;
+-
+-	lower_dentry = d_alloc(lower_dir_dentry, &this);
+-	if (!lower_dentry) {
+-		err = -ENOMEM;
+-		goto out;
+-	}
+-
+ 	/*
+-	 * Calling ->lookup instead of d_add will give the lower fs a chance
+-	 * to allocate the d_fsdata field but will still instantiate and hash the
+-	 * lower_dentry. Without this, sharefs could not stack on top of itself.
++	 * A negative dentry: the lower one through lookup_one_len_unlocked, which revalidates (asteroids patch 0004).
++	 * d_lookup returned hmdfs's cached dentry of a deleted name without its d_revalidate, and a create on it then
++	 * failed with EEXIST (create, delete, create the same name again).
+ 	 */
+-	d_inode(lower_dir_dentry)->i_op->lookup(d_inode(lower_dir_dentry),
+-						lower_dentry, flags);
++	lower_dentry = lookup_one_len_unlocked(name, lower_dir_dentry, strlen(name));
++	if (IS_ERR(lower_dentry)) {
++		err = PTR_ERR(lower_dentry);
++		goto out;
++	}
+ 
+-setup_lower:
+ 	lower_path.dentry = lower_dentry;
+ 	lower_path.mnt = mntget(lower_dir_mnt);
+ 	sharefs_set_lower_path(dentry, &lower_path);

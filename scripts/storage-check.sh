@@ -93,5 +93,20 @@ for p in sharefs nosharefs; do
         esac
     else bad "Docs not reachable at $U ($n mounts)"; fi
 done
+# Writes through the apps view of Docs (sharefs patch 0004): a browser download is a create in Download/<bundle>.
+# Root makes and removes a probe file in Download through the view; it is created as the lower folder owner.
+V=$I/mnt/user/100/sharefs/docs/currentUser/Download
+if grep -q " /mnt/user/100/sharefs/docs/currentUser .* - sharefs " $MI; then
+    f=$V/.storage-check-probe
+    if echo probe > $f 2>/dev/null; then
+        o=$(stat -c %u:%g $f); rm -f $f
+        [ -e $f ] && bad "Docs view: probe created as $o but not removed (unlink through sharefs)" ||
+            ok "Docs view: create and delete work (new files owned $o, as the folder owner $(stat -c %u:%g $V))"
+    else bad "Docs view: cannot create in Download through sharefs (no write ops: browser downloads fail, gaps.md A7)"; fi
+fi
+# Wallpaper and theme sets (gaps.md A9): SceneBoard refuses them (110012 "not find userThemeList") with no activated theme.
+T=$I/data/service/el1/public/themes/100
+[ -n "$(find $T/a/system $T/b/system -mindepth 1 2>/dev/null | head -1)" ] && ok "themes: an activated theme for user 100 (wallpaper sets can succeed)" ||
+    bad "themes: no activated theme for user 100 (a/system and b/system empty): wallpaper sets fail \"Unable to apply\" (gaps.md A9)"
 grep -a "user docs" /data/local/tmp/asteroids-boot.log | sed "s/^/    /"
 ' 40

@@ -511,6 +511,24 @@ a scratch helper that sets `/dev/access_token_id`, not part of the image):
 - Not covered: creates, deletes and renames through the view (the module is built without SHAREFS_SUPPORT_WRITE);
   grants outside Docs (`/storage/External`, `/mnt/data/fuse`, ...); appspawn's prefix and ignore-case rules.
 
+### Stage 2, write half (2026-12-19, asteroids.img 9249fbc7)
+
+Stage 2 built sharefs without `SHAREFS_SUPPORT_WRITE`, so the Docs view had no create, mkdir, unlink, rmdir or rename:
+an app with a DEC grant could read and rewrite files but not make one. The stock browser's downloads failed after the
+transfer ("download failed. access deny", chromium error 2): it writes into `Download/com.huawei.hmos.browser`, which
+it holds a read-write grant for. Never worked: before stage 2 the plain ext4 bind refused other apps by mode.
+Patch 0004 adds those operations on override mounts only (other mounts refuse them, as without the option). The
+access decision stays where 0003 put it, and the lower call runs as the lower folder's owner. hmdfs then creates the
+file as its own directory inode's owner anyway (`hmdfs_override_file_fsids`), so new files are 20001006:file_manager
+0660 like the Files app's. 0004 also takes the negative lookup's lower dentry through `lookup_one_len_unlocked`.
+`d_lookup` returned hmdfs's stale dentry of a deleted name, and creating that name again failed with EEXIST.
+
+An hmdfs trait found on the way: around each local create, unlink and rename, hmdfs sets the ext4 parent's in-memory
+owner to the caller's fsuid (`hmdfs_override_inode_uid`) and puts it back afterwards. If the operation dirties the
+inode, that temporary owner can reach the disk. Root deleting directly on the hmdfs path (`/storage/media/100/...`)
+left `Download/com.huawei.hmos.browser` owned by 0 after a reboot. Apps go through sharefs or as their own uid, so this
+is a test-tooling hazard: delete as root through the sharefs view (storage-check does) or on ext4, not on hmdfs.
+
 ### Stage 3: hmdfs local mode
 - Kernel: hmdfs.ko with H1-H7 and `-DCONFIG_HMDFS_FS_PERMISSION`; no ENCRYPTION (no peers).
 - Image: as stage 1, plus asteroids for dropping prep.sh's `distributed_file.para` bind (back to the donor's `true`).
