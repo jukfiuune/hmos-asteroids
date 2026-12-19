@@ -14,6 +14,7 @@
 #   - display: the composer's scanout route, queued commits and direct-scanout failures (hilog)
 #   - the GPU shader cache: Turnip's pipeline disk cache set for render_service and filled
 #   - SocPerf: the moved ext boosts and power-mode limits bound, clusters not capped below their tops
+#   - mounts: the mount table under 3000 entries (gaps F9); /dev/null a character device (gaps F10)
 # Each line starts with ok or a "!" for something to look at.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -181,4 +182,18 @@ case "$l" in
     2) echo "ok  SocPerf: ext boosts and power modes bound; clusters at their hardware max" ;;
     2\ capped:*) echo "    SocPerf: bound;${l#2} (a boost ceiling or power-save mode is active, or the screen is off)" ;;
     *) echo "!   SocPerf: ext boosts/power modes bound: ${l%% *} of 2${l#?} (gaps R1)" ;;
+esac
+# Mount table (gaps F9): HarmonyOS's arkwebcore bundle bind doubles in the shared root on every foundation restart;
+# past a few thousand mounts every /proc/mounts reader slows down (65,881 took 96 s to read on 2026-12-19).
+l=$(python3 scripts/m0net.py sh 'n=$(timeout 15 wc -l < /proc/self/mountinfo) || n=unreadable; echo "$n $(timeout 15 grep -c arkwebcore /proc/self/mountinfo)"' 40)
+case "$l" in
+    [0-9]*) n=${l%% *}; if [ "$n" -le 3000 ]; then echo "ok  mounts: $n (arkwebcore ${l#* })"
+            else echo "!   mounts: $n, arkwebcore ${l#* }: doubling on foundation restarts, reboot to clear (gaps F9)"; fi ;;
+    *) echo "!   mounts: table unreadable within 15 s (gaps F9): reboot to clear" ;;
+esac
+# /dev/null (gaps F10): once found as a regular file (an unknown unlink, then a redirect recreated it).
+l=$(python3 scripts/m0net.py sh '[ -c /dev/null ] && echo char || ls -la /dev/null' 10)
+case "$l" in
+    char) echo "ok  /dev/null: character device" ;;
+    *) echo "!   /dev/null: not a character device: $l (gaps F10)" ;;
 esac

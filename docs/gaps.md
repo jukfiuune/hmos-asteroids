@@ -19,7 +19,7 @@ configuration; not debt). Paths: `OK66` = `~/harmony-build/ref/ohos-kernel-6.6` 
 "absent" = not on this machine (would be downloaded from gitee openharmony; not downloaded).
 
 Counts (rows below): PROPER 30 (plus 9 rows retired by those), KEEP 43, REMOVE 17, DECIDE 13, CONFIG 19 = 131.
-Since the audit: F1, A1 and A6 DONE (2026-12-18), A7 added (KEEP), A8 added (DECIDE), A2 now a REMOVE candidate, R3a added (CONFIG), L14 added (KEEP, 2026-12-19), R1 extended to the ext boosts and power modes (2026-12-19).
+Since the audit: F1, A1 and A6 DONE (2026-12-18), A7 added (KEEP), A8 added (DECIDE), A2 now a REMOVE candidate, R3a added (CONFIG), L14 added (KEEP, 2026-12-19), R1 extended to the ext boosts and power modes (2026-12-19), F9 and F10 added (2026-12-19).
 
 ## Measured on the phone today, worth knowing first
 
@@ -92,6 +92,8 @@ Since the audit: F1, A1 and A6 DONE (2026-12-18), A7 added (KEEP), A8 added (DEC
 | F6 | `m2-test.sh`, `hold`, `blackbox` read from `/data/asteroids` by M1/prep as root (`prep.sh:19`, `common/m1/init:210-216`) | dev loop | dev | S · - | yes (absent after wipe) | n/c | DECIDE (dev build only; see group S) |
 | F7 | `migrate-userdata.sh` (one-time move from the pre-2026-11-15 layout) | old layout | none now | L · - | yes | n/a | REMOVE |
 | F8 | M1 fallback service set `common/m1/etc-init/` (used only if `/asteroids/init` is missing) | boot without asteroids | none | - | yes | n/a | REMOVE (or keep as rescue; one line) |
+| F9 | Mount table doubling: HarmonyOS binds the arkwebcore bundle (`/app/el1/bundle/public/com.huawei.hmos.arkwebcore` onto `/data/storage/el1/bundle/arkwebcore` and `/data/app/el1/bundle/public/...`) on every foundation/appspawn start, inside a shared peer group (`shared:41`, root rshared since F1/8a13a1a): each bind propagates to every existing copy, so the count doubles per foundation restart (every render_service restart restarts foundation). 2026-12-19, uptime 10.4 h, after ~15 restarts: 65,881 mounts, 4 x 16,384 arkwebcore entries; reading /proc/mounts took 96 s, grep/umount on it spun, restart scripts timed out. Evidence: `~/harmony-scratch/evidence/mounts-20261219.txt`. A reboot clears it | nothing (a side effect of F1's rshared root) | every /proc/mounts reader, app spawn, health.sh | S · H (health: mount count) | yes | measured | PROPER: make that mount point private or slave before HarmonyOS binds it (prep), or bind it once; to route (storage vs prep) |
+| F10 | `/dev/null` found as a regular file (2026-12-19 09:51, root 0644, 182 bytes, holding capture_scanout's stderr): something unlinked the node, then `svc/capture.sh`'s `>/dev/null 2>&1` recreated it as a file. The unlink is not found: not our scripts (searched for rm/mv/cp/output paths on it), netmanager_base.cfg only reads it (`cp -n /dev/null ...`); it fell within a render_service/foundation restart; `/dev` is one tmpfs shared by M1 and HarmonyOS (and seen by the anco container setup). Restored by hand (`mknod c 1 3`, `dev_null_file`); bogus file kept at `/data/asteroids/devnull-bogus-0951.txt` | - | everything that writes to /dev/null | S · H (health: /dev/null is a character device) | yes | seen once | DECIDE: find the unlinker (audit `/dev` writes during a foundation restart: inotify on /dev); prep could recreate the node at boot |
 
 ### G. Boot completion and display wake
 
