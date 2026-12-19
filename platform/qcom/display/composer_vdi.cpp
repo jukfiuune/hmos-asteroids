@@ -950,6 +950,9 @@ int CommitFrame(int32_t &fence)
 // (DRM_FORMAT_MOD_QCOM_COMPRESSED); the raw bytes go to the directory named in the file (wb-<n>-linear.raw,
 // wb-<n>-ubwc.raw). The panel's CRTC is not touched. A laptop-side decode of the UBWC copy with Turnip, compared with
 // the linear one, says whether SDE's and Mesa's UBWC layouts agree.
+// HAZARD: on 2026-12-19 a run (linear writeback written, UBWC writeback commit refused with EINVAL) was followed by a
+// storm of SMMU faults on the SDE context bank (iova 0x0-0x2c00) and a watchdog bite 30 s later. Don't create the
+// trigger file until that is understood (docs/baseline/2026-12-16-graphics.md, UBWC stage 3).
 uint64_t wbTriggerTime = 0, wbFrames = 0;
 unsigned wbRuns = 0;
 int wbLog = -1;  // <dir>/wb.log during a check: composer_host's own log doesn't reach hilog on every build
