@@ -239,9 +239,9 @@ case "$d $v:$l" in
     "$CUST_DEVMODEL $CUST_VENDORCOUNTRY:"*/sys_prod/variant/region_comm/china*) echo "ok  cust: devmodel $d, $v, region layer in the layer list";;
     *) echo "!   cust: devmodel \"$d\", vendor/region \"$v\", region layer $(echo "$l" | grep -q region_comm && echo in || echo MISSING) (gaps A9)";;
 esac
-m=$(bp const.product.model); r=$(bp const.product.device_radius)
-case "$m" in "$MODEL_BASE"|"$MODEL_PRO") [ "$r" != 48 ] && echo "ok  model $m kept, corner radius not the Pura 48" ||
-    echo "!   corner radius 48 (the region file bound back?)";; *) echo "!   const.product.model \"$m\": the HBN-AL10 parameter file won (gaps A9)";; esac
+m=$(bp const.product.model); r=$(bp const.product.device_radius); st=$(bp const.telephony.satellite.supported)
+case "$m" in "$MODEL_BASE"|"$MODEL_PRO") [ "$r" != 48 ] && [ "$st" != 1 ] && echo "ok  model $m kept, corner radius not the Pura 48, no satellite" ||
+    echo "!   corner radius $r / satellite.supported $st: the HBN-AL10 or region file bound back? (gaps A9)";; *) echo "!   const.product.model \"$m\": the HBN-AL10 parameter file won (gaps A9)";; esac
 T=/hmos-root/data/service/el1/public/themes/100
 [ -n "$(find $T/a/system $T/b/system -mindepth 1 2>/dev/null | head -1)" ] && echo "ok  theme: default theme activated for user 100" ||
     echo "!   theme: none activated for user 100 (wallpaper sets fail; gaps A9)"

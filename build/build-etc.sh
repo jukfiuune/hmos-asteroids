@@ -52,14 +52,16 @@ sed -e '/<pipe name="offload_output"/,/<\/pipe>/d' -e 's/,offload_output//g' \
 # CUST_*), cust init adds sys_prod/variant/hw_oem/$CUST_DEVMODEL and its region layer region_comm/china, above
 # /sys_prod: their hw_defaults.para would set the donor's model and name (and the region's corner radius) over ours.
 # Ours: the hw_oem file with our name and model per variant (the donor's software.model left out, as before:
-# "default"), the region file without const.product.device_radius (48, the Pura's; ours stays real_device_radius 44.4).
+# "default"), without its satellite parameters (const.telephony.satellite.*: supported=1 adds a "Satellite network"
+# page to Settings; this phone has no satellite radio, telephony.para's 0 stays), and the region file without
+# const.product.device_radius (48, the Pura's; ours stays real_device_radius 44.4).
 HO=$X/sys_prod/variant/hw_oem/$CUST_DEVMODEL/etc/param/hw_defaults.para
 RC=$X/sys_prod/variant/region_comm/china/etc/param/hw_defaults.para
 for f in $HO $RC; do [ -f $f ] || { echo "build-etc: no $f" >&2; exit 1; }; done
 for v in BASE PRO; do
     eval "name=\$NAME_$v model=\$MODEL_$v"
     sed -e "s/^const.product.name=.*/const.product.name=$name/; s/^const.product.model=.*/const.product.model=$model/" \
-        -e '/^const.software.model=/d' $HO > $O/hw_oem_defaults-$model.para
+        -e '/^const.software.model=/d; /^const.telephony.satellite\./d' $HO > $O/hw_oem_defaults-$model.para
     grep -q "^const.product.model=$model$" $O/hw_oem_defaults-$model.para || { echo "build-etc: model not set in $HO" >&2; exit 1; }
 done
 sed '/^const.product.device_radius=/d' $RC > $O/region_defaults.para
