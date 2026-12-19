@@ -14,6 +14,8 @@
 #include <pthread.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/stat.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-heap.h>
@@ -1131,6 +1133,78 @@ void MaybeWritebackCheck()
     if (wbLog >= 0) close(wbLog);
     wbLog = -1;
 }
+// asteroids: MISR layout check (docs/baseline/2026-12-16-graphics.md, "UBWC screen buffers"). A root test tool
+// (common/stress/ubwc-misr) listens on the abstract unix socket "asteroids-misr" with two dma-bufs of one picture,
+// linear and UBWC, rendered by Turnip. Every 60 frames the composer tries to connect; on success it scans out each
+// buffer full-screen in turn (holding the device lock, so render_service's frames wait), tells the tool after each
+// so it can read the panel CRTC's MISR from debugfs, then puts the last frame back. Equal MISRs: SDE decodes
+// Turnip's UBWC bit for bit.
+uint64_t misrFrames = 0;
+bool MisrShow(uint32_t fb)
+{
+    auto *req = drmModeAtomicAlloc();
+    if (!req) return false;
+    bool ok = ScanoutProperties(req, fb, IRect{0, 0, mode.hdisplay, mode.vdisplay}, nullptr, nullptr, true);
+    int rc = -1;
+    for (int attempt = 0; ok && attempt < 50; ++attempt) {
+        rc = drmModeAtomicCommit(drm, req, DRM_MODE_ATOMIC_ALLOW_MODESET, nullptr);
+        if (!rc || errno != EBUSY) break;
+        usleep(2000);
+    }
+    drmModeAtomicFree(req);
+    return ok && !rc;
+}
+void MaybeMisrCheck()
+{
+    if (++misrFrames % 60 || !currentFb) return;
+    int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (s < 0) return;
+    sockaddr_un addr{}; addr.sun_family = AF_UNIX;
+    const char name[] = "asteroids-misr";
+    memcpy(addr.sun_path + 1, name, sizeof(name) - 1);
+    if (connect(s, reinterpret_cast<sockaddr *>(&addr), offsetof(sockaddr_un, sun_path) + 1 + sizeof(name) - 1)) {
+        close(s); return;
+    }
+    timeval tv{5, 0};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    struct { uint64_t modifier[2]; uint32_t pitch[2]; } layout{};
+    uint64_t *modifiers = layout.modifier;
+    char control[CMSG_SPACE(2 * sizeof(int))]{};
+    iovec io{&layout, sizeof(layout)};
+    msghdr msg{}; msg.msg_iov = &io; msg.msg_iovlen = 1; msg.msg_control = control; msg.msg_controllen = sizeof(control);
+    int fds[2]{-1, -1};
+    if (recvmsg(s, &msg, MSG_CMSG_CLOEXEC) == ssize_t(sizeof(layout))) {
+        cmsghdr *c = CMSG_FIRSTHDR(&msg);
+        if (c && c->cmsg_type == SCM_RIGHTS && c->cmsg_len == CMSG_LEN(2 * sizeof(int))) memcpy(fds, CMSG_DATA(c), sizeof(fds));
+    }
+    uint32_t fbs[2]{};
+    for (int i = 0; i < 2 && fds[i] >= 0; ++i) {
+        uint32_t handle = 0;
+        if (drmPrimeFDToHandle(drm, fds[i], &handle)) continue;
+        uint32_t handles[4]{handle}, pitches[4]{layout.pitch[i]}, offsets[4]{};
+        uint64_t mods[4]{modifiers[i]};
+        if (drmModeAddFB2WithModifiers(drm, mode.hdisplay, mode.vdisplay, DRM_FORMAT_ABGR8888, handles, pitches, offsets,
+                mods, &fbs[i], DRM_MODE_FB_MODIFIERS)) fbs[i] = 0;
+        drm_gem_close closeHandle{handle, 0}; ioctl(drm, DRM_IOCTL_GEM_CLOSE, &closeHandle);
+    }
+    char report[160];
+    for (int i = 0; i < 2; ++i) {
+        bool shown = fbs[i] && MisrShow(fbs[i]);
+        int n = snprintf(report, sizeof(report), "shown %d modifier 0x%llx fb %u result %d errno %d\n", i,
+            (unsigned long long)modifiers[i], fbs[i], shown, shown ? 0 : errno);
+        Ace5Log("MISR_CHECK %s", report);
+        if (write(s, report, n) != n) break;
+        char ack;
+        if (read(s, &ack, 1) != 1) break;  // the tool read the MISR (or gave up)
+    }
+    // Back to render_service's last frame, then the test framebuffers go.
+    bool restored = MisrShow(currentFb);
+    Ace5Log("MISR_CHECK restored %d", restored);
+    for (uint32_t fb : fbs) if (fb) drmModeRmFB(drm, fb);
+    for (int fd : fds) if (fd >= 0) close(fd);
+    dprintf(s, "restored %d\n", restored);
+    close(s);
+}
 int BlackPowerOn()
 {
     int heap = open("/dev/dma_heap/system", O_RDONLY | O_CLOEXEC);
@@ -1370,7 +1444,7 @@ extern "C" int32_t SetDisplayClientCrop(uint32_t id, const IRect &rect)
 extern "C" int32_t SetDisplayClientDamage(uint32_t id, std::vector<IRect> &rects)
 { DEVICE_LOCK(id); clientDamage = rects; return OK; }
 extern "C" int32_t Commit(uint32_t id, int32_t &fence)
-{ DEVICE_LOCK(id); int result = CommitFrame(fence); if (!result) MaybeWritebackCheck(); return result; }
+{ DEVICE_LOCK(id); int result = CommitFrame(fence); if (!result) { MaybeWritebackCheck(); MaybeMisrCheck(); } return result; }
 // Explicit test-only entry point for the independent recovery contract test.
 extern "C" int32_t Ace5TestClientBuffer(uint32_t id)
 { DEVICE_LOCK(id); return Submit(true); }
