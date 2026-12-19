@@ -12,7 +12,7 @@ sets `t->from_pid` for one-way calls and reports it as sender_pid ([kernel.md](k
 
 - Preload apps: Huawei's preload package for this build (`update_full_preload_HBN-AL10_all_cn_R3.zip`, 537 MB,
   SHA-256 cc715607...affe0 per the CDN's filelist.xml) unpacked into preload.img (EROFS, 612 MB), now preload_b in
-  super. prep.sh mounts it at `/preload` and binds a baselayer.cfg with `/preload/HBN-AL10/all/cn` added. Eight apps
+  super. prep.sh mounts it at `/preload`; cust init adds `/preload/HBN-AL10/all/cn` to the layer list from the command line's devmodel/vendorcountry (gaps.md A9). Eight apps
   (Ctrip, Kuaishou, Qunar, Toutiao, Vipshop, Weibo, Xiaohongshu, Youku).
 - `asteroids_bundle` (uid system, INSTALL_BUNDLE; `common/boot/svc/bundle-install.sh`) runs bm install only on the directories
   listed in `/data/local/tmp/asteroids-install.list` and empties it, so apps the user removed stay removed. `aa start`
