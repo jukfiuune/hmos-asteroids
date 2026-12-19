@@ -944,6 +944,190 @@ int CommitFrame(int32_t &fence)
     }
     return result;
 }
+// asteroids: writeback check (docs/baseline/2026-12-16-graphics.md, "UBWC screen buffers"). When the file
+// /data/asteroids/wb-check changes, the next frame's scan-out framebuffer is also written back by SDE's writeback
+// connector, on a CRTC and plane the panel doesn't use, once into a linear buffer and once into a UBWC one
+// (DRM_FORMAT_MOD_QCOM_COMPRESSED); the raw bytes go to the directory named in the file (wb-<n>-linear.raw,
+// wb-<n>-ubwc.raw). The panel's CRTC is not touched. A laptop-side decode of the UBWC copy with Turnip, compared with
+// the linear one, says whether SDE's and Mesa's UBWC layouts agree.
+uint64_t wbTriggerTime = 0, wbFrames = 0;
+unsigned wbRuns = 0;
+int wbLog = -1;  // <dir>/wb.log during a check: composer_host's own log doesn't reach hilog on every build
+void WbLog(const char *format, ...)
+{
+    char message[400]; va_list args;
+    va_start(args, format); vsnprintf(message, sizeof(message), format, args); va_end(args);
+    Ace5Log("%s", message);
+    if (wbLog >= 0) dprintf(wbLog, "%s\n", message);
+}
+uint64_t UbwcSize(uint32_t w, uint32_t h, uint32_t &pitch)
+{
+    // SDE's and Mesa's layout for RGBA8888 UBWC: the metadata plane (one byte per 16x4 tile, rows of 64, 16-row
+    // aligned, 4 KiB aligned) and then the pixels (width aligned to 64 pixels, height to 16 rows, 4 KiB aligned).
+    const uint64_t meta = ((uint64_t((((w + 15) / 16) + 63) & ~63U) * ((((h + 3) / 4) + 15) & ~15U)) + 4095) & ~4095ULL;
+    pitch = ((w + 63) & ~63U) * 4;
+    return meta + ((uint64_t(pitch) * ((h + 15) & ~15U) + 4095) & ~4095ULL);
+}
+int WritebackOnce(uint32_t srcFb, bool ubwc, const char *path)
+{
+    const uint32_t w = mode.hdisplay, h = mode.vdisplay;
+    uint32_t wbConnector = 0, wbCrtc = 0, wbPlane = 0, wbIndex = 0;
+    auto *res = drmModeGetResources(drm);
+    if (!res) return FAIL;
+    for (int i = 0; i < res->count_connectors && !wbConnector; ++i) {
+        auto *c = drmModeGetConnector(drm, res->connectors[i]);
+        if (c && c->connector_type == DRM_MODE_CONNECTOR_VIRTUAL) wbConnector = c->connector_id;
+        if (c) drmModeFreeConnector(c);
+    }
+    for (int i = 0; i < res->count_crtcs && !wbCrtc; ++i)
+        if (res->crtcs[i] != crtc) {
+            auto *c = drmModeGetCrtc(drm, res->crtcs[i]);
+            if (c && !c->mode_valid) { wbCrtc = c->crtc_id; wbIndex = i; }
+            if (c) drmModeFreeCrtc(c);
+        }
+    drmModeFreeResources(res);
+    auto *planes = drmModeGetPlaneResources(drm);
+    if (planes) {
+        for (uint32_t i = planes->count_planes; i-- > 0 && !wbPlane;) {
+            auto *p = drmModeGetPlane(drm, planes->planes[i]);
+            if (p && p->plane_id != plane && p->plane_id != secondPlane && !p->crtc_id &&
+                (p->possible_crtcs & (1U << wbIndex))) wbPlane = p->plane_id;
+            if (p) drmModeFreePlane(p);
+        }
+        drmModeFreePlaneResources(planes);
+    }
+    if (!wbConnector || !wbCrtc || !wbPlane) {
+        WbLog("WB_CHECK no writeback path connector=%u crtc=%u plane=%u", wbConnector, wbCrtc, wbPlane);
+        return FAIL;
+    }
+    uint32_t pitch = (w * 4 + 255) & ~255U;
+    uint64_t size = ubwc ? UbwcSize(w, h, pitch) : ((uint64_t(pitch) * h + 4095) & ~4095ULL);
+    int heap = open("/dev/dma_heap/system", O_RDONLY | O_CLOEXEC);
+    if (heap < 0) return FAIL;
+    dma_heap_allocation_data alloc{};
+    alloc.len = size; alloc.fd_flags = O_RDWR | O_CLOEXEC;
+    int rc = ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &alloc); close(heap);
+    if (rc) return FAIL;
+    uint32_t handle = 0, outFb = 0, blob = 0;
+    int result = FAIL;
+    if (!drmPrimeFDToHandle(drm, alloc.fd, &handle)) {
+        uint32_t handles[4]{handle}, pitches[4]{pitch}, offsets[4]{};
+        uint64_t modifiers[4]{ubwc ? DRM_FORMAT_MOD_QCOM_COMPRESSED : DRM_FORMAT_MOD_LINEAR};
+        rc = drmModeAddFB2WithModifiers(drm, w, h, DRM_FORMAT_ABGR8888, handles, pitches, offsets, modifiers, &outFb,
+            DRM_MODE_FB_MODIFIERS);
+        drm_gem_close closeHandle{handle, 0}; ioctl(drm, DRM_IOCTL_GEM_CLOSE, &closeHandle);
+        if (rc) WbLog("WB_CHECK AddFB2 output ubwc=%d failed errno=%d", ubwc, errno);
+    }
+    drmModeModeInfo wbMode = mode;
+    if (outFb && !drmModeCreatePropertyBlob(drm, &wbMode, sizeof(wbMode), &blob)) {
+        int64_t retire = -1;
+        auto *req = drmModeAtomicAlloc();
+        bool ok = req &&
+            Property(req, wbCrtc, DRM_MODE_OBJECT_CRTC, "MODE_ID", blob) >= 0 &&
+            Property(req, wbCrtc, DRM_MODE_OBJECT_CRTC, "ACTIVE", 1) >= 0 &&
+            Property(req, wbConnector, DRM_MODE_OBJECT_CONNECTOR, "CRTC_ID", wbCrtc) >= 0 &&
+            Property(req, wbConnector, DRM_MODE_OBJECT_CONNECTOR, "FB_ID", outFb) >= 0 &&
+            Property(req, wbConnector, DRM_MODE_OBJECT_CONNECTOR, "DST_X", 0) >= 0 &&
+            Property(req, wbConnector, DRM_MODE_OBJECT_CONNECTOR, "DST_Y", 0) >= 0 &&
+            Property(req, wbConnector, DRM_MODE_OBJECT_CONNECTOR, "DST_W", w) >= 0 &&
+            Property(req, wbConnector, DRM_MODE_OBJECT_CONNECTOR, "DST_H", h) >= 0 &&
+            Property(req, wbConnector, DRM_MODE_OBJECT_CONNECTOR, "RETIRE_FENCE", uint64_t(uintptr_t(&retire))) >= 0 &&
+            Property(req, wbPlane, DRM_MODE_OBJECT_PLANE, "FB_ID", srcFb) >= 0 &&
+            Property(req, wbPlane, DRM_MODE_OBJECT_PLANE, "CRTC_ID", wbCrtc) >= 0 &&
+            Property(req, wbPlane, DRM_MODE_OBJECT_PLANE, "SRC_X", 0) >= 0 &&
+            Property(req, wbPlane, DRM_MODE_OBJECT_PLANE, "SRC_Y", 0) >= 0 &&
+            Property(req, wbPlane, DRM_MODE_OBJECT_PLANE, "SRC_W", uint64_t(w) << 16) >= 0 &&
+            Property(req, wbPlane, DRM_MODE_OBJECT_PLANE, "SRC_H", uint64_t(h) << 16) >= 0 &&
+            Property(req, wbPlane, DRM_MODE_OBJECT_PLANE, "CRTC_X", 0) >= 0 &&
+            Property(req, wbPlane, DRM_MODE_OBJECT_PLANE, "CRTC_Y", 0) >= 0 &&
+            Property(req, wbPlane, DRM_MODE_OBJECT_PLANE, "CRTC_W", w) >= 0 &&
+            Property(req, wbPlane, DRM_MODE_OBJECT_PLANE, "CRTC_H", h) >= 0;
+        if (ok) {
+            for (int attempt = 0; attempt < 20; ++attempt) {
+                rc = drmModeAtomicCommit(drm, req, DRM_MODE_ATOMIC_ALLOW_MODESET, nullptr);
+                if (!rc || errno != EBUSY) break;
+                usleep(2000);
+            }
+            if (rc) WbLog("WB_CHECK commit ubwc=%d failed errno=%d", ubwc, errno);
+            else {
+                if (retire >= 0) {
+                    pollfd p{int(retire), POLLIN, 0}; int prc;
+                    do { prc = poll(&p, 1, 1000); } while (prc < 0 && errno == EINTR);
+                    close(int(retire));
+                } else usleep(50000);
+                result = OK;
+            }
+        } else WbLog("WB_CHECK properties missing ubwc=%d", ubwc);
+        if (req) drmModeAtomicFree(req);
+        // Back off: the writeback CRTC, connector and plane released whatever happened above.
+        auto *off = drmModeAtomicAlloc();
+        if (off) {
+            Property(off, wbPlane, DRM_MODE_OBJECT_PLANE, "FB_ID", 0);
+            Property(off, wbPlane, DRM_MODE_OBJECT_PLANE, "CRTC_ID", 0);
+            Property(off, wbConnector, DRM_MODE_OBJECT_CONNECTOR, "FB_ID", 0);
+            Property(off, wbConnector, DRM_MODE_OBJECT_CONNECTOR, "CRTC_ID", 0);
+            Property(off, wbCrtc, DRM_MODE_OBJECT_CRTC, "ACTIVE", 0);
+            Property(off, wbCrtc, DRM_MODE_OBJECT_CRTC, "MODE_ID", 0);
+            for (int attempt = 0; attempt < 20; ++attempt) {
+                rc = drmModeAtomicCommit(drm, off, DRM_MODE_ATOMIC_ALLOW_MODESET, nullptr);
+                if (!rc || errno != EBUSY) break;
+                usleep(2000);
+            }
+            if (rc) WbLog("WB_CHECK release failed errno=%d", errno);
+            drmModeAtomicFree(off);
+        }
+        drmModeDestroyPropertyBlob(drm, blob);
+    }
+    if (outFb) drmModeRmFB(drm, outFb);
+    if (result == OK) {
+        void *map = mmap(nullptr, size, PROT_READ, MAP_SHARED, alloc.fd, 0);
+        int out = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        if (map != MAP_FAILED && out >= 0) {
+            dma_buf_sync sync{DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
+            ioctl(alloc.fd, DMA_BUF_IOCTL_SYNC, &sync);
+            const char *p = static_cast<const char *>(map);
+            for (uint64_t done = 0; done < size;) {
+                ssize_t n = write(out, p + done, size - done);
+                if (n <= 0) { result = FAIL; break; }
+                done += n;
+            }
+            sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+            ioctl(alloc.fd, DMA_BUF_IOCTL_SYNC, &sync);
+        } else result = FAIL;
+        if (map != MAP_FAILED) munmap(map, size);
+        if (out >= 0) close(out);
+    }
+    close(alloc.fd);
+    WbLog("WB_CHECK ubwc=%d crtc=%u connector=%u plane=%u src_fb=%u size=%llu pitch=%u result=%d path=%s",
+        ubwc, wbCrtc, wbConnector, wbPlane, srcFb, (unsigned long long)size, pitch, result, path);
+    return result;
+}
+void MaybeWritebackCheck()
+{
+    if (++wbFrames % 60 || !currentFb) return;
+    struct stat st{};
+    if (stat("/data/asteroids/wb-check", &st)) return;
+    const uint64_t t = uint64_t(st.st_mtim.tv_sec) * 1000000000ULL + st.st_mtim.tv_nsec;
+    if (t == wbTriggerTime) return;
+    wbTriggerTime = t;
+    char dir[200]{};
+    int f = open("/data/asteroids/wb-check", O_RDONLY | O_CLOEXEC);
+    if (f < 0) return;
+    ssize_t n = read(f, dir, sizeof(dir) - 1); close(f);
+    while (n > 0 && (dir[n - 1] == '\n' || dir[n - 1] == ' ')) dir[--n] = 0;
+    if (n <= 0 || dir[0] != '/') return;
+    ++wbRuns;
+    char logPath[260];
+    snprintf(logPath, sizeof(logPath), "%s/wb.log", dir);
+    wbLog = open(logPath, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    for (bool ubwc : {false, true}) {
+        char path[260];
+        snprintf(path, sizeof(path), "%s/wb-%u-%s.raw", dir, wbRuns, ubwc ? "ubwc" : "linear");
+        WritebackOnce(currentFb, ubwc, path);
+    }
+    if (wbLog >= 0) close(wbLog);
+    wbLog = -1;
+}
 int BlackPowerOn()
 {
     int heap = open("/dev/dma_heap/system", O_RDONLY | O_CLOEXEC);
@@ -1183,7 +1367,7 @@ extern "C" int32_t SetDisplayClientCrop(uint32_t id, const IRect &rect)
 extern "C" int32_t SetDisplayClientDamage(uint32_t id, std::vector<IRect> &rects)
 { DEVICE_LOCK(id); clientDamage = rects; return OK; }
 extern "C" int32_t Commit(uint32_t id, int32_t &fence)
-{ DEVICE_LOCK(id); return CommitFrame(fence); }
+{ DEVICE_LOCK(id); int result = CommitFrame(fence); if (!result) MaybeWritebackCheck(); return result; }
 // Explicit test-only entry point for the independent recovery contract test.
 extern "C" int32_t Ace5TestClientBuffer(uint32_t id)
 { DEVICE_LOCK(id); return Submit(true); }

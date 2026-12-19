@@ -1,5 +1,5 @@
 diff --git a/include/vulkan/vulkan_ohos.h b/include/vulkan/vulkan_ohos.h
-index 9a8efa5e3b6..6957716dbb4 100644
+index 9a8efa5..6957716 100644
 --- a/include/vulkan/vulkan_ohos.h
 +++ b/include/vulkan/vulkan_ohos.h
 @@ -123,6 +123,50 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSurfaceOHOS(
@@ -54,7 +54,7 @@ index 9a8efa5e3b6..6957716dbb4 100644
  }
  #endif
 diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
-index 7d3406a647c..eaab89ed782 100644
+index 7d3406a..eaab89e 100644
 --- a/src/freedreno/common/freedreno_devices.py
 +++ b/src/freedreno/common/freedreno_devices.py
 @@ -1481,6 +1481,12 @@ add_gpus([
@@ -71,7 +71,7 @@ index 7d3406a647c..eaab89ed782 100644
              # move to a8xx_base if confirmed needed for a830.
              has_fs_tex_prefetch = False,
 diff --git a/src/freedreno/vulkan/meson.build b/src/freedreno/vulkan/meson.build
-index b0197103975..689088ae3cb 100644
+index b019710..689088a 100644
 --- a/src/freedreno/vulkan/meson.build
 +++ b/src/freedreno/vulkan/meson.build
 @@ -42,6 +42,7 @@ libtu_files = files(
@@ -83,7 +83,7 @@ index b0197103975..689088ae3cb 100644
    'tu_dynamic_rendering.cc',
    'tu_event.cc',
 diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
-index f9fb8e800b9..3631b70238a 100644
+index f9fb8e8..44ed838 100644
 --- a/src/freedreno/vulkan/tu_device.cc
 +++ b/src/freedreno/vulkan/tu_device.cc
 @@ -1,3 +1,5 @@
@@ -204,7 +204,7 @@ index f9fb8e800b9..3631b70238a 100644
                    const VkMemoryAllocateInfo *pAllocateInfo,
                    const VkAllocationCallbacks *pAllocator,
                    VkDeviceMemory *pMem)
-@@ -3776,7 +3841,41 @@ tu_AllocateMemory(VkDevice _device,
+@@ -3776,7 +3841,42 @@ tu_AllocateMemory(VkDevice _device,
                             BUFFER_DEVICE_ADDRESS_ALIGNMENT_ALLOCATE_INFO_VALVE);
     uint64_t alignment = align_info ? align_info->alignment : 0;
  
@@ -236,6 +236,7 @@ index f9fb8e800b9..3631b70238a 100644
 +            if(n<=12 || n%256==0)fprintf(stderr,"SHENG_BLOB_IMPORT n=%u bytes=%d requested=%llu backing=%llu\n",n,h->width,(unsigned long long)pAllocateInfo->allocationSize,(unsigned long long)mem->bo->size);
 +         }
 +         mem->ohos_handle = *h;
++         mem->ohos_modifier = tu_ohos_modifier(h);
 +         mem->ohos_import = true;
 +         static unsigned imports;
 +         unsigned n = p_atomic_inc_return(&imports);
@@ -247,7 +248,7 @@ index f9fb8e800b9..3631b70238a 100644
        assert(fd_info->handleType ==
                  VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT ||
               fd_info->handleType ==
-@@ -3840,8 +3939,10 @@ tu_AllocateMemory(VkDevice _device,
+@@ -3840,8 +3940,10 @@ tu_AllocateMemory(VkDevice _device,
                                 name);
     }
  
@@ -259,7 +260,7 @@ index f9fb8e800b9..3631b70238a 100644
        mem->iova = mem->bo->iova;
     }
  
-@@ -3856,6 +3957,15 @@ tu_AllocateMemory(VkDevice _device,
+@@ -3856,6 +3958,15 @@ tu_AllocateMemory(VkDevice _device,
     if (dedicate_info) {
        mem->image = tu_image_from_handle(dedicate_info->image);
     } else {
@@ -275,7 +276,7 @@ index f9fb8e800b9..3631b70238a 100644
        mem->image = NULL;
     }
  
-@@ -3898,6 +4008,7 @@ tu_AllocateMemory(VkDevice _device,
+@@ -3898,6 +4009,7 @@ tu_AllocateMemory(VkDevice _device,
  
     *pMem = tu_device_memory_to_handle(mem);
  
@@ -283,7 +284,7 @@ index f9fb8e800b9..3631b70238a 100644
     return VK_SUCCESS;
  }
  
-@@ -4751,3 +4862,45 @@ tu_SetDebugUtilsObjectNameEXT(
+@@ -4751,3 +4863,45 @@ tu_SetDebugUtilsObjectNameEXT(
  
     return result;
  }
@@ -330,7 +331,7 @@ index f9fb8e800b9..3631b70238a 100644
 +   return result;
 +}
 diff --git a/src/freedreno/vulkan/tu_device.h b/src/freedreno/vulkan/tu_device.h
-index 8ae5b21e36e..346051fc02e 100644
+index 8ae5b21..9745078 100644
 --- a/src/freedreno/vulkan/tu_device.h
 +++ b/src/freedreno/vulkan/tu_device.h
 @@ -11,6 +11,7 @@
@@ -341,19 +342,20 @@ index 8ae5b21e36e..346051fc02e 100644
  #include "perfcntrs/freedreno_perfcntr.h"
  
  #include "util/rwlock.h"
-@@ -543,6 +544,10 @@ struct tu_device_memory
+@@ -543,6 +544,11 @@ struct tu_device_memory
  
     struct tu_bo *bo;
  
 +   struct OH_NativeBuffer *ohos_buffer;
 +   struct Ace5OHBufferHandle ohos_handle;
++   uint64_t ohos_modifier; /* the handle's layout (tu_ohos_modifier): the copy above has no reserve ints */
 +   bool ohos_import;
 +
     /* for dedicated allocations */
     struct tu_image *image;
  };
 diff --git a/src/freedreno/vulkan/tu_formats.cc b/src/freedreno/vulkan/tu_formats.cc
-index 484035a43de..5cc24fabf0f 100644
+index 484035a..5cc24fa 100644
 --- a/src/freedreno/vulkan/tu_formats.cc
 +++ b/src/freedreno/vulkan/tu_formats.cc
 @@ -756,6 +756,14 @@ tu_get_external_image_format_properties(
@@ -372,7 +374,7 @@ index 484035a43de..5cc24fabf0f 100644
     case VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT:
        switch (pImageFormatInfo->type) {
 diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
-index 478a63b71d4..1c05f2199e0 100644
+index 478a63b..9299a77 100644
 --- a/src/freedreno/vulkan/tu_image.cc
 +++ b/src/freedreno/vulkan/tu_image.cc
 @@ -1,3 +1,4 @@
@@ -437,7 +439,7 @@ index 478a63b71d4..1c05f2199e0 100644
  
     assert(mem);
 +   if (mem->ohos_import) {
-+      result = tu_ohos_bind_layout(device, image, &mem->ohos_handle);
++      result = tu_ohos_bind_layout(device, image, &mem->ohos_handle, mem->ohos_modifier);
 +      if (result != VK_SUCCESS)
 +         return result;
 +   }
@@ -485,7 +487,7 @@ index 478a63b71d4..1c05f2199e0 100644
  tu_GetImageOpaqueCaptureDescriptorDataEXT(VkDevice device,
                                            const VkImageCaptureDescriptorDataInfoEXT *pInfo,
 diff --git a/src/freedreno/vulkan/tu_image.h b/src/freedreno/vulkan/tu_image.h
-index 28de9828cf4..fbfe336c6e5 100644
+index 28de982..fbfe336 100644
 --- a/src/freedreno/vulkan/tu_image.h
 +++ b/src/freedreno/vulkan/tu_image.h
 @@ -21,6 +21,9 @@ struct tu_image
@@ -499,7 +501,7 @@ index 28de9828cf4..fbfe336c6e5 100644
     uint64_t subsampled_metadata_offset;
     uint64_t total_size;
 diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
-index 270a069eb71..5cd9357f074 100644
+index 270a069..5cd9357 100644
 --- a/src/freedreno/vulkan/tu_knl_kgsl.cc
 +++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
 @@ -31,6 +31,14 @@
@@ -566,7 +568,7 @@ index 270a069eb71..5cd9357f074 100644
     tu_debug_bos_del(dev, bo);
     tu_dump_bo_del(dev, bo);
 diff --git a/src/vulkan/registry/vk.xml b/src/vulkan/registry/vk.xml
-index 885e3ed97b0..91ef237b98e 100644
+index 885e3ed..91ef237 100644
 --- a/src/vulkan/registry/vk.xml
 +++ b/src/vulkan/registry/vk.xml
 @@ -31216,7 +31216,7 @@ endif::VK_KHR_internally_synchronized_queues[]
@@ -579,7 +581,7 @@ index 885e3ed97b0..91ef237b98e 100644
                  <enum value="1" name="VK_OHOS_NATIVE_BUFFER_SPEC_VERSION" />
                  <enum value="&quot;VK_OHOS_native_buffer&quot;" name="VK_OHOS_NATIVE_BUFFER_EXTENSION_NAME" />
 diff --git a/src/vulkan/runtime/vk_image.c b/src/vulkan/runtime/vk_image.c
-index 474cd4149e8..12058c10291 100644
+index 474cd41..12058c1 100644
 --- a/src/vulkan/runtime/vk_image.c
 +++ b/src/vulkan/runtime/vk_image.c
 @@ -38,7 +38,7 @@
@@ -610,7 +612,7 @@ index 474cd4149e8..12058c10291 100644
        device->dispatch_table.FreeMemory(
           (VkDevice)device, image->anb_memory, alloc);
 diff --git a/src/vulkan/runtime/vk_image.h b/src/vulkan/runtime/vk_image.h
-index 4518281076f..26def12d346 100644
+index 4518281..26def12 100644
 --- a/src/vulkan/runtime/vk_image.h
 +++ b/src/vulkan/runtime/vk_image.h
 @@ -29,7 +29,7 @@
@@ -641,7 +643,7 @@ index 4518281076f..26def12d346 100644
  vk_image_is_android_native_buffer(struct vk_image *image)
  {
 diff --git a/src/vulkan/runtime/vk_queue.c b/src/vulkan/runtime/vk_queue.c
-index b146acb0cba..e8a7d3844bf 100644
+index b146acb..e8a7d38 100644
 --- a/src/vulkan/runtime/vk_queue.c
 +++ b/src/vulkan/runtime/vk_queue.c
 @@ -1241,7 +1241,7 @@ vk_queue_finish(struct vk_queue *queue)
@@ -654,7 +656,7 @@ index b146acb0cba..e8a7d3844bf 100644
        struct vk_device *device = queue->base.device;
        device->dispatch_table.DestroySemaphore(vk_device_to_handle(device),
 diff --git a/src/vulkan/runtime/vk_queue.h b/src/vulkan/runtime/vk_queue.h
-index ff880aa95e4..0630d1adc09 100644
+index ff880aa..0630d1a 100644
 --- a/src/vulkan/runtime/vk_queue.h
 +++ b/src/vulkan/runtime/vk_queue.h
 @@ -146,7 +146,7 @@ struct vk_queue {
@@ -667,7 +669,7 @@ index ff880aa95e4..0630d1adc09 100644
      *
      * VK_ANDROID_native_buffer enforces explicit fencing on the present api
 diff --git a/src/vulkan/runtime/vk_ycbcr_conversion.c b/src/vulkan/runtime/vk_ycbcr_conversion.c
-index f754a4ddbf9..a09e3ac66af 100644
+index f754a4d..a09e3ac 100644
 --- a/src/vulkan/runtime/vk_ycbcr_conversion.c
 +++ b/src/vulkan/runtime/vk_ycbcr_conversion.c
 @@ -70,6 +70,26 @@ vk_common_CreateSamplerYcbcrConversion(VkDevice _device,
@@ -699,10 +701,10 @@ index f754a4ddbf9..a09e3ac66af 100644
     state->chroma_filter = pCreateInfo->chromaFilter;
 diff --git a/src/freedreno/vulkan/tu_ohos.cc b/src/freedreno/vulkan/tu_ohos.cc
 new file mode 100644
-index 00000000000..49174af89ec
+index 0000000..088b5be
 --- /dev/null
 +++ b/src/freedreno/vulkan/tu_ohos.cc
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,338 @@
 +#include <stdio.h>
 +/* SPDX-License-Identifier: MIT
 + * Real linear DMA-BUF import and explicit sync for the Ace5 OHOS port.
@@ -742,9 +744,27 @@ index 00000000000..49174af89ec
 + uint64_t page_size=(uint64_t(h->width)+4095)&~uint64_t(4095);
 + return uint64_t(h->size)==page_size;
 +}
++uint64_t tu_ohos_modifier(const Ace5OHBufferHandle *h) {
++ if(!h || h->reserveFds) return DRM_FORMAT_MOD_INVALID;
++ if(!h->reserveInts) return DRM_FORMAT_MOD_LINEAR;
++ // BufferHandle's reserve[] follows the fixed fields: reserveFds fds, then reserveInts ints.
++ const int32_t *ints=reinterpret_cast<const int32_t*>(h+1);
++ const uint64_t modifier=uint64_t(uint32_t(ints[0]))|(uint64_t(uint32_t(ints[1]))<<32);
++ if(h->reserveInts==2 && modifier==DRM_FORMAT_MOD_QCOM_COMPRESSED && (h->format==11 || h->format==12))
++  return modifier;
++ return DRM_FORMAT_MOD_INVALID;
++}
++// UBWC RGBA8888 as our allocator and SDE lay it out: the metadata plane, then the pixels (pitch: width aligned to 64
++// pixels; height aligned to 16 rows), each 4 KiB aligned. Turnip's own layout is checked against this at bind.
++static uint64_t ohos_ubwc_size(uint32_t w,uint32_t h) {
++ const uint64_t meta=((uint64_t((((w+15)/16)+63)&~63u)*((((h+3)/4)+15)&~15u))+4095)&~uint64_t(4095);
++ return meta+((uint64_t((w+63)&~63u)*4*((h+15)&~15u)+4095)&~uint64_t(4095));
++}
 +bool tu_ohos_valid_handle(const Ace5OHBufferHandle *h) {
 + if(!h || h->fd<0 || h->width<=0 || h->height<=0 || h->width>16384 || h->height>16384 ||
-+    h->size<=0 || h->reserveFds || h->reserveInts || (h->usage & (1ULL<<11))) return false;
++    h->size<=0 || tu_ohos_modifier(h)==DRM_FORMAT_MOD_INVALID || (h->usage & (1ULL<<11))) return false;
++ if(tu_ohos_modifier(h)==DRM_FORMAT_MOD_QCOM_COMPRESSED)
++  return h->stride==int32_t(((uint32_t(h->width)+63)&~63u)*4) && ohos_ubwc_size(h->width,h->height)<=uint64_t(h->size);
 + bool yuv=h->format==24 || h->format==25 || h->format==28 || h->format==29;
 + if(yuv && ((h->width | h->height)&1))return false;
 + int bpp=yuv?1:h->format==3?2:4;
@@ -753,8 +773,13 @@ index 00000000000..49174af89ec
 + return ohos_format(h->format)!=VK_FORMAT_UNDEFINED && h->stride>=h->width*bpp &&
 +    !(h->stride%64) && required<=uint64_t(h->size);
 +}
-+VkResult tu_ohos_bind_layout(tu_device *device,tu_image *image,const Ace5OHBufferHandle *h) {
-+ bool valid=tu_ohos_valid_handle(h);
++VkResult tu_ohos_bind_layout(tu_device *device,tu_image *image,const Ace5OHBufferHandle *h,uint64_t modifier) {
++ // h is the memory's copy of the handle, without the reserve ints themselves: validate its fixed fields as a linear
++ // handle's (a UBWC pitch and size pass those too) and take the layout from the modifier read at import.
++ Ace5OHBufferHandle base=h?*h:Ace5OHBufferHandle{};base.reserveInts=0;
++ bool valid=h && tu_ohos_valid_handle(&base) &&
++    (modifier==DRM_FORMAT_MOD_LINEAR || (modifier==DRM_FORMAT_MOD_QCOM_COMPRESSED && (h->format==11 || h->format==12) &&
++     h->stride==int32_t(((uint32_t(h->width)+63)&~63u)*4) && ohos_ubwc_size(h->width,h->height)<=uint64_t(h->size)));
 + fprintf(stderr,"SHENG_BIND valid=%d vkformat=%u nativeformat=%d vkextent=%ux%u native=%dx%d stride=%d size=%d samples=%u flags=%llx\n",valid,image->vk.format,h?h->format:-1,image->vk.extent.width,image->vk.extent.height,h?h->width:-1,h?h->height:-1,h?h->stride:-1,h?h->size:-1,image->vk.samples,(unsigned long long)image->vk.create_flags);
 + if(!valid || image->vk.format!=ohos_format(h->format) ||
 +    image->vk.extent.width!=unsigned(h->width) || image->vk.extent.height!=unsigned(h->height) ||
@@ -769,7 +794,20 @@ index 00000000000..49174af89ec
 +  planes[1].rowPitch=planes[2].rowPitch=h->stride/2;
 +  planes[1].size=planes[2].size=chromaSize;
 + }
-+ VkResult result=TU_CALLX(device,tu_image_init)(device,image,&image->ohos_create_info,DRM_FORMAT_MOD_LINEAR,planes,TU_IMAGE_ID_ASSIGN);
++ VkResult result;
++ if(modifier==DRM_FORMAT_MOD_QCOM_COMPRESSED) {
++  // Turnip's own UBWC layout, as for an Android buffer its gralloc says is UBWC (tu_image_init's force_ubwc).
++  result=TU_CALLX(device,tu_image_init)(device,image,&image->ohos_create_info,DRM_FORMAT_MOD_QCOM_COMPRESSED,NULL,TU_IMAGE_ID_ASSIGN);
++  if(result==VK_SUCCESS && (!image->layout[0].ubwc || image->total_size!=ohos_ubwc_size(h->width,h->height)))
++   result=VK_ERROR_INVALID_EXTERNAL_HANDLE;
++ } else {
++  result=TU_CALLX(device,tu_image_init)(device,image,&image->ohos_create_info,DRM_FORMAT_MOD_LINEAR,planes,TU_IMAGE_ID_ASSIGN);
++ }
++ static unsigned ubwc_binds=0;
++ if(modifier==DRM_FORMAT_MOD_QCOM_COMPRESSED && (result!=VK_SUCCESS || __atomic_add_fetch(&ubwc_binds,1,__ATOMIC_RELAXED)<=8))
++  fprintf(stderr,"SHENG_UBWC_BIND result=%d ubwc=%d total_size=%llu expected=%llu native_size=%d\n",result,
++          image->layout[0].ubwc,(unsigned long long)image->total_size,
++          (unsigned long long)ohos_ubwc_size(h->width,h->height),h->size);
 + fprintf(stderr,"SHENG_BIND layout_result=%d total_size=%llu native_size=%d\n",result,(unsigned long long)image->total_size,h->size);
 + if(result!=VK_SUCCESS)return result;
 + return image->total_size<=unsigned(h->size)?VK_SUCCESS:VK_ERROR_INVALID_EXTERNAL_HANDLE;
@@ -824,7 +862,8 @@ index 00000000000..49174af89ec
 +  f->externalFormat=yuv?h->format:0;
 +  VkFormatProperties2 props={VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2};
 +  tu_GetPhysicalDeviceFormatProperties2(tu_physical_device_to_handle(device->physical_device),ohos_format(h->format),&props);
-+  f->formatFeatures=props.formatProperties.linearTilingFeatures;
++  f->formatFeatures=tu_ohos_modifier(h)==DRM_FORMAT_MOD_QCOM_COMPRESSED ?
++   props.formatProperties.optimalTilingFeatures : props.formatProperties.linearTilingFeatures;
 +  f->samplerYcbcrConversionComponents={VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_IDENTITY};
 +  if(h->format==25)f->samplerYcbcrConversionComponents={VK_COMPONENT_SWIZZLE_B,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_R,VK_COMPONENT_SWIZZLE_IDENTITY};
 +  f->suggestedYcbcrModel=yuv?VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601:VK_SAMPLER_YCBCR_MODEL_CONVERSION_RGB_IDENTITY;
@@ -1006,10 +1045,10 @@ index 00000000000..49174af89ec
 +}
 diff --git a/src/freedreno/vulkan/tu_ohos.h b/src/freedreno/vulkan/tu_ohos.h
 new file mode 100644
-index 00000000000..8c072edb590
+index 0000000..16b4655
 --- /dev/null
 +++ b/src/freedreno/vulkan/tu_ohos.h
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,37 @@
 +/* SPDX-License-Identifier: MIT
 + * Ace5 linear DMA-BUF bridge for the pinned HarmonyOS native-buffer ABI.
 + */
@@ -1038,8 +1077,12 @@ index 00000000000..8c072edb590
 +   VkNativeBufferPropertiesOHOS *);
 +struct tu_image;
 +bool tu_ohos_valid_handle(const Ace5OHBufferHandle *);
++/* The buffer's DRM format modifier. Our allocator (platform/qcom/display/buffer_vdi.cpp) puts it in the handle's two
++ * reserve ints when the layout is not linear: today only DRM_FORMAT_MOD_QCOM_COMPRESSED (UBWC) for RGBA8888 screen
++ * buffers. DRM_FORMAT_MOD_INVALID for a handle whose reserve ints are not that. */
++uint64_t tu_ohos_modifier(const Ace5OHBufferHandle *);
 +bool tu_ohos_valid_blob_handle(const Ace5OHBufferHandle *);
 +bool tu_ohos_supported_format(VkFormat);
-+VkResult tu_ohos_bind_layout(tu_device *,tu_image *,const Ace5OHBufferHandle *);
++VkResult tu_ohos_bind_layout(tu_device *,tu_image *,const Ace5OHBufferHandle *,uint64_t modifier);
 +VkResult tu_ohos_import_image(tu_device *,tu_image *,const VkNativeBufferOHOS *,const VkAllocationCallbacks *);
 +#endif
