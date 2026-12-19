@@ -40,7 +40,9 @@ hsh() {  # $1 = command, output to $2: the asteroids_hsh service (as ./port hsh 
         grep -q "__hsh_rc=" $H/asteroids-hsh.txt 2>/dev/null && break
         sleep 0.2; i=$((i + 1))
     done
-    cp $H/asteroids-hsh.txt $2 2>/dev/null
+    # Output only to a regular file: busybox cp deletes a destination that is not one, so `cp x /dev/null` replaced
+    # /dev/null with a regular file at every gesture run (gaps F10).
+    [ -n "$2" ] && cp $H/asteroids-hsh.txt $2 2>/dev/null
 }
 zone() { for z in /sys/class/thermal/thermal_zone*; do [ "$(cat $z/type)" = "$1" ] && { echo $z/temp; return; }; done; echo /dev/null; }
 ZS=$(zone board_ntc); ZC=$(zone cpuss-0); ZG=$(zone gpuss-0); ZB=$(zone battery)
@@ -104,7 +106,7 @@ snap before
 [ "$TR" = trace ] && echo 1 > $T/tracing_on
 R=1; while [ $R -le $N ]; do
     thermal
-    hsh 'hidumper -s RenderService -a "composer fpsClear"' /dev/null
+    hsh 'hidumper -s RenderService -a "composer fpsClear"'
     sleep 0.5
     echo "run $R $(cut -d' ' -f1 /proc/uptime)" >> $O/runs.txt
     one
