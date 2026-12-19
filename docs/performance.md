@@ -31,6 +31,7 @@ Possible next: the cgroup boosts as `cpu.uclamp.min` (measure power first).
 
 ## Frame pacing: what's known
 
+- Now: Since UBWC screen buffers (2026-12-19, results 5616f63) the animations run at 101-118 fps on the 120 Hz panel; the one still slow is the lock-screen wake at 63 fps (render_service CPU-bound); docs/baseline/2026-12-16-graphics.md "UBWC screen buffers, stage 3".
 - Before the composer changes: 58 fps home swipes; after direct scanout and non-blocking commits ~110 fps on 120 Hz.
 - Jank (`common/stress/jank.sh`, 16 flings in Settings at 90 Hz): ~15% of frames miss one refresh with either governor;
   not the CPU clock. Traced (`common/stress/jank-ftrace.sh`, `trace-slices.py`, `renderframe-summary.sh`):
