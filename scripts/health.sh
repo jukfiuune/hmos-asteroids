@@ -15,6 +15,7 @@
 #   - the GPU shader cache: Turnip's pipeline disk cache set for render_service and filled
 #   - SocPerf: the moved ext boosts and power-mode limits bound, clusters not capped below their tops
 #   - mounts: the mount table under 3000 entries (gaps F9); /dev/null a character device (gaps F10)
+#   - UBWC: the scan-out buffer compressed, no fallback marker (gaps L15)
 # Each line starts with ok or a "!" for something to look at.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -182,6 +183,16 @@ case "$l" in
     2) echo "ok  SocPerf: ext boosts and power modes bound; clusters at their hardware max" ;;
     2\ capped:*) echo "    SocPerf: bound;${l#2} (a boost ceiling or power-save mode is active, or the screen is off)" ;;
     *) echo "!   SocPerf: ext boosts/power modes bound: ${l%% *} of 2${l#?} (gaps R1)" ;;
+esac
+# UBWC screen buffers (gaps L15): the scan-out framebuffer's modifier (debugfs), the off-switch, failure markers.
+l=$(python3 scripts/m0net.py sh 'm=$(grep -A6 "^framebuffer\[" /sys/kernel/debug/dri/0/framebuffer | grep -B3 -A2 "size=1080x2392" | grep -m1 -o "modifier=0x[0-9a-f]*")
+    echo "${m:-modifier=none} $([ -e /data/asteroids/no-ubwc ] && echo off) $(ls /data/asteroids/ubwc 2>/dev/null | grep failed- | tr "\n" " ")"' 20)
+case "$l" in
+    "modifier=0x500000000000001 "*) [ -z "$(echo ${l#* })" ] && echo "ok  UBWC: screen buffers compressed (scan-out modifier QCOM_COMPRESSED)" ||
+        echo "!   UBWC: compressed, but: ${l#* } (gaps L15)" ;;
+    *" off"*) echo "    UBWC: off (/data/asteroids/no-ubwc): screen buffers linear" ;;
+    *failed-*) echo "!   UBWC: fell back to linear: ${l#* }in /data/asteroids/ubwc (gaps L15; remove the marker and restart render_service to retry)" ;;
+    *) echo "!   UBWC: scan-out ${l%% *}, no off-switch or marker: screen buffers not compressed (gaps L15)" ;;
 esac
 # Mount table (gaps F9): HarmonyOS's arkwebcore bundle bind doubles in the shared root on every foundation restart;
 # past a few thousand mounts every /proc/mounts reader slows down (65,881 took 96 s to read on 2026-12-19).

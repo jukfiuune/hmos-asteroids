@@ -701,10 +701,10 @@ index f754a4d..a09e3ac 100644
     state->chroma_filter = pCreateInfo->chromaFilter;
 diff --git a/src/freedreno/vulkan/tu_ohos.cc b/src/freedreno/vulkan/tu_ohos.cc
 new file mode 100644
-index 0000000..088b5be
+index 0000000..685aa5f
 --- /dev/null
 +++ b/src/freedreno/vulkan/tu_ohos.cc
-@@ -0,0 +1,338 @@
+@@ -0,0 +1,346 @@
 +#include <stdio.h>
 +/* SPDX-License-Identifier: MIT
 + * Real linear DMA-BUF import and explicit sync for the Ace5 OHOS port.
@@ -718,6 +718,7 @@ index 0000000..088b5be
 +#include "drm-uapi/drm_fourcc.h"
 +#include "vk_alloc.h"
 +#include <unistd.h>
++#include <fcntl.h>
 +#include <errno.h>
 +#include <stdio.h>
 +
@@ -804,6 +805,13 @@ index 0000000..088b5be
 +  result=TU_CALLX(device,tu_image_init)(device,image,&image->ohos_create_info,DRM_FORMAT_MOD_LINEAR,planes,TU_IMAGE_ID_ASSIGN);
 + }
 + static unsigned ubwc_binds=0;
++ if(modifier==DRM_FORMAT_MOD_QCOM_COMPRESSED && result!=VK_SUCCESS) {
++  // The allocator reads this marker and hands out linear screen buffers from then on (gaps L15). /data/asteroids/ubwc
++  // is made at boot, writable by render_service and composer_host.
++  int marker=open("/data/asteroids/ubwc/failed-turnip",O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0644);
++  if(marker>=0){dprintf(marker,"bind %dx%d size %d: result %d, layout %llu\n",h->width,h->height,h->size,result,
++     (unsigned long long)image->total_size);close(marker);}
++ }
 + if(modifier==DRM_FORMAT_MOD_QCOM_COMPRESSED && (result!=VK_SUCCESS || __atomic_add_fetch(&ubwc_binds,1,__ATOMIC_RELAXED)<=8))
 +  fprintf(stderr,"SHENG_UBWC_BIND result=%d ubwc=%d total_size=%llu expected=%llu native_size=%d\n",result,
 +          image->layout[0].ubwc,(unsigned long long)image->total_size,

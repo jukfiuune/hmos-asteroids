@@ -47,8 +47,19 @@ struct OwnedFence {
     ~OwnedFence() { if (fd >= 0) close(fd); }
     int Take() { int value = fd; fd = -1; return value; }
 };
+// The DRM format modifier our allocator puts in a handle's two reserve ints (buffer_vdi.cpp: UBWC screen buffers);
+// LINEAR for a handle without reserve ints, INVALID for anything else.
+uint64_t HandleModifier(const BufferHandle &b)
+{
+    if (b.reserveFds) return DRM_FORMAT_MOD_INVALID;
+    if (!b.reserveInts) return DRM_FORMAT_MOD_LINEAR;
+    const uint64_t modifier = uint64_t(uint32_t(b.reserve[0])) | (uint64_t(uint32_t(b.reserve[1])) << 32);
+    return b.reserveInts == 2 && modifier == DRM_FORMAT_MOD_QCOM_COMPRESSED &&
+        (b.format == V::PIXEL_FMT_RGBA_8888 || b.format == V::PIXEL_FMT_RGBX_8888) ? modifier : DRM_FORMAT_MOD_INVALID;
+}
 struct Buffer {
-    BufferHandle value{};
+    BufferHandle value{};  // a copy of the handle's fixed fields: reserveInts cleared, the modifier kept below
+    uint64_t modifier = DRM_FORMAT_MOD_LINEAR;
     int fence = -1;
     Buffer() { value.fd = -1; }
     void Clear() {
@@ -61,6 +72,7 @@ struct Buffer {
         int fd = fcntl(b.fd, F_DUPFD_CLOEXEC, 0);
         if (fd < 0) return FAIL;
         Clear(); value = b; value.fd = fd; value.virAddr = nullptr; fence = acquire.Take();
+        modifier = HandleModifier(b); value.reserveInts = 0;
         return OK;
     }
 };
@@ -378,6 +390,39 @@ bool Linear(const BufferHandle &b)
         b.width <= 16384 && b.height <= 16384 && int64_t(b.stride) >= int64_t(b.width) * bpp &&
         b.size > 0 && int64_t(b.stride) * b.height <= b.size;
 }
+// A handle as it arrives (reserve ints readable): linear, or our allocator's UBWC (same fixed fields, its pitch).
+bool Scannable(const BufferHandle &b)
+{
+    const uint64_t modifier = HandleModifier(b);
+    if (modifier == DRM_FORMAT_MOD_INVALID) return false;
+    BufferHandle fixed = b; fixed.reserveInts = 0;
+    return Linear(fixed);
+}
+// UBWC refused by the display: log it, and leave a marker the allocator reads (/data/asteroids/ubwc, prep makes it
+// writable by composer_host and render_service): it then hands out linear screen buffers (gaps L15).
+void UbwcFailed(const char *what)
+{
+    static bool marked = false;
+    Ace5Log("UBWC_FALLBACK composer: %s errno=%d: new screen buffers will be linear", what, errno);
+    if (marked) return;
+    marked = true;
+    int f = open("/data/asteroids/ubwc/failed-composer", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (f >= 0) { dprintf(f, "%s errno=%d\n", what, errno); close(f); }
+}
+// The framebuffer for a buffer as the allocator laid it out (linear, or UBWC with its modifier).
+int AddFb(const Buffer &buffer, uint32_t handle, uint32_t *fb)
+{
+    const auto &b = buffer.value;
+    if (buffer.modifier == DRM_FORMAT_MOD_INVALID) { errno = EINVAL; return -1; }  // reserve ints that aren't ours
+    uint32_t handles[4]{handle}, pitches[4]{uint32_t(b.stride)}, offsets[4]{};
+    if (buffer.modifier == DRM_FORMAT_MOD_LINEAR)
+        return drmModeAddFB2(drm, b.width, b.height, Format(b.format), handles, pitches, offsets, fb, 0);
+    uint64_t modifiers[4]{buffer.modifier};
+    int rc = drmModeAddFB2WithModifiers(drm, b.width, b.height, Format(b.format), handles, pitches, offsets, modifiers,
+        fb, DRM_MODE_FB_MODIFIERS);
+    if (rc) UbwcFailed("AddFB2 with DRM_FORMAT_MOD_QCOM_COMPRESSED refused");
+    return rc;
+}
 void Metric(const char *format, ...)
 {
     int saved = errno;
@@ -482,7 +527,7 @@ const char *SingleLayerReason(const Layer &layer)
     if (!requestedPowerOn) return "power_off";
     if (layer.composition != V::COMPOSITION_DEVICE) return "composition";
     if (!plane || !secondPlane || plane == secondPlane || (mode.hdisplay & 1)) return "planes";
-    if (!Linear(b)) return "layout";
+    if (!Linear(b) || layer.buffer.modifier == DRM_FORMAT_MOD_INVALID) return "layout";
     if (b.width != mode.hdisplay || b.height != mode.vdisplay) return "buffer_size";
     if (!FullScreen(layer.region) || !FullScreen(layer.crop)) return "rect";
     if (layer.visible.size() != 1 || !FullScreen(layer.visible[0])) return "visible";
@@ -500,9 +545,7 @@ LayerTestResult TestSingleLayer(const Layer &layer)
     const auto &b = layer.buffer.value;
     uint32_t handle = 0, fb = 0;
     if (drmPrimeFDToHandle(drm, b.fd, &handle)) return {FAIL, errno, 0, "import"};
-    uint32_t handles[4]{handle}, pitches[4]{uint32_t(b.stride)}, offsets[4]{};
-    int rc = drmModeAddFB2(drm, b.width, b.height, Format(b.format), handles, pitches,
-        offsets, &fb, 0);
+    int rc = AddFb(layer.buffer, handle, &fb);
     int error = errno;
     drm_gem_close closeHandle{handle, 0};
     int cleanup = ioctl(drm, DRM_IOCTL_GEM_CLOSE, &closeHandle) ? errno : 0;
@@ -764,8 +807,7 @@ int Submit(bool testOnly, int32_t *presentFence = nullptr)
     timing[1] = MonotonicNs();
     uint32_t handle = 0, fb = 0;
     if (drmPrimeFDToHandle(drm, b.fd, &handle)) { Log("prime import failed"); return FAIL; }
-    uint32_t handles[4]{handle}, pitches[4]{uint32_t(b.stride)}, offsets[4]{};
-    int rc = drmModeAddFB2(drm, b.width, b.height, Format(b.format), handles, pitches, offsets, &fb, 0);
+    int rc = AddFb(client, handle, &fb);
     drm_gem_close closeHandle{handle, 0}; ioctl(drm, DRM_IOCTL_GEM_CLOSE, &closeHandle);
     if (rc) { Log("AddFB2 failed"); return FAIL; }
     auto *request = drmModeAtomicAlloc();
@@ -834,8 +876,7 @@ int SubmitDirect(uint32_t layerId, const Layer &layer, int32_t &presentFence)
     timing[1] = MonotonicNs();
     uint32_t handle = 0, fb = 0;
     if (drmPrimeFDToHandle(drm, b.fd, &handle)) return FAIL;
-    uint32_t handles[4]{handle}, pitches[4]{uint32_t(b.stride)}, offsets[4]{};
-    int rc = drmModeAddFB2(drm, b.width, b.height, Format(b.format), handles, pitches, offsets, &fb, 0);
+    int rc = AddFb(layer.buffer, handle, &fb);
     int error = errno;
     drm_gem_close closeHandle{handle, 0};
     int cleanup = ioctl(drm, DRM_IOCTL_GEM_CLOSE, &closeHandle) ? errno : 0;
@@ -1433,7 +1474,7 @@ extern "C" int32_t RegDisplayVBlankCallback(uint32_t id, VBlankCallback cb, void
 extern "C" int32_t SetDisplayVsyncEnabled(uint32_t id, bool enabled)
 { DEVICE_LOCK(id); std::lock_guard<std::mutex> state(vsyncMutex); vsyncEnabled = enabled; return OK; }
 extern "C" int32_t SetDisplayClientBuffer(uint32_t id, const BufferHandle &buffer, int32_t fence)
-{ OwnedFence acquire(fence); DEVICE_LOCK(id); return Linear(buffer) ? client.Set(buffer, acquire) : UNSUPPORTED; }
+{ OwnedFence acquire(fence); DEVICE_LOCK(id); return Scannable(buffer) ? client.Set(buffer, acquire) : UNSUPPORTED; }
 extern "C" int32_t SetDisplayClientCrop(uint32_t id, const IRect &rect)
 {
     DEVICE_LOCK(id);

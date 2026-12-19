@@ -17,6 +17,10 @@ E
     chown $u:$g $D/tmp/$n && chmod $m $D/tmp/$n
 done
 : > $D/tmp/bootanimation-adapter.log; : > $D/tmp/render-stderr.log; : > $D/tmp/render-mesa.log
+# UBWC screen buffers (gaps L15): composer_host (3036) and render_service (group 3036) leave a failed-* marker here
+# when the display or Turnip refuses a UBWC buffer; the allocator then hands out linear ones. Markers stay until removed
+# by hand (scripts/health.sh shows them). /data/asteroids/no-ubwc turns UBWC off.
+mkdir -p /data/asteroids/ubwc && chown 3036:3036 /data/asteroids/ubwc && chmod 0775 /data/asteroids/ubwc
 # User storage without hmdfs: storage_daemon creates children of /storage/media with a plain mkdir.
 mkdir -p $R/storage/media && chmod 0711 $R/storage/media
 # configfs on /config comes from init.cfg's own pre-init mount: M1 shares the root before the handoff, so it reaches

@@ -13,6 +13,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -78,11 +79,68 @@ bool Layout(uint32_t width, uint32_t height, uint64_t usage, uint32_t format,
     if (yuv) size += uint64_t(stride) * (height / 2);
     return size <= MAX_SIZE;
 }
+// asteroids: UBWC screen buffers (docs/baseline/2026-12-16-graphics.md, "UBWC screen buffers"; gaps L15).
+// render_service asks for exactly HW_RENDER|HW_TEXTURE|HW_COMPOSER|MEM_DMA (no CPU access) on its screen buffers when
+// rosen.afbc.enabled (default on): OpenHarmony's request for the vendor's compressed layout (AFBC on Kirin). Here that
+// is Qualcomm's UBWC, which Turnip renders (its Android path: tu_image_init's force_ubwc) and SDE scans out
+// (AB24/5/1); a MISR check showed SDE decoding Turnip's UBWC exactly. The handle says so in two reserve ints: the
+// DRM format modifier (the role Qualcomm's gralloc private handle plays). Turnip's OHOS import and the composer
+// read it. Linear instead when /data/asteroids/no-ubwc exists, or when the composer or Turnip left a failure marker
+// in /data/asteroids/ubwc (made at boot, writable by them).
+constexpr uint64_t UBWC_USAGE = (1ULL << 3) | (1ULL << 8) | (1ULL << 9) | (1ULL << 10);
+constexpr uint64_t MOD_UBWC = (5ULL << 56) | 1, MOD_LINEAR = 0, MOD_INVALID = 0x00ffffffffffffffULL;
+uint64_t UbwcSize(uint32_t w, uint32_t h, uint32_t &stride)
+{
+    // Turnip's fdl6 layout and SDE's for RGBA8888 UBWC: metadata (a byte per 16x4 tile; 64 tiles a row, rows in 16s)
+    // then pixels (width in 64s, height in 16s), each 4 KiB aligned. 1080x2392: 77,824 + 10,444,800.
+    stride = ((w + 63) & ~63U) * 4;
+    const uint64_t meta = (uint64_t((((w + 15) / 16) + 63) & ~63U) * ((((h + 3) / 4) + 15) & ~15U) + 4095) & ~4095ULL;
+    return meta + ((uint64_t(stride) * ((h + 15) & ~15U) + 4095) & ~4095ULL);
+}
+uint64_t Modifier(const BufferHandle &h)
+{
+    if (h.reserveFds) return MOD_INVALID;
+    if (!h.reserveInts) return MOD_LINEAR;
+    const uint64_t m = uint64_t(uint32_t(h.reserve[0])) | (uint64_t(uint32_t(h.reserve[1])) << 32);
+    return h.reserveInts == 2 && m == MOD_UBWC && (h.format == 11 || h.format == 12) ? m : MOD_INVALID;
+}
+// Why not UBWC now, or nullptr: checked per screen-buffer allocation (a few per render_service start).
+const char *UbwcRefusal()
+{
+    if (!access("/data/asteroids/no-ubwc", F_OK)) return "off-switch /data/asteroids/no-ubwc";
+    DIR *d = opendir("/data/asteroids/ubwc");
+    if (!d) return nullptr;
+    const char *why = nullptr;
+    static char name[64];
+    while (dirent *e = readdir(d))
+        if (!strncmp(e->d_name, "failed-", 7)) { snprintf(name, sizeof(name), "marker %s", e->d_name); why = name; break; }
+    closedir(d);
+    return why;
+}
+bool WantUbwc(uint32_t width, uint32_t height, uint64_t usage, uint32_t format)
+{
+    if (usage != UBWC_USAGE || (format != 11 && format != 12) || width > 5120 || height > 5120) return false;
+    const char *why = UbwcRefusal();
+    static const char *logged = reinterpret_cast<const char *>(1);
+    if (why != logged) {
+        Ace5Log(why ? "UBWC_FALLBACK allocator: screen buffers linear (%s)" : "UBWC allocator: screen buffers UBWC%s",
+            why ? why : "");
+        logged = why;
+    }
+    return !why;
+}
+// Pixel bytes of a handle as laid out (before the metadata page).
+bool HandleLayout(const BufferHandle &h, uint32_t &stride, uint64_t &size)
+{
+    const uint64_t m = Modifier(h);
+    if (m == MOD_UBWC) { size = UbwcSize(h.width, h.height, stride); return true; }
+    return m == MOD_LINEAR && Layout(h.width, h.height, h.usage, h.format, stride, size);
+}
 bool Valid(const BufferHandle &h)
 {
     uint32_t stride; uint64_t size;
-    if (h.fd < 0 || h.reserveFds || h.reserveInts || h.size < 0 || uint64_t(h.size) > MAX_SIZE ||
-        !Layout(h.width, h.height, h.usage, h.format, stride, size)) return false;
+    if (h.fd < 0 || h.size < 0 || uint64_t(h.size) > MAX_SIZE ||
+        !HandleLayout(h, stride, size)) return false;
     if (h.stride == int32_t(stride) && h.size >= int64_t(size)) return true;
     // Buffers from the anco guest's gralloc (gralloc_priv.cpp) have Adreno's pitch: a wider row, aligned to 64 bytes,
     // and no backing rows beyond the image.
@@ -128,7 +186,7 @@ public:
     explicit CropMapping(const BufferHandle &h) {
         uint32_t stride; uint64_t pixels;
         if (!Valid(h) || h.format == 38 ||
-            !Layout(h.width, h.height, h.usage, h.format, stride, pixels) ||
+            !HandleLayout(h, stride, pixels) ||
             uint64_t(h.size) < ((pixels + 4095) & ~4095ULL) + 4096 || h.size % 4096) return;
         void *p = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, h.fd, h.size - 4096);
         if (p == MAP_FAILED) return;
@@ -158,6 +216,8 @@ public:
             Ace5Log("AllocMem unsupported layout/usage");
             return UNSUPPORTED;
         }
+        const bool ubwc = WantUbwc(info.width, info.height, info.usage, info.format);
+        if (ubwc) size = UbwcSize(info.width, info.height, stride);
         if (info.usage & (1ULL << 7)) {
             if (info.expectedSize < size || info.expectedSize > MAX_SIZE) return INVALID;
             size = info.expectedSize;
@@ -185,10 +245,11 @@ public:
         close(heap);
         if (rc) { Ace5Log("AllocMem heap ioctl errno=%d size=%llu", allocError,
             (unsigned long long)size); return FAIL; }
-        auto *h = static_cast<BufferHandle *>(calloc(1, sizeof(BufferHandle)));
+        auto *h = static_cast<BufferHandle *>(calloc(1, sizeof(BufferHandle) + (ubwc ? 2 * sizeof(int32_t) : 0)));
         if (!h) { close(request.fd); return FAIL; }
         h->fd = request.fd; h->width = info.width; h->height = info.height;
         h->stride = stride; h->size = size; h->format = info.format; h->usage = info.usage;
+        if (ubwc) { h->reserveInts = 2; h->reserve[0] = int32_t(uint32_t(MOD_UBWC)); h->reserve[1] = int32_t(uint32_t(MOD_UBWC >> 32)); }
         if (info.format != 38) {
             void *p = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, h->fd, size - 4096);
             if (p == MAP_FAILED) { close(h->fd); free(h); return FAIL; }
@@ -215,6 +276,15 @@ public:
     void *Mmap(const BufferHandle &handle) const override
     {
         if (!Valid(handle)) return nullptr;
+        if (Modifier(handle) == MOD_UBWC) {
+            // Compressed: the bytes aren't pixels. render_service maps every buffer it allocates (SurfaceBuffer) and
+            // fails the allocation if the map fails, though it never reads or writes a GPU-only screen buffer on the
+            // CPU; so the map is given and logged (gaps L15: a CPU reader would see UBWC bytes, not pixels).
+            static int logged;
+            if (__atomic_fetch_add(&logged, 1, __ATOMIC_RELAXED) < 4)
+                Ace5Log("UBWC Mmap: %dx%d usage=0x%llx is compressed; CPU access sees UBWC bytes (gaps L15)",
+                    handle.width, handle.height, (unsigned long long)handle.usage);
+        }
         auto &h = const_cast<BufferHandle &>(handle);
         if (h.virAddr && h.virAddr != MAP_FAILED) return h.virAddr;
         void *p = mmap(nullptr, h.size, PROT_READ | PROT_WRITE, MAP_SHARED, h.fd, 0);
@@ -246,7 +316,7 @@ public:
     }
     int32_t RegisterBuffer(const BufferHandle &h) override
     {
-        if (Valid(h) && fcntl(h.fd, F_GETFD) >= 0) return OK;
+        if (Valid(h) && fcntl(h.fd, F_GETFD) >= 0) return OK;  // ours: linear, or UBWC with its modifier
         // Buffers from other allocators (the anco guest's gralloc) land here when their layout isn't ours. Every
         // frame would repeat it: the first 32 per process are enough.
         static int logged;

@@ -4,7 +4,7 @@
 # (capture_scanout <out.ppm> [step]: the frame on the panel straight from DRM) and render_service launcher (Turnip's
 # diagnostics go to stderr, which render_service otherwise discards).
 DEPS="gpu"
-SRC="platform/qcom/display common/include common/services/capture_scanout.c common/services/render_service_launcher.c
+SRC="platform/qcom/display common/include common/services/capture_scanout.c common/services/ubwc_readback.c common/services/render_service_launcher.c
      common/services/particle_preload.cpp device/asteroids/display donor/pura70proplus-7.0.0.107/patches/patch-insns.py"
 EXT="$WORK/ohos-stage"
 build() {
@@ -21,7 +21,7 @@ build() {
     python3 $DEVICE/display/patch-hgm-policy.py out-services/hgm_policy_config.xml.donor out-services/hgm_policy_config.xml >/dev/null
     install -m 644 out-services/hgm_policy_config.xml $DEVICE/display/display_manager_config.xml -t $R/etc
     $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld \
-        $COMMON/services/capture_scanout.c -o out-services/capture_scanout
+        -I$WORK/mesa/include $COMMON/services/capture_scanout.c $COMMON/services/ubwc_readback.c -ldl -o out-services/capture_scanout
     install -m 755 out-services/capture_scanout $R/system/bin/capture_scanout
     $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld \
         $COMMON/services/render_service_launcher.c -o out-services/render_service_launcher
