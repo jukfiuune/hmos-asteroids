@@ -29,6 +29,9 @@ build() {
     # init.sched.cfg has no services: it makes the cpuset/cpuctl groups resource_schedule_service moves processes
     # into (top-app, foreground, background on cores 0-3...); without it every task stayed in the root group, on all
     # cores. Its Kirin-only writes (DDR and GPU devfreq nodes, cgroup_id, cpu.top_task) just fail here.
+    # The last line, file_monitor_service.cfg (gaps.md A10), is the file indexer Files' category views query: its boot
+    # job makes its own and index_insert_service's folders (/data/service/el{1,2}/public/file_monitor_service) and
+    # starts it; it scans Docs once and then follows changes with fanotify (CONFIG_FANOTIFY, common/kernel/harmony.config).
     ms $DONOR/etc/init $R/init $(cat $DONORDIR/desktop-services.txt)
     # Its cpuset lists, mapped to this SoC (device/asteroids/sched/cpuset-groups.tsv: render_service's frame threads
     # on gold + prime; the rest as the donor has them). cgroups.sh replays this file at boot.

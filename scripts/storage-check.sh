@@ -8,6 +8,7 @@
 #   - sharefs loaded and mounted at /mnt/share/100 with BMS's appids (stage 1)
 #   - app-to-app share (docs/storage.md, "Sharing between apps"): apps' el2/distributedfiles (hmdfs merge_view, where
 #     Notepad stores what is shared into it) and /dev/dec (sandbox_manager's per-app grant of Docs files)
+#   - the file index behind Files' category views (gaps.md A10)
 # Each line starts with ok or a "!" for something to look at. docs/hmdfs-plan.md, stage 0.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -104,6 +105,19 @@ if grep -q " /mnt/user/100/sharefs/docs/currentUser .* - sharefs " $MI; then
             ok "Docs view: create and delete work (new files owned $o, as the folder owner $(stat -c %u:%g $V))"
     else bad "Docs view: cannot create in Download through sharefs (no write ops: browser downloads fail, gaps.md A7)"; fi
 fi
+# The file index of the category views of Files (Downloads, Audio, Documents...) and recent files query (gaps.md A10):
+# file_monitor_service (boot, SA 66070) scans Docs into the database of index_insert_service (SA 66074) and follows
+# changes with fanotify. Per-view counts: to add once measured (A10).
+F=$I/data/service/el2/public/file_monitor_service
+grep -lq "file_monitor_service.json" /proc/[0-9]*/cmdline 2>/dev/null && ok "file index: file_monitor_service runs" ||
+    bad "file index: file_monitor_service not running (Files category views empty, gaps.md A10)"
+for d in $I/data/service/el1/public/file_monitor_service $F/database $F/content_share; do
+    [ "$(stat -c %u $d 2>/dev/null)" = 1008 ] || bad "file index: $d missing or not user_data_rw (its boot job did not run)"
+done
+db=$(stat -c %s $F/database/monitor_sqlite.db 2>/dev/null)
+[ -n "$db" ] && ok "file index: database $db bytes" || bad "file index: no monitor_sqlite.db (nothing indexed yet)"
+zcat /proc/config.gz | grep -q "^CONFIG_FANOTIFY=y" && ok "file index: kernel has fanotify (new files follow live)" ||
+    bad "file index: kernel without CONFIG_FANOTIFY: one scan at first start, new files stay out of the category views (gaps.md A10)"
 # Wallpaper and theme sets (gaps.md A9): SceneBoard refuses them (110012 "not find userThemeList") with no activated theme.
 T=$I/data/service/el1/public/themes/100
 [ -n "$(find $T/a/system $T/b/system -mindepth 1 2>/dev/null | head -1)" ] && ok "themes: an activated theme for user 100 (wallpaper sets can succeed)" ||
