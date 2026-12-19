@@ -185,9 +185,15 @@ case "$l" in
     *) echo "!   SocPerf: ext boosts/power modes bound: ${l%% *} of 2${l#?} (gaps R1)" ;;
 esac
 # UBWC screen buffers (gaps L15): the scan-out framebuffer's modifier (debugfs), the off-switch, failure markers.
+# With the screen off there is no scan-out framebuffer: then render_service's Turnip log says how many screen buffers it
+# imported as UBWC since it started.
 l=$(python3 scripts/m0net.py sh 'm=$(grep -A6 "^framebuffer\[" /sys/kernel/debug/dri/0/framebuffer | grep -B3 -A2 "size=1080x2392" | grep -m1 -o "modifier=0x[0-9a-f]*")
+    L=/data/local/tmp/render-stderr.log; n=$(sed -n "$(grep -n RENDER_NATIVE_LAUNCH $L | tail -1 | cut -d: -f1),\$p" $L | grep -c "SHENG_UBWC_BIND result=0")
+    [ -z "$m" ] && [ "$n" -gt 0 ] && m=imported:$n
     echo "${m:-modifier=none} $([ -e /data/asteroids/no-ubwc ] && echo off) $(ls /data/asteroids/ubwc 2>/dev/null | grep failed- | tr "\n" " ")"' 20)
 case "$l" in
+    "imported:"*) [ -z "$(echo ${l#* })" ] && echo "ok  UBWC: ${l%% *} screen buffers imported as UBWC by Turnip (screen off: scan-out not read)" ||
+        echo "!   UBWC: ${l%% *}, but: ${l#* } (gaps L15)" ;;
     "modifier=0x500000000000001 "*) [ -z "$(echo ${l#* })" ] && echo "ok  UBWC: screen buffers compressed (scan-out modifier QCOM_COMPRESSED)" ||
         echo "!   UBWC: compressed, but: ${l#* } (gaps L15)" ;;
     *" off"*) echo "    UBWC: off (/data/asteroids/no-ubwc): screen buffers linear" ;;
