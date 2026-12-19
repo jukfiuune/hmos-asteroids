@@ -1,7 +1,9 @@
 // vkbench: the GPU building blocks of render_service's animations, timed with GPU timestamps, headless. Built for
 // HarmonyOS (Turnip, through /system/lib64/libvulkan.so) and for Android (the anco guest's Qualcomm driver), so the
 // same work can be compared on the same GPU under both drivers (docs/baseline/2026-12-16-graphics.md, "GPU driver").
-//   vkbench [iterations]          prints one line per test: median and p90 GPU ms over the iterations
+//   vkbench [iterations [content.ppm]]  prints one line per test: median and p90 GPU ms over the iterations; with a
+//                                       1080x2392 PPM (capture_scanout output) the textures and targets start with that
+//                                       picture instead of a noisy gradient (UBWC compression depends on content)
 // Tests, all at the panel's 1080x2392, RGBA8:
 //   layers      5 full-screen textured quads blended src-over onto an optimal-tiled target (RS's layer stack)
 //   layers-lin  the same onto a linear target (RS's framebuffer here is a linear buffer from our allocator)
@@ -9,6 +11,12 @@
 //   split40     40 render passes of one 216x240 blended draw, each followed by a copy of that region to a
 //               texture (Skia's destination copy for a blend mode the driver can't do in hardware)
 //   onepass40   the same 40 draws in one render pass, no copies (what a driver with advanced blending allows)
+//   layers3     3 full-screen layers src-over in one pass: app open's 3-5 ms pass (blurred home, dim, app window;
+//               fewer than 5 draws, so Turnip renders it in sysmem as in render_service)
+//   layers3-lin the same onto the linear target
+//   copy        full-screen copy of the target to a texture (the blur input copy)
+//   copy-lin    the same from the linear target
+// Run once as is and once with TU_DEBUG=noubwc: optimal targets are UBWC-compressed unless that is set.
 #define VK_NO_PROTOTYPES
 #include <dlfcn.h>
 #include <stdint.h>
@@ -213,7 +221,8 @@ int main(int argc, char **argv)
     mkimg(&tgt, W, H, VK_IMAGE_TILING_OPTIMAL, rt);
     VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(pd, VK_FORMAT_R8G8B8A8_UNORM, &fp);
     int haslin = !!(fp.linearTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT);
-    if (haslin) mkimg(&lin, W, H, VK_IMAGE_TILING_LINEAR, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+    if (haslin) mkimg(&lin, W, H, VK_IMAGE_TILING_LINEAR, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     mkimg(&qa, QW, QH, VK_IMAGE_TILING_OPTIMAL, rt);
     mkimg(&qb, QW, QH, VK_IMAGE_TILING_OPTIMAL, rt);
     mkimg(&dstc, W, H, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
@@ -277,40 +286,72 @@ int main(int argc, char **argv)
         .memoryTypeIndex = memtype(br.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) };
     VkDeviceMemory bmem; CHECK(vkAllocateMemory(dev, &bai, NULL, &bmem)); CHECK(vkBindBufferMemory(dev, buf, bmem, 0));
     uint8_t *px; CHECK(vkMapMemory(dev, bmem, 0, VK_WHOLE_SIZE, 0, (void **)&px));
+    FILE *ppm = argc > 2 ? fopen(argv[2], "rb") : NULL;
+    unsigned pw = 0, ph = 0;
+    if (argc > 2 && (!ppm || fscanf(ppm, "P6 %u %u 255", &pw, &ph) != 2 || pw != W || ph != H || fgetc(ppm) == EOF)) {
+        fprintf(stderr, "%s: want a %ux%u P6 PPM\n", argv[2], W, H); return 1;
+    }
     for (uint32_t y = 0; y < H; y++)
         for (uint32_t x = 0; x < W; x++) {
+            if (ppm) {
+                uint8_t *p = px + 4 * ((size_t)y * W + x);
+                if (fread(p, 1, 3, ppm) != 3) { fprintf(stderr, "short PPM\n"); return 1; }
+                p[3] = 255; continue;
+            }
             uint8_t *p = px + 4 * ((size_t)y * W + x);
             p[0] = x * 255 / W; p[1] = y * 255 / H; p[2] = (x ^ y) & 255; p[3] = 128 + ((x + y) & 127);
         }
     CHECK(vkBeginCommandBuffer(cb, &cbbi));
-    struct img *tr[] = { &src, &dstc };
-    for (int i = 0; i < 2; i++) {
+    struct img *tr[] = { &src, &dstc, &tgt, haslin ? &lin : &tgt };
+    for (int i = 0; i < 4; i++) {
+        if (i == 3 && !haslin) break;
         barrier(cb, tr[i]->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
                 VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
         VkBufferImageCopy c = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { W, H, 1 } };
         vkCmdCopyBufferToImage(cb, buf, tr[i]->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
-        barrier(cb, tr[i]->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        barrier(cb, tr[i]->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                i < 2 ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_ACCESS_TRANSFER_WRITE_BIT, i < 2 ? VK_ACCESS_SHADER_READ_BIT : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT,
+                i < 2 ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
     }
-    struct img *ct[] = { &tgt, haslin ? &lin : &tgt };
-    for (int i = 0; i < 2; i++)
-        barrier(cb, ct[i]->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
-                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
     CHECK(vkEndCommandBuffer(cb)); CHECK(vkQueueSubmit(q, 1, &si, VK_NULL_HANDLE)); CHECK(vkQueueWaitIdle(q));
 
-    const char *names[] = { "layers", "layers-lin", "blur", "split40", "onepass40" };
+    const char *names[] = { "layers", "layers-lin", "blur", "split40", "onepass40", "layers3", "layers3-lin", "copy",
+                            "copy-lin" };
     const float full[4] = { -1, -1, 1, 1 };
     double *ms = calloc(iters, sizeof *ms);
-    for (int t = 0; t < 5; t++) {
-        if (t == 1 && !haslin) { printf("%-11s linear colour attachments with blending not supported\n", names[t]); continue; }
+    for (int t = 0; t < 9; t++) {
+        if ((t == 1 || t == 6 || t == 8) && !haslin) { printf("%-11s linear colour attachments with blending not supported\n", names[t]); continue; }
         for (int it = -3; it < iters; it++) {   // 3 warm-up iterations
             CHECK(vkResetCommandBuffer(cb, 0)); CHECK(vkBeginCommandBuffer(cb, &cbbi));
             vkCmdResetQueryPool(cb, qpool, 0, 2);
             vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, qpool, 0);
             struct pc c; memcpy(c.rect, full, sizeof full); c.k[0] = 0.5f; c.k[1] = c.k[2] = c.k[3] = 0;
-            if (t <= 1) {
+            if (t == 5 || t == 6) {
+                struct img *o = t == 6 ? &lin : &tgt;
+                begin(cb, rpLoad, o);
+                for (int l = 0; l < 3; l++) draw(cb, pLayer, &src, &c);
+                vkCmdEndRenderPass(cb);
+            } else if (t == 7 || t == 8) {
+                struct img *o = t == 8 ? &lin : &tgt;
+                barrier(cb, o->image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+                barrier(cb, dstc.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+                VkImageCopy ic = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                    .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .extent = { W, H, 1 } };
+                vkCmdCopyImage(cb, o->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dstc.image,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &ic);
+                barrier(cb, dstc.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+                barrier(cb, o->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                        VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+            } else if (t <= 1) {
                 struct img *o = t ? &lin : &tgt;
                 begin(cb, rpLoad, o);
                 for (int l = 0; l < 5; l++) draw(cb, pLayer, &src, &c);
@@ -369,7 +410,7 @@ int main(int argc, char **argv)
             if (it >= 0) ms[it] = (ts[1] - ts[0]) * props.limits.timestampPeriod / 1e6;
         }
         qsort(ms, iters, sizeof *ms, cmpd);
-        double px = t <= 1 ? 5.0 * W * H : 0;
+        double px = t <= 1 ? 5.0 * W * H : (t == 5 || t == 6) ? 3.0 * W * H : 0;
         printf("%-11s GPU ms p50 %7.3f p90 %7.3f min %7.3f", names[t], ms[iters / 2], ms[iters * 9 / 10], ms[0]);
         if (px) printf("  (%.2f Gpixel/s blended)", px / (ms[iters / 2] * 1e6));
         printf("\n");
