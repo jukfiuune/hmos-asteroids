@@ -60,7 +60,7 @@ else
     grep -h '^[a-z]' $idf $skf > /hmos-ram/anco-ident.new
     awk -F= 'NR == FNR { k[$1] = 1; next } !($1 in k)' /hmos-ram/anco-ident.new /hmos-ram/anco-sysprod-lower/$LP > $ID/$LP
     cat /hmos-ram/anco-ident.new >> $ID/$LP
-    log "anco: identity: $(sed -n 's/^ro\.build\.fingerprint=//p' /hmos-ram/anco-ident.new) ($(wc -l < /hmos-ram/anco-ident.new) props; sku ${sku:-unknown}: ${skf:+its file}${skf:-no file})"
+    log "anco: identity: $(sed -n 's/^ro\.build\.fingerprint=//p' /hmos-ram/anco-ident.new) ($(wc -l < /hmos-ram/anco-ident.new) props; sku ${sku:-unknown}: $([ -n "$skf" ] && echo "its file" || echo "no file"))"
     rm -f /hmos-ram/anco-ident.new
 fi
 if mount -t overlay -o lowerdir=$ID:$ANCO/preset:/hmos-ram/anco-sysprod-lower overlay "$R/sys_prod"; then
