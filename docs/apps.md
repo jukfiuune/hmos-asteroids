@@ -198,6 +198,10 @@ credential: the attestation wall), so it fails; the region params don't gate the
     turns its APIs off ("GoogleAuth.API is not available") and some of its modules crash on that. Sign-in had worked
     on 2026-11-16, before a check-in got through over mobile data. Play services lacks READ_PHONE_STATE, so the IMEI
     isn't part of the check-in.
+    Since 2026-12-19 the guest presents Evolution X's certified Nothing Phone (3a) identity instead (per-device file
+    `device/asteroids/boot/anco-identity/`, gaps Q8): after one manual clear of GSF, Play services and Play Store data
+    the check-in passes, the uncertified notification is gone and the Play Store opens at Sign in. The clear gave GSF a
+    new ID.
   - Open: a sensors bridge. 32-bit apps go through Huawei's exagear translator (this
     CPU has no AArch32) and are untested.
 - Cangjie apps crashed in their runtime's stack walk (pointer authentication; fixed with `arm64.nopauth`): Petrelgram

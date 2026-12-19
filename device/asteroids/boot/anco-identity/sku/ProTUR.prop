@@ -1,0 +1,7 @@
+# sku/build_ProTUR.prop of the same tree and commit (3c05fcc), identity lines only
+ro.odm.build.fingerprint=Nothing/AsteroidsProTUR/Asteroids:14/UKQ1.260129.001/2611061007:user/release-keys
+ro.vendor.build.fingerprint=Nothing/AsteroidsProTUR/Asteroids:14/UKQ1.260129.001/2611061007:user/release-keys
+ro.product.odm.name=AsteroidsProTUR
+ro.product.vendor.name=AsteroidsProTUR
+ro.product.odm.model=A059P
+ro.product.vendor.model=A059P

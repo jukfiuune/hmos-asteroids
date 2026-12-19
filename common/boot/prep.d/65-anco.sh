@@ -37,28 +37,31 @@ for d in $SPB; do
 done
 mkdir -p /hmos-ram/anco-sysprod-lower
 mount --bind "$R/sys_prod" /hmos-ram/anco-sysprod-lower
-# Android's identity: this phone (Nothing Phone (3a), codename Asteroids, model A059) running a build of its own
-# (asteroids_anco), not the Huawei phone the image comes from. Google certifies no Huawei phone; this build isn't
-# certified either, and its uncertified-device registration is meant for builds like it. Huawei's hw_product props set
-# brand, manufacturer, device and marketing name early, so the layer over the preset carries a copy with ours;
-# param_to_prop.cfg below stops HarmonyOS passing in its own.
+# Android's build identity, per device (docs/gaps.md Q8): the device's boot/anco-identity/identity.prop, plus
+# sku/<androidboot.hardware.sku>.prop when there is one, put into the guest's local.prop (on a layer over the preset),
+# which Android loads before each partition's build.prop, so its props win. Every prop named there replaces the
+# preset's line of the same name. A device without identity.prop gets none: the guest keeps the image's identity.
+# Off: /data/asteroids/no-anco-identity. param_to_prop.cfg below stops HarmonyOS passing in its own.
 ID=/hmos-ram/anco-ident
 LP=anco_spec/hw_product/etc/prop/local.prop
+IDD=$A/boot/anco-identity
 mkdir -p $ID
-if [ -f /hmos-ram/anco-sysprod-lower/$LP ]; then
+if [ -e /data/asteroids/no-anco-identity ]; then
+    log "anco: identity: off (/data/asteroids/no-anco-identity), the image's own"
+elif [ ! -f $IDD/identity.prop ]; then
+    log "anco: identity: none for this device (no $IDD/identity.prop), the image's own"
+elif [ ! -f /hmos-ram/anco-sysprod-lower/$LP ]; then
+    log "anco: identity: the preset has no $LP to carry it, the image's own"
+else
+    sku=$(sed -n 's/^androidboot\.hardware\.sku = "\(.*\)"$/\1/p' /proc/bootconfig 2>/dev/null)
+    idf=$IDD/identity.prop; skf=
+    [ -n "$sku" ] && [ -f $IDD/sku/$sku.prop ] && skf=$IDD/sku/$sku.prop
     mkdir -p $ID/${LP%/*}
-    grep -vE '^ro\.(product\.(brand|device|manufacturer|model|name)|config\.marketing_name|build\.(fingerprint|tags))=' \
-        /hmos-ram/anco-sysprod-lower/$LP > $ID/$LP
-    cat >> $ID/$LP <<'P'
-ro.product.brand=Nothing
-ro.product.manufacturer=Nothing
-ro.product.device=Asteroids
-ro.product.name=asteroids_anco
-ro.product.model=A059
-ro.config.marketing_name=Nothing Phone (3a)
-ro.build.fingerprint=Nothing/asteroids_anco/Asteroids:16/BP2A.250605.031.A3/104.5.5.111DHSP3:user/release-keys
-ro.build.tags=release-keys
-P
+    grep -h '^[a-z]' $idf $skf > /hmos-ram/anco-ident.new
+    awk -F= 'NR == FNR { k[$1] = 1; next } !($1 in k)' /hmos-ram/anco-ident.new /hmos-ram/anco-sysprod-lower/$LP > $ID/$LP
+    cat /hmos-ram/anco-ident.new >> $ID/$LP
+    log "anco: identity: $(sed -n 's/^ro\.build\.fingerprint=//p' /hmos-ram/anco-ident.new) ($(wc -l < /hmos-ram/anco-ident.new) props; sku ${sku:-unknown}: ${skf:+its file}${skf:-no file})"
+    rm -f /hmos-ram/anco-ident.new
 fi
 if mount -t overlay -o lowerdir=$ID:$ANCO/preset:/hmos-ram/anco-sysprod-lower overlay "$R/sys_prod"; then
     for d in $SPB; do

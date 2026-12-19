@@ -1,0 +1,19 @@
+# The Android container's build identity on this device (common/boot/prep.d/65-anco.sh, docs/gaps.md Q8): props put
+# into the guest's local.prop, which Android loads before each partition's own build.prop, so these win. Plus
+# sku/<androidboot.hardware.sku>.prop when that file exists. Off: /data/asteroids/no-anco-identity.
+# Source: Evolution X's device tree, github.com/Evolution-X-Devices/device_nothing_Asteroids, branch cnb, commit
+# 3c05fcc75cc30ff569f66eb48f266c5f2043834c (2026-11-17): lineage_Asteroids.mk (PRODUCT_BRAND/DEVICE/MANUFACTURER/
+# MODEL, PRODUCT_GMS_CLIENTID_BASE, PRODUCT_BUILD_PROP_OVERRIDES BuildFingerprint, BuildSystemFingerprint,
+# DeviceProduct). ro.config.marketing_name is ours (a Huawei prop the guest's hw_product would set to its own phone).
+# These are Android 17 builds' strings on an Android 16 guest (ro.build.version.* stay the guest's).
+ro.product.brand=Nothing
+ro.product.manufacturer=Nothing
+ro.product.device=Asteroids
+ro.product.name=Asteroids
+ro.product.model=A059
+ro.config.marketing_name=Nothing Phone (3a)
+ro.build.fingerprint=Nothing/Asteroids/Asteroids:17/CQ2A.260522.002-CP2A.260605.016/2611061007:user/release-keys
+ro.system.build.fingerprint=qti/qssi_64/qssi_64:17/CQ2A.260522.002-CP2A.260605.016/2611061007:user/release-keys
+ro.build.type=user
+ro.build.tags=release-keys
+ro.com.google.clientidbase=android-nothing

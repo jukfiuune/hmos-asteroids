@@ -1,0 +1,6 @@
+# sku/build_IND.prop of the same tree and commit (3c05fcc), identity lines only
+ro.odm.build.fingerprint=Nothing/AsteroidsIND/Asteroids:14/UKQ1.260129.001/2611061007:user/release-keys
+ro.vendor.build.fingerprint=Nothing/AsteroidsIND/Asteroids:14/UKQ1.260129.001/2611061007:user/release-keys
+ro.product.odm.name=AsteroidsIND
+ro.product.vendor.name=AsteroidsIND
+ro.product.odm.model=A059
