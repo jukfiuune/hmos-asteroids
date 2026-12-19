@@ -41,8 +41,11 @@ for g in "$@"; do
     [ -f "$OUT/$g/error" ] && { cat "$OUT/$g/error" >&2; exit 1; }
     if [ -f "$OUT/$g/trace.txt.gz" ]; then
         # A run on the lock screen, or with a stray app window, measures the wrong thing.
+        # The apps a gesture opens itself are expected: app opens Phone (contacts), appfast Phone, Messages (mms) and
+        # Browser; lock shows the lock screen.
+        ok='contacts|settings'; [ $g = appfast ] && ok="$ok|mms|browser"; [ $g = lock ] && ok="$ok|SCBScreenLock"
         bad=$(zcat "$OUT/$g/trace.txt.gz" | grep -o 'OnDraw\[\(SCBScreenLock\|WindowScene_[A-Za-z.]*\)' | sort -u |
-              grep -v -E 'contacts|settings' | tr '\n' ' ')
+              grep -v -E "$ok" | tr '\n' ' ')
         [ -n "$bad" ] && { echo "unexpected window during $g: $bad" | tee "$OUT/$g/INVALID" >&2; exit 1; }
     fi
 done
