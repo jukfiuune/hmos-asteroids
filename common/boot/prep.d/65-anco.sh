@@ -160,22 +160,6 @@ done
 
 # The container's mount overrides (in the root's RAM upper, so they reset every boot):
 OV=$R/system/variant/phone/base/etc/anco/anco_override_hostconfig.json
-# Android's hardware name (gaps.md Q13): the guest's init adds androidboot.hardware=<ohos.boot.hardware> to the command
-# line it reads, so ro.hardware and Build.HARDWARE take HarmonyOS's chip name, which 30-configs.sh joins with no-break
-# spaces (U+00A0). Apps put Build.HARDWARE into HTTP headers (Instagram's User-Agent), and a non-ASCII header makes
-# Meta's proxy refuse every request (400, proxy-status http_headers_parsing_error; invalid-header). The container
-# gets its own copy of the command line with an ASCII name: device.conf ANCO_HARDWARE (what the device's Android
-# reports), else the chip name with every other character as "_". HarmonyOS keeps its own.
-AH=${ANCO_HARDWARE:-$(printf %s "$CHIP" | tr -c 'A-Za-z0-9._-' '_')}
-CL=$R/system/variant/phone/base/etc/anco/anco_cmdline
-if [ -f /hmos-ram/cmdline ] && [ -n "$AH" ]; then
-    sed "s/ohos\.boot\.hardware=[^ ]*/ohos.boot.hardware=$AH/" /hmos-ram/cmdline > $CL
-    grep -q '"/proc/cmdline"' $OV || sed -i 's|"Mounts": \[|"Mounts": [\
-    {"Type": "bind", "Source": "/system/variant/phone/base/etc/anco/anco_cmdline", "Target": "/proc/cmdline", "SourceMustExist": true},|' $OV
-    log "anco: guest hardware name: $AH (its own command line; HarmonyOS keeps the chip name; gaps.md Q13)"
-else
-    log "anco: guest hardware name NOT set (no /hmos-ram/cmdline or name): the guest takes HarmonyOS's (gaps.md Q13)"
-fi
 # HongMeng keeps tty info under /proc/devhost/root/tty, Linux in /proc/tty (iSulad refuses a missing bind source).
 sed -i 's|"/proc/devhost/root/tty"|"/proc/tty"|' $OV
 # Our /dev/binder and /dev/hwbinder are binderfs nodes, which have no char device behind their numbers: the copies
