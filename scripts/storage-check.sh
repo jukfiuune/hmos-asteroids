@@ -8,7 +8,7 @@
 #   - sharefs loaded and mounted at /mnt/share/100 with BMS's appids (stage 1)
 #   - app-to-app share (docs/storage.md, "Sharing between apps"): apps' el2/distributedfiles (hmdfs merge_view, where
 #     Notepad stores what is shared into it) and /dev/dec (sandbox_manager's per-app grant of Docs files)
-#   - the file index behind Files' category views (gaps.md A10)
+#   - the file index behind Files' category views and one line per view (gaps.md A10)
 # Each line starts with ok or a "!" for something to look at. docs/hmdfs-plan.md, stage 0.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -106,21 +106,49 @@ if grep -q " /mnt/user/100/sharefs/docs/currentUser .* - sharefs " $MI; then
     else bad "Docs view: cannot create in Download through sharefs (no write ops: browser downloads fail, gaps.md A7)"; fi
 fi
 # The file index of the category views of Files (Downloads, Audio, Documents...) and recent files query (gaps.md A10):
-# file_monitor_service (boot, SA 66070) scans Docs into the database of index_insert_service (SA 66074) and follows
-# changes with fanotify. Per-view counts: to add once measured (A10).
-F=$I/data/service/el2/public/file_monitor_service
-grep -lq "file_monitor_service.json" /proc/[0-9]*/cmdline 2>/dev/null && ok "file index: file_monitor_service runs" ||
+# file_monitor_service (boot, SA 66070; sa_main names the process after it) scans Docs once into the per-user index
+# (/data/service/el2/<user>/file_monitor_service/files_sqlite.db, written by index_insert_service, SA 66074) and follows
+# changes with fanotify (a /data-wide mark), resolving each event with open_by_handle_at: CONFIG_FANOTIFY and
+# CONFIG_FHANDLE. The per-view counts are checked from the laptop below.
+F=$I/data/service/el1/public/file_monitor_service
+p=$(for c in /proc/[0-9]*/cmdline; do case "$(tr "\0" " " < $c 2>/dev/null)" in file_monitor_service*) echo $c;; esac; done | head -1)
+[ -n "$p" ] && ok "file index: file_monitor_service runs" ||
     bad "file index: file_monitor_service not running (Files category views empty, gaps.md A10)"
-for d in $I/data/service/el1/public/file_monitor_service $F/database $F/content_share; do
+for d in $F $I/data/service/el2/public/file_monitor_service/database $I/data/service/el2/public/file_monitor_service/content_share; do
     [ "$(stat -c %u $d 2>/dev/null)" = 1008 ] || bad "file index: $d missing or not user_data_rw (its boot job did not run)"
 done
-db=$(stat -c %s $F/database/monitor_sqlite.db 2>/dev/null)
-[ -n "$db" ] && ok "file index: database $db bytes" || bad "file index: no monitor_sqlite.db (nothing indexed yet)"
-zcat /proc/config.gz | grep -q "^CONFIG_FANOTIFY=y" && ok "file index: kernel has fanotify (new files follow live)" ||
-    bad "file index: kernel without CONFIG_FANOTIFY: one scan at first start, new files stay out of the category views (gaps.md A10)"
+db=$(stat -c %s $I/data/service/el2/100/file_monitor_service/files_sqlite.db 2>/dev/null)
+[ -n "$db" ] && ok "file index: user 100 index $db bytes" || bad "file index: no index for user 100 (nothing indexed yet)"
+k=$(zcat /proc/config.gz | grep -c -E "^CONFIG_(FANOTIFY|FHANDLE)=y")
+[ "$k" = 2 ] && ok "file index: kernel has fanotify and open_by_handle_at (new files follow live)" ||
+    bad "file index: kernel lacks CONFIG_FANOTIFY or CONFIG_FHANDLE: the index keeps its first scan, new files stay out of the category views (gaps.md A10)"
 # Wallpaper and theme sets (gaps.md A9): SceneBoard refuses them (110012 "not find userThemeList") with no activated theme.
 T=$I/data/service/el1/public/themes/100
 [ -n "$(find $T/a/system $T/b/system -mindepth 1 2>/dev/null | head -1)" ] && ok "themes: an activated theme for user 100 (wallpaper sets can succeed)" ||
     bad "themes: no activated theme for user 100 (a/system and b/system empty): wallpaper sets fail \"Unable to apply\" (gaps.md A9)"
 grep -a "user docs" /data/local/tmp/asteroids-boot.log | sed "s/^/    /"
 ' 40
+# The category views of Files (gaps.md A10), one line each: the files of each view in the index the views query
+# (a copy of it, read here with sqlite3), against the same files on disk (Docs, hidden files and folders left out).
+if command -v sqlite3 >/dev/null; then
+    T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+    for f in files_sqlite.db files_sqlite.db-wal; do
+        python3 scripts/m0net.py get /data/service/el2/100/file_monitor_service/$f "$T/$f" >/dev/null 2>&1 || : > "$T/$f"
+    done
+    disk=$(python3 scripts/m0net.py sh 'cd /data/service/el2/100/hmdfs/account/files/Docs && find . -type f ! -path "*/.*" | tr A-Z a-z' 30)
+    view() {  # view <name> <sql condition> <regex for the disk list>
+        local i d
+        i=$(sqlite3 "$T/files_sqlite.db" "select count(*) from file_info where isFile=1 and path not like '%/Docs/.%' and fileName not like '.%' and ($2);" 2>/dev/null)
+        d=$(printf '%s\n' "$disk" | grep -c -E "$3")
+        if [ -n "$i" ] && [ "$i" = "$d" ]; then echo "ok  storage: Files view $1: $i files in the index, as on disk"
+        else echo "!   storage: Files view $1: ${i:-no index} in the index, $d on disk (gaps.md A10)"; fi
+    }
+    A="m4a|mp3|aac|flac|wav|ogg|amr|opus"; P="jpg|jpeg|png|gif|webp|heic|heif|bmp"; V="mp4|mkv|mov|3gp|webm|avi"
+    D="pdf|doc|docx|xls|xlsx|ppt|pptx|txt|md|epub|rtf|csv"
+    sq() { echo "lower(suffix) in ('$(echo $1 | sed "s/|/','/g")')"; }
+    view Downloads "path like '%/Docs/Download/%'" "^\./download/"
+    view Audio "$(sq $A)" "\.($A)$"
+    view Images "$(sq $P)" "\.($P)$"
+    view Videos "$(sq $V)" "\.($V)$"
+    view Documents "$(sq $D)" "\.($D)$"
+else echo "!   storage: Files views: no sqlite3 on this laptop, per-view index counts not checked"; fi
