@@ -19,6 +19,7 @@
 #   - UBWC: the scan-out buffer compressed, no fallback marker (gaps L15)
 #   - the Android container staged on /data and prepared this boot (gaps Q1, ./port anco-stage)
 #   - the Android container build identity: the guest reports the configured fingerprint (gaps Q8)
+#   - the Android container properties all plain ASCII (gaps Q13)
 #   - Huawei customisation: devmodel/vendorcountry taken, region layer listed, our model and corner radius kept, a
 #     default theme activated, none of the region's nine apps installed from its packages (gaps A9, A11)
 #   - the build flavor of asteroids.img (dev or user) and M1's
@@ -184,6 +185,13 @@ elif [ -z "$f" ]; then echo "    anco identity: none configured for this device"
 elif [ -z "$g" ]; then bad "anco identity: guest not running"
 elif [ "$v" = "$f" ]; then ok "anco identity: guest reports the configured fingerprint ($f)"
 else bad "anco identity: guest reports ${v:-nothing}, configured $f (prep line: $(grep "anco: identity" $T/asteroids-boot.log | tail -1 | cut -d" " -f4-))"; fi
+# The Android container properties in plain ASCII (gaps Q13): apps put Build values into HTTP headers, and one non-ASCII
+# byte there (the no-break spaces of the chip name) made Meta refuse every Instagram request.
+if [ -n "$g" ]; then
+    na=$(nsenter -t $g -m -u -i -n -p -- /system/bin/getprop 2>/dev/null | LC_ALL=C grep "[^ -~]" | sed "s/\].*//; s/^\[//" | tr "\n" " ")
+    hw=$(nsenter -t $g -m -u -i -n -p -- /system/bin/getprop ro.hardware 2>/dev/null)
+    if [ -z "$na" ]; then ok "anco props: all ASCII (ro.hardware $hw)"; else bad "anco props with non-ASCII bytes: $na(gaps Q13)"; fi
+fi
 pgrep -f powerlog-phone >/dev/null && echo "    (powerlog is running)"
 ' 40
 scripts/cellular-check.sh
