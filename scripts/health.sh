@@ -19,6 +19,7 @@
 #   - the Android container build identity: the guest reports the configured fingerprint (gaps Q8)
 #   - Huawei customisation: devmodel/vendorcountry taken, region layer listed, our model and corner radius kept, a
 #     default theme activated, none of the region's nine apps installed from its packages (gaps A9, A11)
+#   - the build flavor of asteroids.img (dev or user) and M1's
 # Each line starts with ok or a "!" for something to look at.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -28,6 +29,10 @@ ok() { echo "ok  $*"; }
 bad() { echo "!   $*"; }
 check() { if [ -n "$2" ]; then ok "$1: $2"; else bad "$1: not running"; fi; }
 echo "up $(cut -d. -f1 /proc/uptime) s, battery $(cat /sys/class/power_supply/battery/capacity)%"
+# The build flavor (build/flavor.py): asteroids.img's from asteroids_hsh's config (dev only), and const.debuggable.
+# M1 is dev whenever this runs: a user init_boot has no shell to run it from.
+[ -e /asteroids/init/asteroids-dev.cfg ] && f=dev || f=user
+ok "flavor: asteroids.img $f, const.debuggable=$(chroot /hmos-root /system/bin/param get const.debuggable 2>/dev/null | tr -d "[:space:]"), M1 dev"
 for r in /sys/class/remoteproc/*; do
     n=$(sed "s/.*remoteproc-//" $r/name); s=$(cat $r/state)
     case $n:$s in cdsp:offline|*:running) ok "$n $s";; *) bad "$n $s";; esac
