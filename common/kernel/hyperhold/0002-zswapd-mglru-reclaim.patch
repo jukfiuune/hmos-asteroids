@@ -1,0 +1,305 @@
+asteroids, our own change (gaps.md D4): memcg-targeted, anon-first reclaim that works under MGLRU, for zswapd and
+memory.force_shrink_anon. OpenHarmony reclaims from the classic LRU lists, which MGLRU leaves empty. Applied after
+0001.
+
+diff --git a/include/linux/memcg_policy.h b/include/linux/memcg_policy.h
+index 4aec2a1bb..a9e422ca2 100644
+--- a/include/linux/memcg_policy.h
++++ b/include/linux/memcg_policy.h
+@@ -28,6 +28,9 @@ bool shrink_node_hyperhold(struct pglist_data *pgdat, struct scan_control *sc);
+ struct mem_cgroup *get_next_memcg(struct mem_cgroup *prev);
+ void get_next_memcg_break(struct mem_cgroup *memcg);
+ void memcg_app_score_update(struct mem_cgroup *target);
++/* asteroids (gaps.md D4): memcg-targeted anon-first reclaim that works under MGLRU (mm/memcg_control.c). */
++unsigned long hyperhold_reclaim_anon(struct mem_cgroup *memcg, unsigned long nr_pages);
++unsigned long reclaim_all_anon_memcg(struct pglist_data *pgdat, struct mem_cgroup *memcg);
+ 
+ struct memcg_reclaim {
+ 	atomic64_t app_score;
+diff --git a/mm/memcg_control.c b/mm/memcg_control.c
+index c92468f01..8107427be 100644
+--- a/mm/memcg_control.c
++++ b/mm/memcg_control.c
+@@ -161,81 +161,34 @@ static int mem_cgroup_app_score_write(struct cgroup_subsys_state *css,
+ 	return 0;
+ }
+ 
+-static unsigned long move_pages_to_page_list(struct lruvec *lruvec, enum lru_list lru,
+-					     struct list_head *page_list)
++/*
++ * asteroids (gaps.md D4): OpenHarmony isolated pages from the memcg's classic inactive anon list and fed them to
++ * shrink_folio_list(). Our GKI kernel runs MGLRU (CONFIG_LRU_GEN_ENABLED), which leaves those lists empty, so that
++ * reclaimed nothing. Instead: memcg-targeted proactive reclaim with swappiness MAX_SWAPPINESS, which MGLRU reads as
++ * "anon first" (isolate_folios()), through try_to_free_mem_cgroup_pages_with_swappiness() (upstream's
++ * memory.reclaim swappiness=). Without free swap, get_swappiness() would turn it into file reclaim: skip then.
++ */
++unsigned long hyperhold_reclaim_anon(struct mem_cgroup *memcg, unsigned long nr_pages)
+ {
+-	struct list_head *src = &lruvec->lists[lru];
+-	unsigned long nr_isolated = 0;
+-	struct page *page;
+-
+-	while (!list_empty(src)) {
+-		page = lru_to_page(src);
+-
+-		if (PageUnevictable(page))
+-			continue;
+-
+-		if (likely(get_page_unless_zero(page))) {
+-			if (isolate_lru_page(page)) {
+-				put_page(page);
+-				continue;
+-			}
+-			put_page(page);
+-
+-		} else {
+-			continue;
+-		}
+-
+-
+-		if (PageUnevictable(page)) {
+-			putback_lru_page(page);
+-			continue;
+-		}
+-
+-		if (PageAnon(page) && !PageSwapBacked(page)) {
+-			putback_lru_page(page);
+-			continue;
+-		}
++	int swappiness = MAX_SWAPPINESS;
+ 
+-		list_add(&page->lru, page_list);
+-		nr_isolated++;
+-	}
++	if (!nr_pages || get_nr_swap_pages() <= 0)
++		return 0;
+ 
+-	return nr_isolated;
++	return try_to_free_mem_cgroup_pages_with_swappiness(memcg, nr_pages, GFP_KERNEL,
++			MEMCG_RECLAIM_MAY_SWAP | MEMCG_RECLAIM_PROACTIVE, &swappiness);
+ }
+ 
+-
+ unsigned long reclaim_all_anon_memcg(struct pglist_data *pgdat, struct mem_cgroup *memcg)
+ {
+ 	struct lruvec *lruvec = mem_cgroup_lruvec(memcg, pgdat);
+ 	unsigned long nr_reclaimed;
+-	LIST_HEAD(page_list);
+-	struct page *page;
+-	struct reclaim_stat stat = {};
+-	struct scan_control sc = {
+-		.gfp_mask = GFP_KERNEL,
+-		.may_writepage = 1,
+-		.may_unmap = 1,
+-		.may_swap = 1,
+-	};
+ 
+-#ifdef CONFIG_RECLAIM_ACCT
+-	reclaimacct_substage_start(RA_SHRINKANON);
+-#endif
+ 	count_vm_event(FREEZE_RECLAIME_COUNT);
+-	move_pages_to_page_list(lruvec, LRU_INACTIVE_ANON, &page_list);
+-
+-	nr_reclaimed = shrink_folio_list(&page_list, pgdat, &sc, &stat, true);
+-	count_vm_event(FREEZE_RECLAIMED);
+-
+-	while (!list_empty(&page_list)) {
+-		page = lru_to_page(&page_list);
+-		list_del(&page->lru);
+-		putback_lru_page(page);
+-	}
+-
+-#ifdef CONFIG_RECLAIM_ACCT
+-	reclaimacct_substage_end(RA_SHRINKANON, nr_reclaimed, NULL);
+-#endif
++	nr_reclaimed = hyperhold_reclaim_anon(memcg,
++			lruvec_page_state_local(lruvec, NR_ACTIVE_ANON) +
++			lruvec_page_state_local(lruvec, NR_INACTIVE_ANON));
++	count_vm_events(FREEZE_RECLAIMED, nr_reclaimed);
+ 
+ 	return nr_reclaimed;
+ }
+diff --git a/mm/zswapd.c b/mm/zswapd.c
+index 9293cf48b..93700a276 100644
+--- a/mm/zswapd.c
++++ b/mm/zswapd.c
+@@ -476,124 +476,30 @@ void wake_all_zswapd(void)
+ 	}
+ }
+ 
+-#ifdef CONFIG_HYPERHOLD_FILE_LRU
+-static void zswapd_shrink_active_list(unsigned long nr_to_scan,
+-	struct lruvec *lruvec, struct scan_control *sc, enum lru_list lru)
+-{
+-	unsigned int nr_deactivate;
+-	unsigned long nr_scanned;
+-	unsigned long nr_taken;
+-
+-	struct page *page = NULL;
+-	struct pglist_data *pgdat = lruvec_pgdat(lruvec);
+-	unsigned long *node_anon_cost = &pgdat->__lruvec.anon_cost;
+-	unsigned long *anon_cost = &lruvec->anon_cost;
+-	LIST_HEAD(l_inactive);
+-	LIST_HEAD(l_hold);
+-
+-	lru_add_drain();
+-
+-	spin_lock_irq(&lruvec->lru_lock);
+-	nr_taken = isolate_lru_folios(nr_to_scan, lruvec, &l_hold, &nr_scanned, sc, lru);
+-	__mod_node_page_state(pgdat, NR_ISOLATED_ANON, nr_taken);
+-	*anon_cost += nr_taken;
+-	*node_anon_cost += nr_taken;
+-	__count_vm_events(PGREFILL, nr_scanned);
+-	count_memcg_events(lruvec_memcg(lruvec), PGREFILL, nr_scanned);
+-	spin_unlock_irq(&lruvec->lru_lock);
+-
+-	while (!list_empty(&l_hold)) {
+-		cond_resched();
+-		page = lru_to_page(&l_hold);
+-		list_del(&page->lru);
+-
+-		if (unlikely(!folio_evictable(page_folio(page)))) {
+-			putback_lru_page(page);
+-			continue;
+-		}
+-
+-		ClearPageActive(page);
+-		SetPageWorkingset(page);
+-		list_add(&page->lru, &l_inactive);
+-	}
+-
+-	spin_lock_irq(&lruvec->lru_lock);
+-	nr_deactivate = move_folios_to_lru(lruvec, &l_inactive);
+-	__mod_node_page_state(pgdat, NR_ISOLATED_ANON, -nr_taken);
+-	spin_unlock_irq(&lruvec->lru_lock);
+-
+-	mem_cgroup_uncharge_list(&l_inactive);
+-	free_unref_page_list(&l_inactive);
+-
+-	trace_mm_vmscan_lru_zswapd_shrink_active(pgdat->node_id, nr_taken,
+-			nr_deactivate, sc->priority);
+-}
+-
+-static unsigned long zswapd_shrink_list(enum lru_list lru,
+-		unsigned long nr_to_scan, struct lruvec *lruvec,
+-		struct scan_control *sc)
+-{
+-#ifdef CONFIG_RECLAIM_ACCT
++/*
++ * asteroids (gaps.md D4): OpenHarmony scans each memcg's classic anon LRU lists (its own list walkers under
++ * CONFIG_HYPERHOLD_FILE_LRU, else shrink_lruvec() with no target memcg). Our GKI kernel runs MGLRU, which leaves the
++ * classic lists empty and keeps shrink_lruvec() and struct scan_control private to vmscan.c, so either path would
++ * reclaim nothing. Each memcg is reclaimed instead with hyperhold_reclaim_anon() (memcg_control.c): proactive,
++ * memcg-targeted, anon first. The per-round amount keeps OpenHarmony's priority scaling (anon size >> priority).
++ * Slab is left to kswapd (OpenHarmony also called shrink_slab() here, which is private in GKI).
++ */
++struct zswapd_scan {
++	unsigned long nr_to_reclaim;
+ 	unsigned long nr_reclaimed;
++	unsigned long nr_scanned;
++	int priority;
++};
+ 
+-	reclaimacct_substage_start(RA_SHRINKANON);
+-#endif
+-	if (is_active_lru(lru)) {
+-		if (sc->may_deactivate & (1 << is_file_lru(lru)))
+-			zswapd_shrink_active_list(nr_to_scan, lruvec, sc, lru);
+-		else
+-			sc->skipped_deactivate = 1;
+-#ifdef CONFIG_RECLAIM_ACCT
+-		reclaimacct_substage_end(RA_SHRINKANON, 0, NULL);
+-#endif
+-		return 0;
+-	}
+-
+-#ifdef CONFIG_RECLAIM_ACCT
+-	nr_reclaimed = shrink_inactive_list(nr_to_scan, lruvec, sc, lru);
+-	reclaimacct_substage_end(RA_SHRINKANON, nr_reclaimed, NULL);
+-	return nr_reclaimed;
+-#else
+-	return shrink_inactive_list(nr_to_scan, lruvec, sc, lru);
+-#endif
+-}
+-
+-static void zswapd_shrink_anon_memcg(struct pglist_data *pgdat,
+-	struct mem_cgroup *memcg, struct scan_control *sc, unsigned long *nr)
+-{
+-	struct lruvec *lruvec = mem_cgroup_lruvec(memcg, pgdat);
+-	unsigned long nr_reclaimed = 0;
+-	unsigned long nr_to_scan;
+-	struct blk_plug plug;
+-	enum lru_list lru;
+-
+-	blk_start_plug(&plug);
+-
+-	while (nr[LRU_INACTIVE_ANON] || nr[LRU_ACTIVE_ANON]) {
+-		for (lru = 0; lru <= LRU_ACTIVE_ANON; lru++) {
+-			if (nr[lru]) {
+-				nr_to_scan = min(nr[lru], SWAP_CLUSTER_MAX);
+-				nr[lru] -= nr_to_scan;
+-				nr_reclaimed += zswapd_shrink_list(lru,
+-							nr_to_scan, lruvec, sc);
+-			}
+-		}
+-	}
+-
+-	blk_finish_plug(&plug);
+-	sc->nr_reclaimed += nr_reclaimed;
+-}
+-#endif
+-
+-static bool zswapd_shrink_anon(pg_data_t *pgdat, struct scan_control *sc)
++static bool zswapd_shrink_anon(pg_data_t *pgdat, struct zswapd_scan *sc)
+ {
+ 	const unsigned int percent_constant = 100;
+ 	struct mem_cgroup *memcg = NULL;
+-	unsigned long nr[NR_LRU_LISTS];
+ 
+ 	while ((memcg = get_next_memcg(memcg)) != NULL) {
+ 		struct lruvec *lruvec = mem_cgroup_lruvec(memcg, pgdat);
+ 		u64 nr_active, nr_inactive, nr_zram, nr_eswap, zram_ratio;
++		unsigned long nr;
+ 
+ 		/* reclaim and try to meet the high buffer watermark */
+ 		if (high_buffer_is_suitable()) {
+@@ -618,17 +524,12 @@ static bool zswapd_shrink_anon(pg_data_t *pgdat, struct scan_control *sc)
+ 			continue;
+ 		}
+ 
+-		nr[LRU_ACTIVE_ANON] = nr_active >> (unsigned int)sc->priority;
+-		nr[LRU_INACTIVE_ANON] = nr_inactive >> (unsigned int)sc->priority;
+-		nr[LRU_ACTIVE_FILE] = 0;
+-		nr[LRU_INACTIVE_FILE] = 0;
+-
+-#ifdef CONFIG_HYPERHOLD_FILE_LRU
+-		zswapd_shrink_anon_memcg(pgdat, memcg, sc, nr);
+-#else
+-		shrink_lruvec(lruvec, sc);
+-#endif
+-		shrink_slab(sc->gfp_mask, pgdat->node_id, memcg, sc->priority);
++		nr = (nr_active + nr_inactive) >> (unsigned int)sc->priority;
++		if (!nr)
++			continue;
++		nr = min(nr, sc->nr_to_reclaim - min(sc->nr_reclaimed, sc->nr_to_reclaim));
++		sc->nr_scanned += nr;
++		sc->nr_reclaimed += hyperhold_reclaim_anon(memcg, nr);
+ 
+ 		if (sc->nr_reclaimed >= sc->nr_to_reclaim) {
+ 			get_next_memcg_break(memcg);
+@@ -661,14 +562,8 @@ static u64 __calc_nr_to_reclaim(void)
+ 
+ static void zswapd_shrink_node(pg_data_t *pgdat)
+ {
+-	struct scan_control sc = {
+-		.gfp_mask = GFP_KERNEL,
+-		.order = 0,
++	struct zswapd_scan sc = {
+ 		.priority = DEF_PRIORITY / 2,
+-		.may_writepage = !laptop_mode,
+-		.may_unmap = 1,
+-		.may_swap = 1,
+-		.reclaim_idx = MAX_NR_ZONES - 1,
+ 	};
+ 	const unsigned int increase_rate = 2;
+ 
