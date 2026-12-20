@@ -25,6 +25,8 @@ fingerprint() {
             find $p -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
         done
         echo "ASTEROIDS_ANCO=${ASTEROIDS_ANCO:-1} ASTEROIDS_ROOT_CA=${ASTEROIDS_ROOT_CA:-}"
+        # A component that builds differently per flavor sets FLAVORED=1; dev fingerprints carry no flavor.
+        [ -n "$FLAVORED" ] && [ "$FLAVOR" = user ] && echo "ASTEROIDS_FLAVOR=user"
     } | sha256sum | cut -d' ' -f1
 }
 

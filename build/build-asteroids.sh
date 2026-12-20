@@ -11,6 +11,7 @@
 #   build-asteroids.sh                  every component that changed, then asteroids.img
 #   build-asteroids.sh <component>...   only those (and what they depend on), no image
 #   FORCE=1 build-asteroids.sh ...      rebuild even if the inputs are unchanged
+#   ASTEROIDS_FLAVOR=user ...           the user flavor (build/flavor.py): m2/asteroids-user.img, the dev image kept
 #
 # The partition's top level (the components that put files there):
 #   bin/       busybox and its applet links (busybox); our static tools: pd-mapper (audio), rmtfs, tqftpserv,
@@ -36,6 +37,8 @@ ALL="tools-hdi busybox boot services etc device gpu display bootanim power kmod 
      sensors motion vibrator camera media framework useriam pinauth anco dhcp"
 CD=$WORK/comp
 mkdir -p $CD
+export FLAVOR=${ASTEROIDS_FLAVOR:-dev}
+case $FLAVOR in dev) SFX= ;; user) SFX=-user ;; *) echo "ASTEROIDS_FLAVOR is dev or user, not $FLAVOR" >&2; exit 1 ;; esac
 cd $WORK
 declare -A DONE
 
@@ -77,19 +80,21 @@ for c in $ALL; do component $c; done
 # Skipped when no manifest, label or assembly script changed since the last image (and the image is there).
 IFP=$( { for c in $ALL; do echo "== $c"; cat $CD/$c/manifest; done
         (cd $REPO && sha256sum build/build-asteroids.sh build/asteroids/assemble.py build/tree-tar.py build/fetch-sources.sh)
+        [ $FLAVOR = dev ] || (cd $REPO && echo $FLAVOR && sha256sum build/flavor.py)
       } | sha256sum | cut -d' ' -f1 )
-if [ -z "$FORCE" ] && [ -f asteroids.img ] && [ "$(cat $CD/image.stamp 2>/dev/null)" = "$IFP" ]; then
-    echo "asteroids.img: unchanged"
+if [ -z "$FORCE" ] && [ -f asteroids$SFX.img ] && [ "$(cat $CD/image$SFX.stamp 2>/dev/null)" = "$IFP" ]; then
+    echo "asteroids$SFX.img: unchanged"
     exit 0
 fi
-rm -f $CD/image.stamp
-A=$WORK/asteroids-root
-python3 -I $REPO/build/asteroids/assemble.py $CD $A $WORK/asteroids-labels.txt $ALL
-python3 $REPO/build/tree-tar.py $A asteroids-root.tar $WORK/asteroids-labels.txt . >/dev/null
+rm -f $CD/image$SFX.stamp
+A=$WORK/asteroids-root$SFX
+python3 -I $REPO/build/asteroids/assemble.py $CD $A $WORK/asteroids-labels$SFX.txt $ALL
+[ $FLAVOR = dev ] || python3 -I $REPO/build/flavor.py asteroids $A $WORK/asteroids-labels$SFX.txt
+python3 $REPO/build/tree-tar.py $A asteroids-root$SFX.tar $WORK/asteroids-labels$SFX.txt . >/dev/null
 $HB/tools/erofs-utils/bin/mkfs.erofs -zlz4hc --all-root -T0 -Ua5e70d10-0000-4000-8000-000000000001 --quiet \
-    --tar=f asteroids.img.new asteroids-root.tar
-rm asteroids-root.tar
-mv asteroids.img.new asteroids.img
-echo $IFP > $CD/image.stamp
-ls -l asteroids.img
+    --tar=f asteroids$SFX.img.new asteroids-root$SFX.tar
+rm asteroids-root$SFX.tar
+mv asteroids$SFX.img.new asteroids$SFX.img
+echo $IFP > $CD/image$SFX.stamp
+ls -l asteroids$SFX.img
 echo BUNDLE-OK

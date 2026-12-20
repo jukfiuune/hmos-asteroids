@@ -7,6 +7,8 @@ DEPS="gpu"
 SRC="platform/qcom/display common/include common/services/capture_scanout.c common/services/ubwc_readback.c common/services/render_service_launcher.c
      common/services/particle_preload.cpp device/asteroids/display donor/pura70proplus-7.0.0.107/patches/patch-insns.py"
 EXT="$WORK/ohos-stage"
+# Built differently for ASTEROIDS_FLAVOR=user (build/flavor.py): the launcher without its debug logs.
+FLAVORED=1
 build() {
     bash $QCOM/display/build-vdi.sh >/dev/null
     mkdir -p $R/vendor/lib64/passthrough/indirect $R/system/bin $R/etc out-services out-framework
@@ -24,7 +26,8 @@ build() {
         -I$WORK/mesa/include $COMMON/services/capture_scanout.c $COMMON/services/ubwc_readback.c -ldl -o out-services/capture_scanout
     install -m 755 out-services/capture_scanout $R/system/bin/capture_scanout
     $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld \
-        $COMMON/services/render_service_launcher.c -o out-services/render_service_launcher
+        $([ "$FLAVOR" = user ] && echo -DASTEROIDS_USER) $COMMON/services/render_service_launcher.c \
+        -o out-services/render_service_launcher
     install -m 755 out-services/render_service_launcher $R/system/bin/render_service_launcher
     [ -f ohos-link/libc++-system.so ] || { mkdir -p ohos-link && cp $DONOR/lib64/libc++.so ohos-link/libc++-system.so; }
     $N/llvm/bin/clang++ --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -std=c++17 -fno-exceptions \

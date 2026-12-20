@@ -9,16 +9,20 @@ set -e
 # Skipped when nothing it takes changed (build/step.sh): the kernel build tree (Image.gz, in-tree modules), the
 # external modules, the DTBs, kstate.ko and hwlog.ko, the firmware, busybox, M1's files and these scripts.
 . "$(dirname "$0")/step.sh"
-STEP_SRC="build/assemble-boot.sh build/kernel-env.sh build/build-dtb.sh common/m1 device/asteroids/wifi/WCNSS_qcom_cfg.ini
+# ASTEROIDS_FLAVOR=user (build/flavor.py): M1's init without its root shells and /data/asteroids hooks, into
+# out/images-m1-user/; the other three images are the same as dev's.
+FLAVOR=${ASTEROIDS_FLAVOR:-dev}
+case $FLAVOR in dev) SFX= ;; user) SFX=-user ;; *) echo "ASTEROIDS_FLAVOR is dev or user, not $FLAVOR" >&2; exit 1 ;; esac
+STEP_SRC="build/assemble-boot.sh build/flavor.py build/kernel-env.sh build/build-dtb.sh common/m1 device/asteroids/wifi/WCNSS_qcom_cfg.ini
     device/asteroids/android/extract-firmware.sh device/asteroids/vibrator/extract-firmware.sh"
 STEP_GIT="src/device"
 STEP_EXT="src/out/kernel src/out/kernel-modules src/out/dtb m2/out-power/kstate.ko m2/out-kernel/hwlog.ko fw/vendor/tfa98xx.cnt
     fw/vibrator tools/busybox/x/bin/busybox.static"
-STEP_OUT="src/out/images-m1/boot.img src/out/images-m1/vendor_boot.img src/out/images-m1/init_boot.img
-    src/out/images-m1/dtbo.img"
-step_skip boot
+STEP_OUT="src/out/images-m1$SFX/boot.img src/out/images-m1$SFX/vendor_boot.img src/out/images-m1$SFX/init_boot.img
+    src/out/images-m1$SFX/dtbo.img"
+step_skip boot$SFX
 cd $HB/src
-OUT=$(realpath out); IMG=$OUT/images-m1; W=$OUT/m1-work
+OUT=$(realpath out); IMG=$OUT/images-m1$SFX; W=$OUT/m1-work
 R=$(cat out/kernel/include/config/kernel.release)
 # The merged DTB and dtbo.img (build/build-dtb.sh).
 [ -f out/dtb/volcano.dtb ] && [ -f out/dtb/dtbo.img ] || bash $REPO/build/build-dtb.sh >/dev/null
@@ -99,7 +103,8 @@ cp $HB/tools/busybox/x/bin/busybox.static $W/init_boot/bin/busybox
 N=$HB/ohos/sdk/native
 $N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld -static -s \
     $COMMON/m1/lpmap.c -o $W/init_boot/bin/lpmap
-install -m 0755 $COMMON/m1/init $W/init_boot/init
+if [ $FLAVOR = dev ]; then install -m 0755 $COMMON/m1/init $W/init_boot/init
+else python3 -I $REPO/build/flavor.py m1-init $COMMON/m1/init $W/init_boot/init; fi
 install -D -m 0755 $COMMON/m1/migrate-userdata.sh $W/init_boot/m1/migrate-userdata.sh
 cp -r $COMMON/m1/etc-init $W/init_boot/m1/etc-init
 mkdir -p $W/init_boot/proc $W/init_boot/sys $W/init_boot/dev $W/init_boot/tmp $W/init_boot/run
@@ -136,4 +141,4 @@ check $IMG/boot.img $((0x6000000)); check $IMG/vendor_boot.img $((0x6000000))
 check $IMG/init_boot.img $((0x800000)); check $IMG/dtbo.img $((0x1800000))
 echo "modules in vendor_boot: $(wc -l < $W/closure.txt)"
 (cd $IMG && ls -la && sha256sum *.img > SHA256SUMS)
-step_done boot
+step_done boot$SFX

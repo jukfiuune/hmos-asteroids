@@ -8,6 +8,8 @@
 #include <unistd.h>
 int main(void)
 {
+#ifndef ASTEROIDS_USER
+    // Debug logs, dev builds only (build/flavor.py): render_service's stderr and Mesa's log in /data/local/tmp.
     const char *path = "/data/local/tmp/render-stderr.log";
     // O_CREAT: render_service must start even when the log is missing (gaps.md L9).
     int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0666);
@@ -16,6 +18,7 @@ int main(void)
         close(fd);
     }
     setenv("MESA_LOG_FILE", "/data/local/tmp/render-mesa.log", 1);
+#endif
     setenv("MESA_SHADER_CACHE_DIR", "/data/service/el0/render_service/mesa_cache", 1);
     // The Drawing particle backend DDGR would provide (notification delete/clear-all dissolve; gaps.md L10).
     setenv("LD_PRELOAD", "/system/lib64/libasteroids_particles.so", 1);
