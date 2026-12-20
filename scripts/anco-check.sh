@@ -35,13 +35,24 @@ fi
 # "!" if the guest's cgroup is frozen at two looks 10 s apart (a pause that went through: nothing resumes it yet).
 C=$(ls -d /proc/1/root/sys/fs/cgroup/unified/isulad/*/ 2>/dev/null | head -1)
 f0=$(grep -c "frozen 1" ${C}cgroup.events 2>/dev/null); sleep 10; f1=$(grep -c "frozen 1" ${C}cgroup.events 2>/dev/null)
-n=$(chroot $R /system/bin/hilog -x 2>/dev/null | grep -c "Pause container .* failed -205")
+# The refusals are isulad's lines (C05938 RGM_ENGINE_PLUGIN "Pause container <id> failed -205"), dictionary-format logs
+# whose text hilog looks up in /data/log/dict (dirs 0754 hiview:log). Read as root they print; read without that access
+# (as uid shell, ./port hsh) each prints "OpenUuidFile fail, unknown log" and the count would read 0 whatever happens:
+# then, or when hilog gives nothing, the count is "not measurable" instead.
+chroot $R /system/bin/hilog -x > /data/local/tmp/anco-hx 2>/dev/null
+n=$(grep -c "Pause container .* failed -205" /data/local/tmp/anco-hx)
+un=$(grep -E "/(isulad|hmos_fusion_manager|resource_schedule_service)/" /data/local/tmp/anco-hx | grep -c "OpenUuidFile fail")
+hl=$(grep -c . /data/local/tmp/anco-hx); il=$(grep -c "/isulad/" /data/local/tmp/anco-hx)
+since=$(head -1 /data/local/tmp/anco-hx | cut -c1-14)
+rm -f /data/local/tmp/anco-hx
 if [ "$f0$f1" = 11 ]; then
     say "container pause" "! guest frozen for 10 s or more: a pause went through and nothing resumes it (gaps.md Q7)"
+elif [ "$un" -gt 0 ] || [ "$hl" -eq 0 ]; then
+    say "container pause" "guest running; refused attempts not measurable ($un isulad/fusion/lowpower lines unreadable (OpenUuidFile fail), $hl lines from hilog)"
 elif [ "$n" -gt 0 ]; then
     say "container pause" "ok: blocked (lxc state FROZEN, guest running; $n refused attempts in the live log)"
 else
-    say "container pause" "ok: guest running, no refused attempt in the live log; first thaw: $(grep "first pause" /data/local/tmp/asteroids-boot.log 2>/dev/null | tail -1 | cut -c1-80)"
+    say "container pause" "ok: guest running, no refused attempt in the live log (since $since, $il other isulad lines); first thaw: $(grep "first pause" /data/local/tmp/asteroids-boot.log 2>/dev/null | tail -1 | cut -c1-80)"
 fi
 
 echo "== 65-anco.sh"

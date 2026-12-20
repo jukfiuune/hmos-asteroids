@@ -25,6 +25,10 @@ The build machine is BUILD_HOST in port.conf (port.conf.example): user@host over
     port screens [N] [out.png]        the newest panel captures, side by side
     port backup <out.tar>             on the build machine (local): the inputs that can't be downloaded again
                                       (build/backup-inputs.txt), checked, into one tar to copy off-disk; no secrets
+    port anco-stage [--dry-run] [--no-reboot]
+                                      the Android container's staged files on /data back after a wipe
+                                      (scripts/anco-stage.sh): preset image, gapps, DroiTong, then a reboot if
+                                      needed and anco-check; each step skipped when in place; no downloads
     port check                        host-side checks of the built tree (scripts/check.py), no phone
     port flash <args>                 scripts/flash.py: make-super, android-prep, port|android --dry-run, and the
                                       real flash (--confirm-flash-the-phone); see docs/flashing.md
@@ -298,6 +302,8 @@ def main():
         screens(*a)
     elif c == "backup" and len(a) == 1:
         backup(a[0])
+    elif c == "anco-stage":
+        sys.exit(subprocess.run(["bash", os.path.join(R, "scripts", "anco-stage.sh")] + a).returncode)
     elif c == "check":
         sys.exit(subprocess.run([sys.executable, "-I", os.path.join(R, "scripts", "check.py"),
                                  os.path.join(os.path.expanduser("~"), B) if LOCAL else B] + a).returncode)

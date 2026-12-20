@@ -110,14 +110,14 @@ On the build PC (`$HARMONY_BUILD`, default ~/harmony-build), from the repo:
 
 From the laptop, the phone running HarmonyOS:
 
-6. `common/apps/stage-anco.sh` (1.2 GB image: xz pieces of 16 MiB, hashed, resumable; 5 min on the cable, ~1.5 h at
-   170 KB/s)
-7. `common/apps/stage-anco-gapps.sh` (reads labels from the staged image, so no reboot in between)
-8. `common/apps/stage-droitong.sh`
-9. `./port reboot`, unlock, open DroiTong, accept its agreement (the user's decision; its two "automatic download"
+6. `./port anco-stage` (scripts/anco-stage.sh; `--dry-run` to only compare): checks the sources from steps 2-4, then
+   `common/apps/stage-anco.sh` (1.2 GB image: xz pieces of 16 MiB, hashed, resumable; 5 min on the cable, ~1.5 h at
+   170 KB/s), `stage-anco-gapps.sh` (labels from the staged image, so no reboot in between) and `stage-droitong.sh`,
+   each skipped when already in place; one reboot if anything changed; then anco-check and health. Log in out/.
+7. Once per wipe: unlock, open DroiTong, accept its agreement (the user's decision; its two "automatic download"
    boxes can be unticked). The container starts in about 40 s.
-10. Android apps: APK into Files > Download, `chmod 644` it (no hmdfs), open it from Files.
-11. `./port put scripts/anco-check.sh /data/local/tmp/anco-check.sh && ./port sh 'sh /data/local/tmp/anco-check.sh' 120`
+8. Android apps: APK into Files > Download, `chmod 644` it (no hmdfs), open it from Files.
+9. `./port put scripts/anco-check.sh /data/local/tmp/anco-check.sh && ./port sh 'sh /data/local/tmp/anco-check.sh' 120`
 
 ## What to fix next (ranked)
 

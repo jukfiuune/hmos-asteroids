@@ -16,6 +16,7 @@
 #   - SocPerf: the moved ext boosts and power-mode limits bound, clusters not capped below their tops
 #   - mounts: the mount table under 3000 entries (gaps F9); /dev/null a character device (gaps F10)
 #   - UBWC: the scan-out buffer compressed, no fallback marker (gaps L15)
+#   - the Android container staged on /data and prepared this boot (gaps Q1, ./port anco-stage)
 #   - the Android container build identity: the guest reports the configured fingerprint (gaps Q8)
 #   - Huawei customisation: devmodel/vendorcountry taken, region layer listed, our model and corner radius kept, a
 #     default theme activated, none of the region's nine apps installed from its packages (gaps A9, A11)
@@ -150,6 +151,15 @@ echo " $l " | grep -q " fil " || bad "Celia: Bulgarian not enabled (common/apps/
 c=$(ls /hmos-root/data/log/faultlog/faultlogger/ 2>/dev/null | grep -c inputmethod)
 [ "$c" = 0 ] && ok "no IME crash logs" || bad "IME crash logs: $c in /data/log/faultlog/faultlogger"
 grep -q " /camroot " /proc/mounts && bad "the camera test root is up (sh /data/local/tmp/camtest/camx-test.sh stop)" || ok "no test roots left up"
+# The Android container staged on /data (gaps Q1; a wipe loses it, ./port anco-stage puts it back): the preset image,
+# its partition and rvt files, the gapps trees, DroiTong installed, and the container prepared this boot. Presence
+# only; anco-stage compares hashes.
+AD=/data/asteroids/anco; m=
+for f in preset/opt/virt_service/rgm_hmos/anco_hmos.img anco_hmos.part rvt.img gapps; do [ -e $AD/$f ] || m="$m $f"; done
+[ -f /data/app/el1/bundle/public/com.droi.tong/entry.hap ] || m="$m DroiTong"
+grep -q "anco: container prepared" $T/asteroids-boot.log || m="$m (container not prepared this boot)"
+if [ -z "$m" ]; then ok "anco staged: preset, anco_hmos.part, rvt, gapps, DroiTong; container prepared"
+else bad "anco staged: missing$m (./port anco-stage)"; fi
 # The Android container build identity (gaps Q8): the guest reports the fingerprint of the device identity.prop.
 f=$(sed -n "s/^ro\.build\.fingerprint=//p" /asteroids/boot/anco-identity/identity.prop 2>/dev/null)
 g=$(pgrep -f "^/system/bin/init second_stage" | head -1)
