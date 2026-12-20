@@ -93,8 +93,8 @@ signing key, `~/.local/share/hmos-asteroids/kernel_signing_key.pem`; super.img i
 | super.img (sparse) | `c81a2977e99883860766758ed81bf9e39cac9bf936e74ce955159dc65d0680db` (made with the previous asteroids.img, b65cf94d; not remade since) |
 
 The kernel carries the one-way binder sender pid (`common/kernel/binder-oneway-pid.py`, applied by
-`build/fetch-sources.sh`, so it is in every reproducible build) and boots with `arm64.nopauth`
-(`build/assemble-boot.sh`).
+`build/fetch-sources.sh`, so it is in every reproducible build) and has a 48-bit user address space
+(`common/kernel/harmony.config`; until 2026-12-20 it booted with `arm64.nopauth` instead, gaps.md P5).
 
 **5. The stock set, to come back** (once; 5 GB): see "Go back to Android" below. Do it now, so you are not without it
 if the port doesn't boot.
@@ -205,3 +205,10 @@ never needs and this guide never does.
   differs in 29 header bytes, offsets 45-73). Booted normally (desktop 33 s), PAC on; rolled back to `04684163` (read
   back, desktop 37 s, health 90 ok, storage-check clean). Both images: `~/harmony-build/m2/keep/p5-pac-on/`. Only
   the first 12918784 bytes of boot_b are compared: the rest of the 96 MiB partition holds 1.3 MB of an older image.
+- 2026-12-20, gaps P5 fix (approved by the user): first `2213fba9` on boot_b again (Petrelgram crash evidence), then the
+  48-bit set written from M1's shell, each image pushed and hash-checked on the phone before its write, each read back:
+  asteroids_b `40260e63` (write-super.sh), boot_b `936ab89d`, vendor_boot_b `45baf818`. A first `./port deploy` was cut
+  by the USB link dropping during the asteroids push (host port 1-11 failed; nothing had been written). Boots to the
+  desktop in 34 s. Previous set (boot `04684163`, vendor_boot `fe62bd46`, asteroids `1f07d523`, checked against the
+  phone's read-back): `~/harmony-build/m2/keep/pre-va48/`; the new set: `m2/keep/va48/`. Rollback is the whole previous
+  set together (modules only load on their own kernel).

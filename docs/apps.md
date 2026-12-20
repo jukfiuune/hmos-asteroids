@@ -217,5 +217,6 @@ credential: the attestation wall), so it fails; the region params don't gate the
     new ID.
   - Open: a sensors bridge. 32-bit apps go through Huawei's exagear translator (this
     CPU has no AArch32) and are untested.
-- Cangjie apps crashed in their runtime's stack walk (pointer authentication; fixed with `arm64.nopauth`): Petrelgram
-  confirmed. Weibo crashed the same way before the fix and hasn't been retested (uninstalled).
+- Cangjie apps crashed in their runtime's stack walk with pointer authentication on: the runtime strips the PAC with a
+  48-bit mask, our kernel had a 39-bit user address space (gaps.md P5). Fixed at the source on 2026-12-20 with a 48-bit
+  kernel, PAC on: Petrelgram 1.7.0 opens (it crashed on the 39-bit kernel with PAC on). Weibo not retested (not installed).

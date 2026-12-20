@@ -19,7 +19,7 @@ NullDebris LineageOS for this phone, built from source with every Qualcomm modul
 | OHOS IPC (access token, binder changes) | `common/kernel/apply-ohos-ipc.sh` | samgr and every service check callers' tokens |
 | `CONFIG_PID_NS=y` | `common/kernel/harmony.config` (PC: `arch/arm64/configs/vendor/harmony.config`) | ArkWeb's renderer spawns with CLONE_NEWPID |
 | One-way binder sender pid | `common/kernel/binder-oneway-pid.py` (applied uncommitted in the PC's tree, so the release string and vermagic stay) | render_service drops non-system apps' one-way commits from pid 0 ([apps.md](apps.md)) |
-| `arm64.nopauth` on the command line | `build/assemble-boot.sh` | apps' Cangjie runtimes sign return addresses with PACIASP; Kirin has no PAC, this SoC does, and their stack walk then crashes |
+| `CONFIG_ARM64_VA_BITS_48` (was GKI's 39; replaced `arm64.nopauth` on 2026-12-20) | `common/kernel/harmony.config` | the Cangjie runtimes in apps strip pointer-authentication codes with a fixed 48-bit mask; with a 39-bit user address space bits 47..39 of a signed return address survived it and their stack walk crashed (Petrelgram, SIGSEGV in `StackInfo::AnalyseAndSetFrameType`, gaps.md P5). PAC is on now. 4-level page tables; every module rebuilt with it (PAGE_OFFSET and the vmemmap move) |
 | icnss2 without the modem's MAC wait | `platform/qcom/wifi/icnss2-no-dms-mac.patch` | Wi-Fi came up too late for wifi_manager ([wifi.md](wifi.md)) |
 | RT6010 haptic chip init | `device/asteroids/vibrator/hapticdrv-chip-init.patch` | [vibration.md](vibration.md) |
 | kstate (netlink unit 30) | `common/power/kstate.c` (module) | the background-app freezer ([power.md](power.md)) |

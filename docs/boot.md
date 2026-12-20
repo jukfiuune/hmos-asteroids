@@ -34,7 +34,7 @@ Runbook with commands: [flashing.md](flashing.md). Partitions: [storage.md](stor
 
 | Image | Contents |
 |---|---|
-| boot (v4) | kernel only; command line `arm64.nopauth` ([kernel.md](kernel.md)) |
+| boot (v4) | kernel only; command line `loop.max_part=0` (no `arm64.nopauth` since 2026-12-20: [kernel.md](kernel.md)) |
 | init_boot (8 MiB) | busybox, `common/m1/init`, `lpmap` (common/m1/lpmap.c), `common/m1/migrate-userdata.sh`, the M1 service set |
 | vendor_boot (96 MiB) | merged volcano DTB, the vendor_boot, recovery and vendor_dlkm module lists with dependencies (342 modules: kstate.ko added before the WLAN driver; the patched icnss2 and hapticdrv), firmware the early drivers ask for (tfa98xx.cnt, haptic config, WLAN ini), device cmdline and bootconfig |
 | dtbo | from M0's build |

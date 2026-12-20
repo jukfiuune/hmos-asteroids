@@ -116,9 +116,9 @@ firmware_class.path=/vendor/firmware,/vendor/firmware_mnt/image qcom_geni_serial
 printf '%s\n' androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 \
     androidboot.load_modules_parallel=true androidboot.vendor.qspa=true androidboot.console=0 > $W/bootconfig
 
-# arm64.nopauth: Cangjie runtimes bundled in apps (Petrelgram, Weibo) sign return addresses with PACIASP; Kirin has no
-# PAC so they stay plain there, but this Snapdragon signs them and the runtime's stack walk then crashes (SIGSEGV in
-# StackInfo::AnalyseAndSetFrameType). With PAC off the instructions are no-ops, as on Kirin.
+# No arm64.nopauth (until 2026-12-20 it turned pointer authentication off): the Cangjie runtimes in apps crashed with
+# PAC because they strip it with a 48-bit mask and the kernel had a 39-bit user address space; the kernel is 48-bit
+# now (common/kernel/harmony.config, gaps.md P5).
 # loop.max_part=0 overrides the bootloader's loop.max_part=7 (ours comes last): the anco container's apexd creates its
 # loop nodes as minor = index, which only matches loop devices without partition minors.
 # OS version and patch level, in boot.img's and init_boot.img's headers: when vbmeta isn't the stock one (EvolutionX's
@@ -126,7 +126,7 @@ printf '%s\n' androidboot.hardware=qcom androidboot.memcg=1 androidboot.usbcontr
 # LoadImageAndAuthVB2() Invalid Parameter, slot marked unbootable). docs/boot.md.
 OSVER="--os_version 17.0.0 --os_patch_level 2026-11"
 mkbootimg --header_version 4 $OSVER --kernel out/kernel/arch/arm64/boot/Image.gz \
-    --cmdline "arm64.nopauth loop.max_part=0" --output $IMG/boot.img
+    --cmdline "loop.max_part=0" --output $IMG/boot.img
 mkbootimg --header_version 4 $OSVER --ramdisk $W/init_boot_ramdisk.lz4 \
     --output $IMG/init_boot.img
 mkbootimg --header_version 4 --pagesize 4096 --base 0x00000000 --kernel_offset 0x00008000 \
