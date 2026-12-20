@@ -47,6 +47,10 @@ sets `t->from_pid` for one-way calls and reports it as sender_pid ([kernel.md](k
   its ArkTS side from the fork (fef466e0 plus upstream's pg.14 patch) and takes its native libraries (ijkplayer,
   FFmpeg, OpenSSL) from the release instead of building FFmpeg. The Cangjie runtime (from the
   `@cangjie-tpc/formula_hybrid` HAR) is the same file in 1.5.9 and 1.7.0 and still strips PAC with the 48-bit mask (P5).
+  On the phone since 2026-12-20 (1.7.0, hap sha256 d1b5592c...1b69): installed through asteroids_bundle, opens to its
+  login screen with no fault log. The 2026-11-14 hap was refused (9568423) because its debug profile holds an older
+  UDID, replaced in `asteroids-signing/udid` on 2026-11-19; the wipe of 2026-12-16 did not change it. `aa start` from
+  `port hsh` does not see user-100 apps (10103601); open it from its home-screen icon (`tap`).
   `sign-petrelgram.sh` (the earlier path: sign the upstream release) is superseded.
 - Harlgram (`common/apps/build-harlgram.sh`, TDLib via Node-API, API lowered to 21): starts to its welcome screen, Chinese
   UI; superseded by Petrelgram.
