@@ -25,8 +25,8 @@ rebuild.
   token (InitHapToken denied); with today's set there are no InitHapToken failures in hilog.
 - `scripts/missing-services.sh` lists the system abilities processes asked samgr for and didn't get ("NF SA:"),
   most-asked first. From it (2026-11-13): CollaborationFwk, resource_schedule_executor, huawei_id_svc,
-  display_engine_service. Left out: cadaemon (8001, Huawei's TEE client; this phone has Qualcomm's TEE),
-  satellite_service. Lookups of missing services fell from 634 in five minutes to 108 in the first minute.
+  display_engine_service. Left out: cadaemon (8001, Huawei's TEE client; this phone has Qualcomm's TEE).
+  satellite_service was left out then and is in the on-demand list now (checked 2026-12-20). Lookups of missing services fell from 634 in five minutes to 108 in the first minute.
 - Huawei's Android container set (hmos_fusion_manager, rgm_manager, rgm_engine_plugin, iSulad, virt_device_broker,
   broker, bms_broker) is still in desktop-services.txt; isulad runs from boot for nothing ([apps.md](apps.md)). Drop the
   line to keep boot lean.
@@ -36,36 +36,38 @@ rebuild.
 
 ### Donor services in the image that we don't start (gaps.md H2)
 
-Init's config folders are tmpfs holding only our lists, so a donor config in none of them never runs. These are the
-donor's `system/etc/init` configs with services in none of our lists (checked 2026-12-19, none running on the phone),
-with what depends on them. Decide per service; `scripts/missing-services.sh` shows which ones callers ask for.
+Init's config folders are tmpfs holding only our lists, so a donor config in none of them never runs. Measured
+2026-12-20 (asteroids.img 1f07d523, phone up 9 h): 67 of the donor's 288 `system/etc/init/*.cfg` are in none of
+`donor/…/{base,desktop,ondemand}-services.txt` (the two `.rc` files are not init configs). 27 of the 67 hold only jobs
+(folders, permissions, mounts) and no service. `scripts/missing-services.sh` only sees what callers ask samgr for, and
+hilog's ring holds about 3 hours, so boot-time lookups need a fresh boot (the 12-16 and 12-19 counts are quoted
+below). Ranked; the first rows come first.
 
-| Service (SA) | What the user gets from it | Status |
-|---|---|---|
-| accessibility (801) | screen reader, magnification, accessibility shortcuts and settings | to decide |
-| device_usage_statistics_service | app usage and screen-time statistics (usage-stats API, scheduling input) | to decide |
-| drm_service (3012) | DRM-protected media playback | to decide |
-| media_monitor (3013) | audio framework's stream and device event monitor; visible effect unclear | to decide |
-| batterycare_service (66080) | smart charging, battery health protection | to decide |
-| aps_manager (65958) | Huawei per-app resolution and frame-rate scaling; asked 10x a boot | to decide |
-| data_monitor_service | probably mobile-data usage statistics (not verified) | to decide |
-| healthsport_services (9527) | step counter (Health, step widgets) | to decide |
-| cups_service (cupsd) | printing | to decide |
-| wireless_hid_accessory_manager_ability (65893) | Huawei stylus and keyboard pairing | to decide |
-| dsmm_service (65910), dsmm_init | data security labels and classification; visible effect unclear | to decide |
-| cloudfiledaemon (5205), client_cloud_cache_service (66054) | Huawei cloud drive in Files and Gallery | out: needs a Huawei account |
-| push_manager_service (65728) | Push Kit notifications | out: Huawei account and servers |
-| hianalytics (65777), security_guard (3523, 3524), hiview_upload, hiviewcare_manager_service | analytics, security event collection, log upload | out: telemetry |
-| el5_filekey_manager | EL5 file keys | out: the EL5 fallback (above) |
-| key_enable, code_protect | code signing | out: no `/dev/code_sign` (gaps.md C2) |
-| teecd, tlogcat, cadaemon | Huawei's iTrustee TEE | out: this phone has Qualcomm's TEE |
-| thp_extra, hwnffearly, kingkong, bootdetector, upgrade_thermal_service, write_updater, wifi_hal_service, nfc_tag_service (1148) | Kirin touch panel, Huawei diagnostics, boot detection, OTA, Huawei's Wi-Fi HAL, NFC | out: Kirin hardware or not used (our Wi-Fi HDI; no NFC HDI) |
-| hiprofilerd, hiprofiler_plugins, hiprofiler_daemon, memory_collector | profiler | developer tool |
-| hdcd, watchdog_service, anco_audio, xlogcat's captures | HDC bridge, watchdog, log captures | disabled in the donor too |
+| # | Config (SA) | What it gives, who asks | Today (measured 2026-12-20) | Needs / status |
+|---|---|---|---|---|
+| 1 | hiview group: hiview.cfg (1201), faultloggerd | event store, hisysevent, faultlogger | **already running since 2026-12-17** (desktop-services.txt): hidumper lists HiviewService, HiviewSysEventService, HiviewFaultLogger; 63 reports in faultlog/faultlogger; no SA 1201 lookups (28 a boot on 12-16) | done; see "hiview, faultloggerd" below |
+| 1a | (65850, no profile), chrservice.cfg | Huawei's CHR collector, published by hiview's `communicationchr` plugin, which we empty (telemetry); chrservice.cfg only makes `/log/chr` for it. Asked by wifi_manager_service, locationhub, telephony | 3 lookups in 3 h (locationhub); 78 a boot on 12-16. Callers drop the report in the same millisecond (no wait) | **out on purpose** (telemetry) |
+| 1b | hiview_upload (1216), hiviewcare_manager_service (66192), xperf, xpower, hianalytics (65777), security_guard (3523, 3524), memleak_tracker | upload to Huawei, Huawei collectors, beta-only leak tracker | 65777: 19 lookups in 3 h (asset_service), no wait | **out on purpose** (telemetry) |
+| 1c | hitrace.cfg (jobs) | tracefs mount and 365 chmods for hitrace | tracefs is mounted, `trace_marker` already 0222; HitraceMeter still gets EACCES on it (4 in 3 h: dcm_service, aidataservice, hsdr), so the cfg's chmods would not change that (label, not mode; not checked) | low; developer tool |
+| 2 | thermal | thermal service (SA 3303, in powermgr), its HDI, policy | **running**: SA 3303 in powermgr, HDI from our `native_thermal_hdi_publisher`, active brightness/charge caps (svc/thermal.sh, 2026-12-18). The donor's "thermal" cfgs left out are upgrade_thermal (OTA) and hdf_peripheral's folders (our HDI makes its own) | done; nothing to start |
+| 3 | accessibility (801) | screen reader, magnification, shortcuts; starts at boot, makes `/data/service/el1/public/barrierfree` | not running; no lookups in 3 h; boot-time callers not measured | candidate: needs a boot measure, then try (nothing hardware-specific seen in its cfg) |
+| 4 | screenlock.cfg (jobs) | screenlock SA (3704) itself runs in foundation; the cfg only makes `/data/service/el1/public/screenlock` when foundation starts | folder missing; no screenlock errors in 3 h | candidate: add (jobs only, no risk) |
+| 5 | watchdog (watchdog_service), stop_watchdog_service | feeds `/dev/watchdog` (donor's init.cfg starts it in pre-init) | no `/dev/watchdog`: the hardware watchdog is Gunyah's (`gh_virt_wdt`, `qcom_wdt_core`), fed by the kernel; `nosoftlockup` on the command line; hung tasks detected (CONFIG_DETECT_HUNG_TASK) | **out**: nothing to feed. A userspace watchdog would need CONFIG_SOFT_WATCHDOG (not set); not proposed |
+| 6 | satellite_service | satellite calling | **in**: ondemand-services.txt, installed in init's folder; never loaded (0 lookups; `const.telephony.satellite.supported` left out, gaps.md A9) | settled: in, idle |
+| 7 | folder-only jobs: ark_aot_compiler, ethernet, vpnmanager, musl_init, companiondeviceauth_ext | `aot_compiler/ark_cache` and `ark_profile`, `public/eth`, `public/vpn`, musl namespace config, companion device auth | all five folders missing. appspawn logs "check dir /data/app/el1/public/aot_compiler/ failed" on app starts (AOT cache unused, effect on app start time not measured); VPN and Ethernet settings would have nowhere to save | candidate: add as one batch (jobs only) |
+| 8 | aps_manager (65958) | Huawei per-app resolution and frame-rate scaling | 10 lookups a boot (12-19) | to decide |
+| 9 | device_usage_statistics_service, media_monitor (3013), drm_service (3012) + wiseplay_oem, batterycare_service (66080), data_monitor_service, healthsport_services (9527), cups_service, wireless_hid_accessory_manager_ability (65893), dsmm_service (65910) | usage stats, audio event monitor, DRM playback, smart charging, data usage, step counter, printing, Huawei stylus/keyboard, data labels | not asked in 3 h | to decide, one at a time, after a boot measure |
+| 10 | qos_manager_ext (jobs), init.reboot (jobs), hmos_cust_ext, hmos_init_cust_ext, hdf_peripheral (jobs), brightness_wrapper, init_dec | `/dev/cpu/*` groups, init's reboot/suspend jobs (stopAllServices, sync, umount /data), carrier cust mounts, HDF node owners, a log folder, `/mnt/debug` DEC grant | not measured | to check: `/dev/cpu` against init.sched.cfg; whether reboot unmounts /data cleanly without init.reboot |
+| - | cloudfiledaemon (5205), client_cloud_cache_service (66054), push_manager_service (65728) | Huawei cloud drive, Push Kit | 66054: 7 lookups in 3 h | out: needs a Huawei account |
+| - | el5_filekey_manager | EL5 file keys | | out: the EL5 fallback (above) |
+| - | key_enable, code_protect (65904), code_crypto | code signing | | out: no `/dev/code_sign` (gaps.md C2) |
+| - | teecd, tlogcat, cadaemon (8001) | Huawei's iTrustee TEE | | out: Qualcomm TEE here |
+| - | thp_extra, hwnffserver, kingkongd, boot_detector, upgrade_thermal, updater_normal, sys_installer, sys_installer_ext, wifi_hal_service, nfc_tag_service (1148) | Kirin touch, Huawei diagnostics, boot-fail detection, OTA, Huawei's Wi-Fi HAL, NFC | | out: Kirin hardware or not used (our Wi-Fi HDI; no NFC HDI) |
+| - | hiperf, hiprofilerd, hiprofiler_plugins, hiprofiler_daemon (1205), ubsan, hdcd, xlogcat, anco_audio | profilers, sanitizer folders, HDC, log captures, the container's audio | | developer tools, or disabled in the donor too |
+| - | audio_server, softbus_server_musl, fusion_connectivity_manager_ext | | run from our own `asteroids-desktop.cfg` | in (ours) |
 
-audio_server, softbus_server and fusion_connectivity_manager_ext run from our own `asteroids-desktop.cfg`. Outside
-`system/etc/init`: sys_prod's penglai_service and chip_prod's CameraDaemon and updater_firmware are not installed
-(Kirin hardware); chip_prod's hdf_devhost is our own subset by design.
+Outside `system/etc/init`: sys_prod's penglai_service and chip_prod's CameraDaemon and updater_firmware are not
+installed (Kirin hardware); chip_prod's hdf_devhost is our own subset by design.
 
 ## Binary patches (`donor/pura70proplus-7.0.0.107/patches/patch-insns.py`)
 
