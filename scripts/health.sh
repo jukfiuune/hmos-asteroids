@@ -2,7 +2,7 @@
 # One look at whether the phone's pieces are up (from the laptop, phone on USB): scripts/health.sh
 #   - the remote processors (ADSP, modem, Wi-Fi, CDSP: off unless a camera is open) and the Android-side helpers (lib.sh's respawn restarts them:
 #     their exits since boot are counted from the boot log)
-#   - HarmonyOS's services for audio, Bluetooth, sensors, vibration and the camera
+#   - HarmonyOS's services for audio, Bluetooth, sensors, vibration and the camera; accessibility and the folders of gaps H2 pass 2
 #   - audio: the PAL server's failed writes and the VDI's lost links and recoveries
 #   - boot completed (set by init itself) and any boot event still missing, the display-wake fallback
 #   - native crashes since boot, and anything a test left running (the camera test root)
@@ -54,6 +54,15 @@ for s in audio_server native_audio_hdi_publisher bluetooth_service native_bt_hdi
         native_vibrator_hdi_publisher camera_host; do
     check "$s" "$(pidof $s | cut -d" " -f1)"
 done
+# Donor configs added in gaps H2 pass 2 (docs/framework.md): accessibility (SA 801) and the folders the jobs-only ones make.
+check "accessibility (SA 801)" "$(pidof accessibility | cut -d" " -f1)"
+m=
+for d in service/el1/public/screenlock service/el1/public/barrierfree app/el1/public/aot_compiler/ark_cache \
+        app/el1/0/aot_compiler/ark_profile service/el1/public/eth service/el1/public/vpn \
+        service/el0/public/for-all-app/musl_namespace_config service/el1/public/companiondeviceauth; do
+    [ -d /hmos-root/data/$d ] || m="$m $d"
+done
+[ -z "$m" ] && ok "H2 pass 2 folders made by their donor jobs" || bad "H2 pass 2 folders missing (gaps H2):$m"
 r=$(grep -c "exited (" $T/asteroids-boot.log 2>/dev/null)
 if [ "${r:-0}" = 0 ]; then ok "no helper restarts"; else
     bad "helper restarts: $(grep "exited (" $T/asteroids-boot.log | awk "{print \$2}" | sort | uniq -c | tr -s " \n" " ")"

@@ -32,6 +32,11 @@ build() {
     # The last line, file_monitor_service.cfg (gaps.md A10), is the file indexer Files' category views query: its boot
     # job makes its own and index_insert_service's folders (/data/service/el{1,2}/public/file_monitor_service) and
     # starts it; it scans Docs once and then follows changes with fanotify (CONFIG_FANOTIFY, common/kernel/harmony.config).
+    # The line after it (gaps.md H2, pass 2; ranked in docs/framework.md): accessibility (SA 801, starts at boot, makes
+    # its barrierfree folders), and six jobs-only configs that make the folders their services expect: screenlock's
+    # (the SA runs in foundation), the ark AOT cache and profile (appspawn checked for them on every app start), eth,
+    # vpn, the musl namespace config, companiondeviceauth. aps_manager (65958) stays out: it changes per-app resolution
+    # and frame rate (a display path tuned for Kirin), unlike these it is not passive. scripts/health.sh checks each.
     ms $DONOR/etc/init $R/init $(cat $DONORDIR/desktop-services.txt)
     # Its cpuset lists, mapped to this SoC (device/asteroids/sched/cpuset-groups.tsv: render_service's frame threads
     # on gold + prime; the rest as the donor has them). cgroups.sh replays this file at boot.

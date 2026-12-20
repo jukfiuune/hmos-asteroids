@@ -17,3 +17,4 @@ downloadservice.cfg srms.cfg app_fwk_update_service.cfg
 hidumper_service.cfg
 hmos_fusion_manager.cfg rgm_manager.cfg rgm_engine_plugin.cfg iSulad.cfg virt_device_broker.cfg broker.cfg bms_broker.cfg
 file_monitor_service.cfg
+accessibility.cfg screenlock.cfg ark_aot_compiler.cfg ethernet.cfg vpnmanager.cfg musl_init.cfg companiondeviceauth_ext.cfg
