@@ -131,7 +131,9 @@ What is behind each failure:
   have their own paths. Its per-app directories stayed empty before and after. It serves app-sandbox URIs
   (`file://<bundle>/data/storage/...`), which none of these flows produced.
 - Files' "Downloads" category shows nothing, while My phone → Download lists the files (the user's report).
-  Files' categories come from MediaLibrary's index, not the folder. Not traced further.
+  Fixed 2026-12-20: the categories come from the donor's file indexer (file_monitor_service, SA 66070, with
+  index_insert_service, SA 66074), which the port never started; it also needs CONFIG_FANOTIFY and CONFIG_FHANDLE.
+  It reads the raw lower folder `/data/service/el2/<user>/hmdfs/account/files/Docs` (gaps.md A10).
 
 `scripts/storage-check.sh` reports the two gaps as "!" lines until they are fixed.
 
