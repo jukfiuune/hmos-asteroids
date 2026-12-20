@@ -6,6 +6,7 @@
 #   - audio: the PAL server's failed writes and the VDI's lost links and recoveries
 #   - boot completed (set by init itself) and any boot event still missing, the display-wake fallback
 #   - native crashes since boot, and anything a test left running (the camera test root)
+#   - the AI PQ scaler kept from loading (no OpenCL; gaps A12)
 #   - cellular: asteroids_atd's QMI registrations, SIM, registration and modem-state (scripts/cellular-check.sh)
 #   - user storage: /mnt/data, init_main_user, per-user folders, media FUSE, Docs at both sandbox sources (scripts/storage-check.sh)
 #   - the app freezer: kstate and its two clients, lowpower_manager's channel, apps killed while frozen at launch (scripts/freezer-check.sh)
@@ -77,6 +78,11 @@ c=$(for f in /data/log/faultlog/temp/cppcrash-* /data/log/faultlog/faultlogger/c
         [ -f "$f" ] || continue; t=$(stat -c %Y "$f"); [ $((now - t)) -lt $up ] && basename "$f"; done | sort -u)
 [ -z "$c" ] && ok "no native crashes since boot" || bad "native crashes since boot, by process: $(for f in $c; do
     grep -h -o "\"PNAME\":\"[^\"]*\"" /data/log/faultlog/*/$f 2>/dev/null | head -1 | cut -d\" -f4; done | sort | uniq -c | tr -s " \n" " ")"
+# AI PQ scaler (gaps A12): kept from loading (no OpenCL) unless /data/asteroids/vpe-scale allows it.
+L=/hmos-root/system/lib64/libdisplay_aipq_advanced_scale.so
+if [ -e /data/asteroids/vpe-scale ]; then bad "AI PQ scaler ALLOWED (/data/asteroids/vpe-scale): no OpenCL, wallpaper sets abort video_processing_service (gaps A12)"
+elif [ -f $L ] && [ ! -s $L ]; then ok "AI PQ scaler off (no OpenCL; gaps A12)"
+else bad "AI PQ scaler not kept out: $L is not the empty file (gaps A12)"; fi
 # Boot completed: HarmonyOS init sets it once the boot events of every installed service (etc/bootevents.txt) reported.
 BL=/asteroids/etc/bootevents.txt
 bp() { chroot /hmos-root /system/bin/param get "$1" 2>/dev/null | tr -d " \n"; }

@@ -23,6 +23,16 @@ done
 # Bluetooth: sheng's vendor library in place of the donor's, loaded by the donor's HCI service; it reaches Qualcomm's
 # HAL through svc/bt-bridge.sh.
 mount --bind $A/android/bluetooth/libbt_vendor_sheng.so $R/vendor/lib64/libbt_vendor.z.so || log "libbt_vendor not bound"
+# The AI picture-quality scaler kept from loading (gaps.md A12): it needs OpenCL, which this phone lacks, and the
+# donor's OpenCL loader aborts video_processing_service on wallpaper sets. An empty file over the library makes the
+# service's dlopen fail; it logs that and goes on without the scaler. /data/asteroids/vpe-scale lets it load again.
+if [ -e /data/asteroids/vpe-scale ]; then
+    log "vpe: AI PQ scaler ALLOWED (/data/asteroids/vpe-scale): no OpenCL, video_processing_service will abort on wallpaper sets (gaps.md A12)"
+elif : > /hmos-ram/vpe-scale-off.so && mount --bind /hmos-ram/vpe-scale-off.so $R/system/lib64/libdisplay_aipq_advanced_scale.so; then
+    log "vpe: AI PQ scaler OFF (empty file over libdisplay_aipq_advanced_scale.so; no OpenCL; gaps.md A12)"
+else
+    log "vpe: AI PQ scaler NOT kept out: bind failed (gaps.md A12)"
+fi
 # The phone's name and model: the bootloader's variant (androidboot.pbid, Base or Pro, what LineageOS keys on), else
 # the device tree's model (the base or Pro overlay, chosen by OEM ID).
 PBID=$(sed -n 's/^androidboot.pbid = "\(.*\)"$/\1/p' /proc/bootconfig)
