@@ -27,6 +27,29 @@
 | `port sh "<cmd>" [timeout]`, `port put`, `port get` | M1's shell (m0net.py) |
 | `port screens [N] [out.png]` | the newest panel captures |
 
+## Build flavors: dev and user
+
+`ASTEROIDS_FLAVOR=dev|user` (environment; dev when unset) picks what the image builds include. dev is the port as it
+is developed. user leaves out, in one list (`build/flavor.py`):
+
+- asteroids.img: asteroids_hsh, the test services and their binaries (audio check, tone and recording, sensor check,
+  `ssc_probe`), asteroids_bundle and its installer, `tap`, `wake.sh`, the capture loop (`capture_scanout`), the UI
+  stress test, the serial shell script, the blackbox logger, prep.sh's `/data/asteroids/m2-test.sh` hook,
+  render_service_launcher's debug logs (`-DASTEROIDS_USER`), and sets `const.debuggable=0`,
+  `const.security.developermode.state=false`.
+- init_boot.img (M1's init): the root shells on USB (serial ttyGS0, TCP 2323) and the `/data/asteroids/hold` and
+  `blackbox` hooks. boot, vendor_boot and dtbo are the same in both flavors.
+
+```bash
+ASTEROIDS_FLAVOR=user ./port build asteroids boot   # m2/asteroids-user.img, src/out/images-m1-user/
+```
+
+A user build is written beside the dev one and never replaces it; the dev outputs and `build/expected-hashes.txt`
+are dev's. A user init_boot removes every way into the phone over USB: getting back in means the bootloader (Vol- and
+Power), `fastboot flash init_boot_b` with dev's init_boot.img, then `./port deploy` as usual. A user asteroids.img
+with dev's init_boot keeps the way in, and is the first thing to test. Every edit in flavor.py must find its target
+or the build stops, so a change to those files is made there too.
+
 ## Talking to the phone
 
 - `scripts/m0net.py sh "<cmd>" [timeout] | put <local> <phone> | get <phone> <local>`: M1's root shell over the USB
