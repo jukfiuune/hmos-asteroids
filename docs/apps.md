@@ -33,11 +33,20 @@ sets `t->from_pid` for one-way calls and reports it as sender_pid ([kernel.md](k
   overlapping presses keep order (2026-11-13). Enabled in Settings > System > Input methods. Not built
   into the current image or installed. Celia Keyboard's language packs need a Huawei app credential (the attestation
   wall below); English and Russian work without them (Celia Keyboard languages, below).
-- Petrelgram (Telegram with forum topics, English UI): `common/apps/build-petrelgram.sh` builds v1.5.9's ArkTS side on the
-  PC with Huawei's Command Line Tools 26.0.1.290 (PC `~/harmony-build/tools/hmos-cli-26`, API 26), takes TDLib, tgcalls and libentry.so
-  from the release, packs the user's api_id/api_hash (on the PC only) and applies `common/apps/petrelgram-*.patch`:
-  01 title hidden, 02 thumbnail LRU and paused pulse timers during flings, 03 two upstream diagnostics off, 04 flat
-  rows as in Messages, 05 Messages' icons (`symbol-usage.py`), 06 forum views in system style, 07 instant tab switches.
+- Petrelgram (Telegram with forum topics, English UI): `common/apps/build-petrelgram.sh [version]` builds upstream's
+  ArkTS side on the PC with Huawei's Command Line Tools 26.0.1.290 (PC `~/harmony-build/tools/hmos-cli-26`, API 26;
+  the app targets API 26, runs from API 20), takes TDLib, tgcalls and libentry.so from the release (fetched and
+  checked against a pinned SHA-256), packs the user's api_id/api_hash (on the PC only) and applies
+  `common/apps/petrelgram/<version>/*.patch`. Default 1.7.0 (2026-12-10, versionCode 1003060); 1.5.9 (the 2026-11-14
+  build) still builds with `1.5.9`. Patches: 01 title hidden, 02 thumbnail LRU and paused pulse timers during flings,
+  03 an upstream diagnostic off (1.5.9 also a per-frame row probe, removed upstream in 1.7.0), 04 flat rows as in
+  Messages (1.7.0's home list is upstream's flat shared panel and its contacts list too; ours keeps the archive flat
+  and the system pressed highlight), 05 Messages' icons (`symbol-usage.py`; on 1.7.0 also its new back, send, attach
+  and play icons), 06 forum views in system style, 07 instant tab switches, 08 (1.7.0) English for the 15 edge-blur
+  settings upstream left untranslated. 1.7.0 needs ijkplayer 2.0.14-pg.14, which isn't published: the script builds
+  its ArkTS side from the fork (fef466e0 plus upstream's pg.14 patch) and takes its native libraries (ijkplayer,
+  FFmpeg, OpenSSL) from the release instead of building FFmpeg. The Cangjie runtime (from the
+  `@cangjie-tpc/formula_hybrid` HAR) is the same file in 1.5.9 and 1.7.0 and still strips PAC with the 48-bit mask (P5).
   `sign-petrelgram.sh` (the earlier path: sign the upstream release) is superseded.
 - Harlgram (`common/apps/build-harlgram.sh`, TDLib via Node-API, API lowered to 21): starts to its welcome screen, Chinese
   UI; superseded by Petrelgram.
