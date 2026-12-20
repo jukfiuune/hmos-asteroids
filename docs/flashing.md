@@ -196,3 +196,12 @@ never needs and this guide never does.
 - From M1's root shell boot_b and init_boot_b can be written in place (`./port deploy boot init_boot vendor_boot`
   does this: by PARTNAME, `dd ... conv=fsync`), and super's partitions too (`./port deploy <part>`).
 - The partition table is stock (the 64 GiB userdata split was undone).
+
+## Flash log
+
+- 2026-12-20, gaps P5 experiment B (approved by the user for this one image and its rollback): boot_b written from M1's
+  shell (`dd`, read back) with `04684163` repacked by `unpack_bootimg`/`mkbootimg` with the cmdline `loop.max_part=0`
+  (`arm64.nopauth` removed; the repack with the original cmdline gives `04684163` exactly, the test image `2213fba9`
+  differs in 29 header bytes, offsets 45-73). Booted normally (desktop 33 s), PAC on; rolled back to `04684163` (read
+  back, desktop 37 s, health 90 ok, storage-check clean). Both images: `~/harmony-build/m2/keep/p5-pac-on/`. Only
+  the first 12918784 bytes of boot_b are compared: the rest of the 96 MiB partition holds 1.3 MB of an older image.
