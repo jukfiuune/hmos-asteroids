@@ -465,7 +465,7 @@ labels then enforcing (S1).
 | G1, G3 | `health.sh`: boot-completed time and whether it was forced; composer logs when it reads the route file |
 | P3, P4 | `health.sh`: kstate loaded + counters; `/dev/hwlog_*` are hwlog.ko's, not /dev/null |
 | M5 | `health.sh`: pids of rmtfs, tqftpserv, asteroids_uim, pd-mapper |
-| Q1-Q3, Q6 | `health.sh`: anco staged/loops up, rgm patch applied and labelled (fix the failing chcon), thaw watcher running (track `scripts/anco-check.sh`) |
+| Q1-Q3, Q6 | `health.sh`: anco staged/loops up, rgm patch applied and labelled (fix the failing chcon), thaw watcher running (`scripts/anco-check.sh`, tracked) |
 | J1 | `health.sh`: SA 3510 (HUKS) present; J2/B2 log every call |
 | J3, J4 | add error logging until removed |
 | L6, L9 | orphan-release count to the boot log; `render_service_launcher` opens its log with O_CREAT |

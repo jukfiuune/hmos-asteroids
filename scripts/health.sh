@@ -30,7 +30,7 @@ ok() { echo "ok  $*"; }
 bad() { echo "!   $*"; }
 check() { if [ -n "$2" ]; then ok "$1: $2"; else bad "$1: not running"; fi; }
 echo "up $(cut -d. -f1 /proc/uptime) s, battery $(cat /sys/class/power_supply/battery/capacity)%"
-# The build flavor (build/flavor.py): asteroids.img's from asteroids_hsh's config (dev only), and const.debuggable.
+# The build flavor (build/flavor.py): asteroids.img is dev while the asteroids_hsh config exists; const.debuggable.
 # M1 is dev whenever this runs: a user init_boot has no shell to run it from.
 [ -e /asteroids/init/asteroids-dev.cfg ] && f=dev || f=user
 ok "flavor: asteroids.img $f, const.debuggable=$(chroot /hmos-root /system/bin/param get const.debuggable 2>/dev/null | tr -d "[:space:]"), M1 dev"
