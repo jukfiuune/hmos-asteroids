@@ -68,13 +68,17 @@ if [ -f /hmos-ram/cmdline ] && [ -n "$CUST_DEVMODEL" ] && [ -n "$CUST_VENDORCOUN
 else
     log "cust: NOT set (no /hmos-ram/cmdline or device.conf CUST_*): no region layer, no default theme (gaps.md A9)"
 fi
-# The chip's name for apps: deviceInfo.chipType is ohos.boot.hardware, which M1 passes as "asteroids" in the command
-# line and bootconfig it binds over /proc (any name without Kirin configs will do). Init takes the value up to the
-# first space, so the words are joined by no-break spaces, which apps show as spaces.
-C=$(echo "$CHIP" | sed "s/ /$(printf '\302\240')/g")
+# The chip for apps: ohos.boot.hardware (deviceInfo.chipType), which M1 passes as "asteroids" in the command line and
+# bootconfig it binds over /proc, is device.conf BOOT_HARDWARE: a machine token in plain ASCII, as on Huawei's phones
+# (Kirin9010, matched by the donor's graphics service). The Android container takes it as androidboot.hardware, so
+# Build.HARDWARE: a non-ASCII value there (the chip name with no-break spaces, until 2026-12-21) went into apps' HTTP
+# headers and Meta refused every Instagram request (gaps.md Q13). Anything but [A-Za-z0-9._-] is refused here.
+C=$BOOT_HARDWARE
+case "$C" in ""|*[!A-Za-z0-9._-]*) log "configs: BOOT_HARDWARE \"$C\" empty or not plain ASCII: ohos.boot.hardware stays asteroids (gaps.md Q13)"; C=asteroids ;; esac
 if [ -f /hmos-ram/cmdline ]; then
     c=$(sed "s/ohos.boot.hardware=asteroids/ohos.boot.hardware=$C/" /hmos-ram/cmdline)
     echo "$c" > /hmos-ram/cmdline
     c=$(sed "s/^ohos.boot.hardware = \"asteroids\"$/ohos.boot.hardware = \"$C\"/" /hmos-ram/bootconfig)
     echo "$c" > /hmos-ram/bootconfig
 fi
+log "configs: ohos.boot.hardware $C (HarmonyOS chipType, Android Build.HARDWARE)"

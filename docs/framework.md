@@ -101,10 +101,11 @@ Also: sheng's no-TEE key shims, code-sign patch (fs-verity skip, `patch-code-sig
 - Name: prep.sh writes "Nothing Phone (3a)" / A059 (or "(3a) Pro" / A059P) into the hw_defaults.para it binds, by
   `androidboot.pbid` (Base/Pro) or else the device tree's model. This phone: Base, sku EEA. Brand and manufacturer stay
   HUAWEI (Huawei's services check them). Settings and About show the name and model A059.
-- Chip: apps' `deviceInfo.chipType` is `ohos.boot.hardware`, "asteroids" from M1 (no Kirin configs load); prep.sh
-  rewrites it to "Snapdragon 7s Gen 3" in the cmdline and bootconfig M1 binds over /proc. Init takes the value up to
-  the first space and ignores quotes, so the words are joined by no-break spaces. Device-info apps show it; Settings
-  doesn't show a chip.
+- Chip: `ohos.boot.hardware` is HarmonyOS apps' `deviceInfo.chipType` and, through the Android container's
+  `androidboot.hardware`, Android apps' `Build.HARDWARE`. M1 passes "asteroids"; prep.d/30-configs.sh writes
+  device.conf `BOOT_HARDWARE` (asteroids: `qcom`, what Nothing's bootloader passes) into the cmdline and bootconfig it
+  binds over /proc, plain ASCII only, as Huawei's own phones carry a token like `Kirin9010`. Settings shows no chip.
+  Until 2026-12-21 it was the chip name with no-break spaces, which broke Instagram (gaps.md Q13).
 - Serial: `ohos.boot.sn` from the Android serial number.
 
 ## Other framework fixes
