@@ -981,33 +981,35 @@ int SubmitDirect(uint32_t layerId, const Layer &layer, int32_t &presentFence)
 // planes, the bottom one on `plane` (zpos 0) and the top one on `secondPlane` (zpos 1), both blended premultiplied
 // over the mixer's black (what render_service's GPU redraw does). This is the frame render_service sends while an
 // Android container app shows (the app's buffer under its own UI layer); composing it on the GPU instead keeps the
-// app's buffers in the composer thread's image cache for good (gaps L6). Anything else stays CLIENT. Off unless
-// /data/asteroids/ubwc/ov-pair exists (test switch while this is studied).
+// app's buffers in the composer thread's image cache for good (gaps L6). Anything else stays CLIENT. On by default
+// (stage 2, mixed composition included). Kill switch: /data/asteroids/ubwc/ov-off (all CLIENT composition again within
+// a second, no restart). Test values in /data/asteroids/ubwc/ov-pair: 1 or 3 another top-plane blend, 7 bottom layer
+// ineligible, 8 DEVICE/CLIENT flips, 9 TEST_ONLY reject, 0 off; /data/asteroids/ubwc/ov-nomixed: no mixed composition.
 uint64_t pairBlend = 2;  // blend_op for the top plane: 2 premultiplied (default); the switch file may hold another
 bool pairForceReject = false;  // switch file holds 9: an out-of-range zpos, so TEST_ONLY refuses (fallback test)
 bool pairBottomClient = false;  // switch file holds 7: the bottom layer counts as ineligible (mixed composition test)
 bool pairFlip = false;  // switch file holds 8: every other two-layer frame stays CLIENT (DEVICE/CLIENT flip test)
 uint64_t pairFlipCount = 0;
-bool mixedEnabled = false;  // /data/asteroids/ubwc/ov-mixed: CLIENT layers under DEVICE ones (client target on a plane)
+bool mixedEnabled = true;  // CLIENT layers under DEVICE ones (client target on a plane); off with ov-nomixed
 bool PairEnabled()
 {
-    static uint64_t checked = 0; static bool enabled = false;
+    static uint64_t checked = 0; static bool enabled = true;
     uint64_t now = MonotonicNs();
     if (now - checked > 1000000000ULL) {
-        checked = now; enabled = false;
+        checked = now; struct stat st;
+        enabled = stat("/data/asteroids/ubwc/ov-off", &st) != 0;
+        mixedEnabled = stat("/data/asteroids/ubwc/ov-nomixed", &st) != 0;
+        pairBlend = 2; pairForceReject = pairFlip = pairBottomClient = false;
         if (FILE *f = fopen("/data/asteroids/ubwc/ov-pair", "re")) {
-            enabled = true; unsigned v = 0;
+            unsigned v = 0;
             bool read = fscanf(f, "%u", &v) == 1;
+            if (read && v == 0) enabled = false;
             pairBlend = read && (v == 1 || v == 2 || v == 3) ? v : 2;
             pairForceReject = read && v == 9;
             pairFlip = read && v == 8;
             pairBottomClient = read && v == 7;
             fclose(f);
         }
-    }
-    static uint64_t mixedChecked = 0;
-    if (now - mixedChecked > 1000000000ULL) {
-        mixedChecked = now; struct stat st; mixedEnabled = !stat("/data/asteroids/ubwc/ov-mixed", &st);
     }
     return enabled;
 }
