@@ -87,6 +87,4 @@ Every plane has `zpos` 0..6, `alpha` 0..255, `blend_op` (opaque 1, premultiplied
 UBWC is offered on the 8888, 565 and 1010102 RGB formats (and NV12 on VIG). The full dump is in the graphics notes
 (composer-overlay-stage0-1.md).
 
-Two-layer composition (branch `graphics/overlay-stage1`, test bind only, off unless `/data/asteroids/ubwc/ov-pair`
-exists) puts an Android container app's layer on VIG and render_service's layer on DMA2. With it, render_service
-never redraws those frames on the GPU, and its imports stay flat (gaps L6).
+Overlay composition (default on, gaps L6): frames of up to four full-screen-or-smaller RGB layers go on planes (one scaled layer on VIG, the rest on DMA0-2, premultiplied over black), and when the lowest layers cannot, the top ones still go on planes over the client target (mixed composition). Layers with a transform, a mask, per-pixel alpha, a scale beyond the VIG limits or a layout the planes cannot read stay CLIENT. render_service then never redraws an Android container app on the GPU, so its image cache stops growing. Switches in `/data/asteroids/ubwc`: `ov-off` turns it all off within a second (kill switch), `ov-nomixed` turns mixed composition off, `ov-pair` holds test values (0 off, 7/8/9 test modes), `ov-log` writes the frames' layers to `ov-layers.txt`. The Turnip orphan release (L6) is off unless `l6-release` exists. Health shows both.
