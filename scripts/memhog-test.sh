@@ -69,9 +69,9 @@ with open(os.path.join(d, 'summary.txt'), 'w') as s:
     for adj, n in gone: s.write(f"  gone adj={adj} {n}\n")
     s.write(f"kernel OOM/lmk lines: {len(km)}\n" + ''.join('  ' + l + '\n' for l in km[:40]))
     s.write(f"memmgr kill lines: {len(mm)}\n" + ''.join('  ' + l[:200] + '\n' for l in mm[:40]))
-    # memmgr's own kills (gaps D7): "kill_reason=R, killing proc[pid=..., procName=N, priority=P, ...]"
+    # memmgr's own kills (gaps D7): "ExecuteKillAction <Reason>:killing proc[pid=..,uid=..,pname=<name>, prio=<p>,type=.."
     import re
-    kills = [re.search(r'kill_reason=([^,]*).*procName=([^,]*), priority=(-?\d+)', l) for l in mm if 'kill_reason=' in l]
+    kills = [re.search(r'ExecuteKillAction (\w+):killing proc\[.*?pname=(.*?), prio=(-?\d+)', l) for l in mm if 'ExecuteKillAction' in l]
     kills = [k.groups() for k in kills if k]
     s.write(f"memmgr kills: {len(kills)} (reason, process, priority in kill order)\n" +
             ''.join(f"  {r} {n} {pr}\n" for r, n, pr in kills[:40]))

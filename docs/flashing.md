@@ -219,4 +219,9 @@ never needs and this guide never does.
   `38187d1c`, vendor_boot_b `217d7898`, boot_b `f969783e` (desktop 33.5 s); asteroids_b `6da66d17`, `b088ade9`, `844b1b6b`
   (stages 3-4); boot_b `22ac9e74` (0003, desktop 39 s). Previous set: `~/harmony-build/m2/keep/pre-hyperhold/`; final:
   `m2/keep/hyperhold-final/`.
+- 2026-12-21, gaps D7 and P10-P12 (the same night's approval, through the coordinating session): Image booted on QEMU
+  first (the exact boot.img kernel, 38 checks), 349 modules checked against Module.symvers (0 CRC/vermagic mismatches),
+  the fastboot watch loop running. `./port deploy boot vendor_boot asteroids` from a worktree at 7acd8e2, each read
+  back: boot_b `2621a737`, vendor_boot_b `1ab80471`, asteroids_b `d55d7c10` (desktop 35 s). Previous set:
+  `m2/keep/pre-d7/`; final: `m2/keep/d7-final/`.
 

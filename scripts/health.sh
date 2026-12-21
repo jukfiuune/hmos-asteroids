@@ -300,8 +300,8 @@ case "$l" in "buffer_size "[0-9]*) echo "ok  memmgr killer input: presure_show \
     *) echo "!   memmgr killer input: presure_show first line \"$l\", memmgr wants \"buffer_size <MB>\" (D7)";; esac
 ' 30
 # memmgr's killer (gaps D7): its buffer read must succeed (no "get buffer failed" left in hilog's ring) and the kills it
-# made are listed by reason and adj (memhog-test.sh is the pressure run that should end in them).
-k=$(./port hsh 'hilog -x 2>/dev/null | grep -c "get buffer failed"; hilog -x 2>/dev/null | grep -c "kill_reason="' 2>/dev/null | tr "\n" " ")
+# made are counted ("ExecuteKillAction"; memhog-test.sh is the pressure run that should end in them).
+k=$(./port hsh 'hilog -x 2>/dev/null | grep -c "get buffer failed"; hilog -x 2>/dev/null | grep -c "ExecuteKillAction"' 2>/dev/null | tr "\n" " ")
 set -- $k
 [ "${1:-x}" = 0 ] && echo "ok  memmgr killer: buffer reads succeed, ${2:-0} kills in hilog's ring (D7)" ||
     echo "!   memmgr killer: ${1:-?} \"get buffer failed\" lines in hilog's ring, ${2:-?} kills (D7)"
