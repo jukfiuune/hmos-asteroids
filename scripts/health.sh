@@ -264,7 +264,7 @@ case "$l" in
     char) echo "ok  /dev/null: character device" ;;
     *) echo "!   /dev/null: not a character device: $l (gaps F10)" ;;
 esac
-# Memory management (gaps D1-D5): memmgr unpatched (the instruction D1 nopped is back), its reclaim strategy running
+# Memory management (gaps D1-D7): memmgr unpatched (the instruction D1 nopped is back), its reclaim strategy running
 # (per-app groups with a score under a user group), its own groups, zram swap, zswapd and MGLRU (D4's reclaim needs
 # both), and whether zswapd really reclaimed: once it reported pressure, pswpout and zswapd_reclaimed must have moved.
 python3 scripts/m0net.py sh '
@@ -288,7 +288,16 @@ pr=$(( $(v zswapd_medium_press) + $(v zswapd_critical_press) )); out=$(v pswpout
 if [ -z "$z" ] || [ $((g & 1)) = 0 ]; then echo "!   zswapd: pid ${z:-none}, lru_gen $g (D4 needs both)"
 elif [ $pr -gt 0 ] && { [ "$out" = 0 ] || [ "$rec" = 0 ]; }; then echo "!   zswapd: $pr pressure reports but pswpout $out, zswapd_reclaimed $rec: it does not reclaim (D4)"
 else echo "ok  zswapd: wakeups $(v zswapd_running), pressure reports $pr, zswapd_reclaimed $rec, pswpout $out, MGLRU on (D4)"; fi
+l=$($NS head -1 /dev/memcg/memory.zswapd_presure_show 2>&1)
+case "$l" in "buffer_size "[0-9]*) echo "ok  memmgr killer input: presure_show \"$l\" MB, Huawei format (D7)";;
+    *) echo "!   memmgr killer input: presure_show first line \"$l\", memmgr wants \"buffer_size <MB>\" (D7)";; esac
 ' 30
+# memmgr's killer (gaps D7): its buffer read must succeed (no "get buffer failed" left in hilog's ring) and the kills it
+# made are listed by reason and adj (memhog-test.sh is the pressure run that should end in them).
+k=$(./port hsh 'hilog -x 2>/dev/null | grep -c "get buffer failed"; hilog -x 2>/dev/null | grep -c "kill_reason="' 2>/dev/null | tr "\n" " ")
+set -- $k
+[ "${1:-x}" = 0 ] && echo "ok  memmgr killer: buffer reads succeed, ${2:-0} kills in hilog's ring (D7)" ||
+    echo "!   memmgr killer: ${1:-?} \"get buffer failed\" lines in hilog's ring, ${2:-?} kills (D7)"
 # Huawei customisation (gaps A9, A11): cust init took devmodel/vendorcountry from the command line (device.conf
 # CUST_*), the region layer is in the layer list, our name/model and corner radius kept over the HBN-AL10 and region
 # parameter files, a default theme activated for user 100, and none of the region's nine apps installed from the

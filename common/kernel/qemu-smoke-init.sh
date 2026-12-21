@@ -17,6 +17,10 @@ for g in perf_critical perf_sensitive 100 100/app_a 100/app_b; do mkdir -p /dev/
 t sh -c 'echo 300 > /dev/memcg/100/app_a/memory.app_score; echo app_a > /dev/memcg/100/app_a/memory.name'
 t sh -c 'echo 800 > /dev/memcg/100/app_b/memory.app_score; echo app_b > /dev/memcg/100/app_b/memory.name'
 t test -e /proc/kswapd_monitor
+# D7: Huawei's memmgr parses "key value" from presure_show; OpenHarmony's file keeps "key:value"
+echo "presure_show: $(tr '\n' '|' < /dev/memcg/memory.zswapd_presure_show)"
+t grep -qE '^buffer_size [0-9]+$' /dev/memcg/memory.zswapd_presure_show
+t grep -qE '^buffer_size:[0-9]+$' /dev/memcg/memory.zswapd_pressure_show
 echo "zswapd: $(ps | grep -c '\[zswapd')  lru_gen: $(cat /sys/kernel/mm/lru_gen/enabled)"
 # zram as prep.d/44-zram.sh sets it up
 t insmod /mod/zsmalloc.ko; t insmod /mod/zram.ko

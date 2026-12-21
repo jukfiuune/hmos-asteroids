@@ -1,0 +1,79 @@
+asteroids, our own change (gaps.md D7): memory.zswapd_presure_show in the format Huawei's memmgr parses, "key value"
+(space) instead of OpenHarmony's "key:value". Same figures (buffer_size in MB, recent_refault). Evidence: the donor's
+libmemmgrservice reads it with istringstream >> key >> value (GetPressureKbLockedMap) and, as fallback, splits each
+line at ' ' (GetPressureMbStrings), then stoi(value) << 10 = KB; OpenHarmony's open memmgr replaces ':' with ' '
+first, Huawei's build does not. memmgr-d2-study.md has the addresses. Applied after 0003.
+
+--- a/include/linux/zswapd.h
++++ b/include/linux/zswapd.h
+@@ -35,6 +35,8 @@
+ extern int zswapd_run(int nid);
+ extern void zswapd_stop(int nid);
+ extern void zswapd_status_show(struct seq_file *m);
++/* asteroids (gaps.md D7): the same figures with a space between key and value, the format Huawei's memmgr parses */
++extern void zswapd_status_show_sep(struct seq_file *m, char sep);
+ extern void wake_all_zswapd(void);
+ extern void set_snapshotd_init_flag(unsigned int val);
+ extern pid_t get_zswapd_pid(void);
+--- a/mm/zswapd.c
++++ b/mm/zswapd.c
+@@ -192,12 +192,23 @@
+ 	return (buffers * SZ_1K / SZ_1M); /* kb to mb */
+ }
+ 
+-void zswapd_status_show(struct seq_file *m)
++/*
++ * asteroids (gaps.md D7): the separator between key and value is a parameter. OpenHarmony's memmgr turns ':' into
++ * ' ' before it parses ("key:value"); Huawei's build of it (the donor's libmemmgrservice, GetPressureKbLockedMap and
++ * its fallback GetPressureMbStrings) reads "key value" with no such step, and takes buffer_size in MB like
++ * OpenHarmony's. Same figures either way.
++ */
++void zswapd_status_show_sep(struct seq_file *m, char sep)
+ {
+ 	unsigned int buffers = calc_sys_cur_avail_buffers();
+ 
+-	seq_printf(m, "buffer_size:%u\n", buffers);
+-	seq_printf(m, "recent_refault:%llu\n", anon_refault_ratio);
++	seq_printf(m, "buffer_size%c%u\n", sep, buffers);
++	seq_printf(m, "recent_refault%c%llu\n", sep, anon_refault_ratio);
++}
++
++void zswapd_status_show(struct seq_file *m)
++{
++	zswapd_status_show_sep(m, ':');
+ }
+ 
+ pid_t get_zswapd_pid(void)
+--- a/mm/zswapd_control.c
++++ b/mm/zswapd_control.c
+@@ -479,6 +479,14 @@
+ 	return 0;
+ }
+ 
++/* asteroids (gaps.md D7): Huawei's name and format, read by the donor's memmgr for its low-memory killer */
++static int zswapd_presure_show(struct seq_file *m, void *v)
++{
++	zswapd_status_show_sep(m, ' ');
++
++	return 0;
++}
++
+ static int memcg_active_app_info_list_show(struct seq_file *m, void *v)
+ {
+ 	struct mem_cgroup_per_node *mz = NULL;
+@@ -828,12 +836,13 @@
+ 	},
+ 	/*
+ 	 * asteroids (gaps.md D6): the donor's memmgr (Huawei's build) reads this file as "memory.zswapd_presure_show"
+-	 * (sic): its low-memory killer takes buffer_size from it and skips every round without it. Same content.
++	 * (sic): its low-memory killer takes buffer_size from it and skips every round without it. Same figures, Huawei's
++	 * format ("key value", 0004).
+ 	 */
+ 	{
+ 		.name = "zswapd_presure_show",
+ 		.flags = CFTYPE_ONLY_ON_ROOT,
+-		.seq_show = zswapd_pressure_show,
++		.seq_show = zswapd_presure_show,
+ 	},
+ 	{
+ 		.name = "zram_critical_threshold",

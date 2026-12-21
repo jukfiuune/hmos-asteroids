@@ -69,7 +69,7 @@ kernel() {
     local p=$REPO/device/asteroids/vibrator/hapticdrv-chip-init.patch
     git -C src/kernel apply --check -R $p 2>/dev/null || git -C src/kernel apply $p
     # OpenHarmony's memcg extensions and zswapd (0001), then ours on top (0002 MGLRU reclaim, 0003 the donor's name for
-    # the pressure file): common/kernel/hyperhold. Each is applied unless already in.
+    # the pressure file, 0004 its format): common/kernel/hyperhold. Each is applied unless already in.
     local h
     for h in $REPO/common/kernel/hyperhold/000[1-9]-*.patch; do
         git -C src/kernel apply --check -R $h 2>/dev/null || git -C src/kernel apply $h
