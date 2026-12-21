@@ -11,7 +11,7 @@ gmu.bin,zap.mbn}` from the NullDebris blobs.
 - OHOS adaptations: sheng's, applied by `platform/qcom/gpu/port-turnip-ohos.py` (VK_OHOS_native_buffer). It replaces
   `vendor/lib64/passthrough/vulkan.hvgr_v200.so` in the /vendor overlay.
 - Our fixes, all in port-turnip-ohos.py:
-  - OHOS imports are outside the heap budget (render_service re-imports without freeing; after ~1000 frames every
+  - OHOS imports are outside the heap budget (render_service keeps cached imports of closed apps; it frees the rest, measured 2026-12-21, gaps L6; after ~1000 frames every
     allocation failed).
   - One KGSL mapping per dma-buf (render_service had ~8300 mappings of 4 screen buffers).
   - An import's BO is released once only Turnip and KGSL hold the dma-buf (fdinfo count 2); pinned import memory stays
