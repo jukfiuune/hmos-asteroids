@@ -46,6 +46,10 @@ build() {
     # el5_filekey_manager is left out on purpose (framework: the EL5 fallback). hiview_upload and
     # hiviewcare_manager_service are left out on purpose: they upload hiview's logs and events to Huawei
     # (etc/hiview/upload_config.json), and nothing of this phone's goes there.
+    # trusted_ring_service (SA 65936) and dcm_service (SA 65866) are left out on purpose (gaps.md H8): both block 65 s
+    # in Huawei's TEE client (cadaemon/teecd, absent: Qualcomm TEE) on every start, so samgr's start timer fires and
+    # hiview dumps sysrq w/l; what they serve (Huawei-account trust ring, Huawei device certificates) can't work here.
+    # Callers get samgr's not-found at once. To put them back, add both lines to ondemand-services.txt again.
     ms $DONOR/etc/init $R/init $(cat $DONORDIR/ondemand-services.txt)
     # HDF hosts: the display pair, the donor's user_auth_host, which loads sheng's software user-auth driver
     # (useriam), pin_auth_host (the donor's PIN driver over our software PIN backend, pinauth), and the Wi-Fi hosts

@@ -49,7 +49,6 @@ daudio.cfg
 dcall.cfg
 dcamera.cfg
 dcas_service.cfg
-dcm_service.cfg
 devattest_service.cfg
 device_activate_service.cfg
 deviceauth_service.cfg
@@ -151,7 +150,6 @@ sys_installer_sa.cfg
 testserver.cfg
 token_sync.cfg
 trusted_app_service.cfg
-trusted_ring_service.cfg
 ueventd.cfg
 updater_sa.cfg
 usb_service.cfg

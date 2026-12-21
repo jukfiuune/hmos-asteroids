@@ -62,6 +62,7 @@ below). Ranked; the first rows come first.
 | - | el5_filekey_manager | EL5 file keys | | out: the EL5 fallback (above) |
 | - | key_enable, code_protect (65904), code_crypto | code signing | | out: no `/dev/code_sign` (gaps.md C2) |
 | - | teecd, tlogcat, cadaemon (8001) | Huawei's iTrustee TEE | | out: Qualcomm TEE here |
+| - | trusted_ring_service (65936), dcm_service (65866) (taken out of ondemand-services.txt 2026-12-21) | Huawei-account trust ring, Huawei device certificates | blocked 65 s in the TEE client on every start; samgr's timer fired and hiview dumped sysrq (gaps.md H8) | out: needs Huawei's TEE |
 | - | thp_extra, hwnffserver, kingkongd, boot_detector, upgrade_thermal, updater_normal, sys_installer, sys_installer_ext, wifi_hal_service, nfc_tag_service (1148) | Kirin touch, Huawei diagnostics, boot-fail detection, OTA, Huawei's Wi-Fi HAL, NFC | | out: Kirin hardware or not used (our Wi-Fi HDI; no NFC HDI) |
 | - | hiperf, hiprofilerd, hiprofiler_plugins, hiprofiler_daemon (1205), ubsan, hdcd, xlogcat, anco_audio | profilers, sanitizer folders, HDC, log captures, the container's audio | | developer tools, or disabled in the donor too |
 | - | audio_server, softbus_server_musl, fusion_connectivity_manager_ext | | run from our own `asteroids-desktop.cfg` | in (ours) |
