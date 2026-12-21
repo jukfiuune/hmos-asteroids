@@ -212,3 +212,11 @@ never needs and this guide never does.
   desktop in 34 s. Previous set (boot `04684163`, vendor_boot `fe62bd46`, asteroids `1f07d523`, checked against the
   phone's read-back): `~/harmony-build/m2/keep/pre-va48/`; the new set: `m2/keep/va48/`. Rollback is the whole previous
   set together (modules only load on their own kernel).
+- 2026-12-21, gaps D1-D7 (approved by the user for the night, through the coordinating session): no hands-free way back
+  to fastboot exists for a kernel that dies before M1 (boot_b's successful bit stops ABL's retries, slot a is dead, the
+  bit was not touched: a GPT write), so the Image was booted on QEMU first (`scripts/kernel-qemu-smoke.sh`) and a PC
+  loop watched `fastboot devices` during each first boot. Written from M1's shell, each read back: asteroids_b
+  `38187d1c`, vendor_boot_b `217d7898`, boot_b `f969783e` (desktop 33.5 s); asteroids_b `6da66d17`, `b088ade9`, `844b1b6b`
+  (stages 3-4); boot_b `22ac9e74` (0003, desktop 39 s). Previous set: `~/harmony-build/m2/keep/pre-hyperhold/`; final:
+  `m2/keep/hyperhold-final/`.
+

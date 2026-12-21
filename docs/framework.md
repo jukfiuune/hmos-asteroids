@@ -80,7 +80,7 @@ sheng's client patches found again in our donor, and ours. Each is a byte patch 
 | libdisplay_composer_service_1.5 | present-fence Move NOPs ([display.md](display.md)) |
 | libtime_system_ability | clock-12 timerfd failure no longer abandons the 7-timer setup (sheng) |
 | libsensor_utils | Sensor::ReadFromParcel order (sheng) |
-| memmgr | ignore ReclaimStrategyManager::Init's failure (no Huawei memcg files), so SA 1909 publishes and the soft keyboard stays up |
+| ~~memmgr~~ | ~~ignore ReclaimStrategyManager::Init's failure~~: retired 2026-12-21, the kernel has the memcg files now (gaps.md D1, common/kernel/hyperhold) |
 | libmovement_ar (msdp) | try the AR HDI once (20 retries × per type blocked past msdp's 5 s watchdog, msdp restarted every 10-20 s) |
 | libhmos_fusion_manager | caller checks return 0 ([apps.md](apps.md)) |
 | (rs-commit-sync, sheng) | still in the script, not applied: the kernel fix replaced it |

@@ -25,16 +25,18 @@ NullDebris LineageOS for this phone, built from source with every Qualcomm modul
 | kstate (netlink unit 30) | `common/power/kstate.c` (module) | the background-app freezer ([power.md](power.md)) |
 | `CONFIG_FANOTIFY=y`, `CONFIG_FHANDLE=y` | `common/kernel/harmony.config` | the donor's file indexer (file_monitor_service) follows the user's files with it: Files' category views ([gaps.md](gaps.md) A10). It moves 7041 of 18916 exported symbol CRCs (struct user_namespace, fsnotify_group), so boot.img, vendor_boot.img (all modules) and asteroids.img (hmdfs, sharefs, dec, kstate) change together. It resolves each event with open_by_handle_at(2), which GKI's defconfig leaves out (`# CONFIG_FHANDLE is not set`: ENOSYS); FHANDLE adds fs/fhandle.c only (no CRC moves, boot.img alone) |
 | hwlog_exception, hwlog_jank, hwlog_dubai (misc devices) | `common/kernel/hwlog/hwlog.c` (module, after kstate in vendor_dlkm's list) | the anco container requires them; writes dropped, reads block (as /dev/null, hiview_anco spun on hwlog_jank) |
+| OpenHarmony memory management: memcg extensions (`memory.app_score`, `memory.name`, `zswapd_*`, `avail_buffers`, `force_shrink_anon`, ...), zswapd, `/proc/kswapd_monitor`, the hyperhold driver (no device: eswap off), zram groups (`CONFIG_HYPERHOLD`, `HYPERHOLD_MEMCG`, `HYPERHOLD_ZSWAPD`, `MEMORY_MONITOR`, `ZRAM_GROUP`) | `common/kernel/hyperhold/0001-0003` (applied by fetch-sources.sh, README there) + `harmony.config` | the donor's memory manager (SA 1909) runs its reclaim strategy unpatched (gaps.md D1-D7). OpenHarmony's 6.6 tree lacks the headers this code needs and never built it: headers from kernel_linux_5.10, GKI API fixes, three OpenHarmony bugs fixed. Our own on top: anon reclaim that works under MGLRU (0002, D4) and the donor's misspelt `zswapd_presure_show` (0003, D6). `struct mem_cgroup` +128 bytes, `pglist_data` +64, 14 vm events appended, 1269 of 18916 export CRCs move: boot, vendor_boot and asteroids.img change together. Smoke test before flashing any kernel: `scripts/kernel-qemu-smoke.sh` (QEMU `-M virt`, busybox initramfs, memmgr's writes, zram, a pressure run) |
 
 Previous boot.img: `images/boot-pre-oneway.img`, `boot-pre-nopauth.img`; `images/prev-nopidns/` keeps only
 boot.img from before PID_NS.
 
-The kernel has no hmdfs, sharefs, fscrypt, `/dev/code_sign`, qos_ctrl/RTG or Huawei's memcg extensions; each is
-worked around where it mattered ([storage.md](storage.md), [apps.md](apps.md), [performance.md](performance.md)).
+The kernel has no fscrypt, `/dev/code_sign`, qos_ctrl/RTG or Huawei's own memcg interfaces (OpenHarmony's are in since
+2026-12-21; hmdfs and sharefs are modules); each is worked around where it mattered ([storage.md](storage.md), [apps.md](apps.md), [performance.md](performance.md)).
 
 ## Modules
 
-M1 loads 341 modules (vendor_boot + recovery + vendor_dlkm lists and dependencies). prep.sh replaces three at runtime:
+M1 loads 341 modules (vendor_boot + recovery + vendor_dlkm lists and dependencies). zram.ko and zsmalloc.ko (GKI builds them as modules)
+are in no list: asteroids.img carries them and prep.d/44-zram.sh loads them for the swap (gaps.md D2). prep.sh replaces three at runtime:
 icnss2 (patched; only while WPSS is off), hapticdrv (patched; after M1's module made its one firmware attempt) and
 loads kstate while the WLAN driver is out, so kstate gets netlink unit 30 first. (M1 loads vendor_boot's kstate before the WLAN driver; prep.d/15-kstate.sh then swaps
 in `/asteroids/modules/kstate.ko` from the partition when its MODULE_VERSION differs, so kstate changes ship with asteroids.img.)
