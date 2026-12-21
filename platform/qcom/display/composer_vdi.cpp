@@ -930,7 +930,19 @@ int SubmitDirect(uint32_t layerId, const Layer &layer, int32_t &presentFence)
             (unsigned long long)frameAtomicTotal, (unsigned long long)frameAtomicEnd);
         return FAIL;
     }
-    directRelease.Adopt(layerId, release.Take());
+    // asteroids (gaps L19): the layer's release fence is this commit's retire (present) fence, which signals when
+    // this frame is on screen, i.e. when the previous frame's buffer stops being scanned out. The CRTC output fence
+    // (requested above, kept only as the commit's applied check) signals when the *next* commit completes; handed
+    // back as the release fence it let render_service's GPU work for the next frame wait on it while that frame's
+    // commit waited for the work: kgsl "possible gpu syncpoint deadlock" on sde_fence crtc146:N, SDE "plane86 9999ms
+    // timeout" on the input fence, then render_service aborted (Skia checkVkResult) and restarted.
+    int releaseFd = present.fd >= 0 ? fcntl(present.fd, F_DUPFD_CLOEXEC, 0) : -1;
+    if (releaseFd < 0) {
+        directAppliedError = true; directReleaseUnavailable = true; directRelease.Reset();
+        Metric("DIRECT_APPLIED_ERROR no retire fence layer=%u", layerId);
+        return FAIL;
+    }
+    directRelease.Adopt(layerId, releaseFd);
     presentFence = present.Take();
     ++directFrames;
     FenceObservation observation = ObserveFence(presentFence);

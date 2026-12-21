@@ -92,6 +92,13 @@ O=/hmos-root/vendor/lib64/passthrough/indirect/libOMX_Core.z.so; Y=/hmos-root/sy
 if ! grep -q "RGB input converted to NV12 by libyuv" $O 2>/dev/null; then bad "screen recording: the OMX encoder has no RGBA input (recorder fails; gaps L17)"
 elif [ ! -f $Y ]; then bad "screen recording: libyuv missing, RGBA converted in plain C (slower; gaps L17)"
 else ok "screen recording: RGBA input converted to NV12 by libyuv on the CPU (workaround, gaps L17)"; fi
+# Display release fences (gaps L19): the composer hands back the retire fence; a deadlock between render_service and a
+# commit shows as kgsl syncpoint deadlock or SDE plane input-fence timeout lines.
+C=/hmos-root/vendor/lib64/libdisplay_composer_vdi_impl.z.so
+d=$(dmesg | grep -c "possible gpu syncpoint deadlock"); t=$(dmesg | grep -c "sde_plane_wait_input_fence.*ms timeout")
+if ! grep -q "no retire fence" $C 2>/dev/null; then bad "display release fence: the composer is not the retire-fence build (gaps L19)"
+elif [ "$d" != 0 ] || [ "$t" != 0 ]; then bad "display fences: $d kgsl syncpoint deadlock and $t plane input-fence timeout lines in the kernel log (gaps L19)"
+else ok "display fences: no syncpoint deadlock or plane input-fence timeout (gaps L19)"; fi
 # Boot completed: HarmonyOS init sets it once the boot events of every installed service (etc/bootevents.txt) reported.
 BL=/asteroids/etc/bootevents.txt
 bp() { chroot /hmos-root /system/bin/param get "$1" 2>/dev/null | tr -d " \n"; }
