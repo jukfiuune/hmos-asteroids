@@ -55,6 +55,16 @@ codec and the IPC form of the manager; HCodec uses neither.
   video stream just before stopping the recorder, so it waits its 2 s timeout every time and frames still in the
   encoder are dropped (the recorder doesn't send an end of stream). An end of stream does drain the encoder.
 - The Camera app needed one camera host fix to start recording at all: [camera.md](camera.md).
+- Screen recording (2026-12-21): the screen recorder's AVScreenCapture gives the encoder the virtual screen's RGBA
+  (HCodec "configured pixel format is RGBA", GraphicPixelFormat 12), and msm_video's encoder lists only NV12, NV21 and
+  Q08C. The encoder components now take RGBA_8888, RGBX_8888 and BGRA_8888 as well (offered as a third input format)
+  and convert each frame to NV12 while copying it, with the system's libyuv (`chipset-sdk/libyuv.z.so`,
+  ABGRToNV12/ARGBToNV12, BT.601 limited range, dlopened) or, if it doesn't load, plain C with the same matrix (logged
+  once). Before, `OMX.hisi.video.encoder.avc: colour format 12 unsupported`, HiRecorderImpl::PrepareVideoEncoder
+  failed and the recorder said "Recording failed" (gaps L15). A CPU pass, registered as gaps L17 with its cost. Result: a 50 s recording from Control Center, H.264
+  868x1920 (the recorder's size for this screen), variable frame rate (frames only when the screen changes, 23 fps
+  average, up to 60), AAC 48 kHz mono (system sound; silent here, nothing played, microphone off by default), decodes
+  cleanly with ffmpeg and plays in VLC.
 
 Tools (in `/system/bin`): `v4l2_encode_test <h264|hevc> <out> [frames] [WxH] [nv12|nv21] [bands|noise|<raw file>]
 [bitrate] [first timestamp] [paced]`, msm_video on its own (from M1's shell), coloured bands, faint noise or raw NV12
@@ -78,5 +88,4 @@ then `port reboot`. Delete it afterwards.
 
 - VP9 (the driver has it, HCodec's list doesn't); zero copy (decode straight into SurfaceBuffers, encode straight
   from them).
-- Screen recording: HCodec asks for RGBA input, which the encoder refuses (msm_video takes NV12/NV21 only).
 - The encoder's optional features (LTR, QP ranges, temporal layers, ROI) are accepted and ignored.

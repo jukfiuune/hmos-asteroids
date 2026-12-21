@@ -23,6 +23,9 @@ The build machine is BUILD_HOST in port.conf (port.conf.example): user@host over
                                       the command's status
     port put <local> <phone> | get <phone> <local>
     port screens [N] [out.png]        the newest panel captures, side by side
+    port snap [out.jpeg]              one full-size screenshot through HarmonyOS's own snapshot_display (display
+                                      manager and render_service, as the screenshot tile; run through hsh, whose
+                                      token has CAPTURE_SCREEN), fetched to the laptop
     port backup <out.tar>             on the build machine (local): the inputs that can't be downloaded again
                                       (build/backup-inputs.txt), checked, into one tar to copy off-disk; no secrets
     port anco-stage [--dry-run] [--no-reboot]
@@ -239,6 +242,18 @@ def screens(n="6", out="/tmp/screens.png"):
     run(os.path.join(R, "scripts/screens.sh"), n, out)
 
 
+def snap(out="/tmp/snap.jpeg"):
+    """A screenshot the way HarmonyOS takes one: snapshot_display (DMS GetDisplaySnapshot) as asteroids_hsh, then the
+    JPEG fetched and deleted from the phone."""
+    f = "/data/local/tmp/asteroids-snap.jpeg"
+    rc = hsh(f"rm -f {f}; snapshot_display -f {f}", 30)
+    if rc:
+        sys.exit(f"snap: snapshot_display failed ({rc})")
+    m0net.get("/hmos-root" + f, out)
+    phone(f"rm -f /hmos-root{f}", 10)
+    print(out)
+
+
 def backup(out):
     """Packs the inputs listed in build/backup-inputs.txt (cache and build tree), each checked against its sha256,
     with the list itself, into one uncompressed tar: cache/<name>, tree/<path>, backup-inputs.txt."""
@@ -300,6 +315,8 @@ def main():
         m0net.get(a[0], a[1])
     elif c == "screens":
         screens(*a)
+    elif c == "snap":
+        snap(*a)
     elif c == "backup" and len(a) == 1:
         backup(a[0])
     elif c == "anco-stage":

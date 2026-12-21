@@ -45,6 +45,9 @@ typedef struct {
 } BufferHandle;
 struct DynamicBuffer { int32_t type; BufferHandle *bufferHandle; };
 
+#define GRAPHIC_PIXEL_FMT_RGBX_8888 11
+#define GRAPHIC_PIXEL_FMT_RGBA_8888 12
+#define GRAPHIC_PIXEL_FMT_BGRA_8888 20
 #define GRAPHIC_PIXEL_FMT_YCBCR_420_SP 24
 #define GRAPHIC_PIXEL_FMT_YCRCB_420_SP 25
 #define BUFFER_USAGE_CPU_READ (1ULL << 0)
@@ -151,6 +154,7 @@ struct comp {
     int draining, eos_out;               /* input EOS seen; the EOS output buffer is owed */
     OMX_U32 eos_flags;
     int error, nv21;
+    unsigned rgb;                        /* encoder: the RGB GraphicPixelFormat the client gives (0: YUV), made NV12 */
     /* per stream, logged at end of stream: frames, the copy, and time frames waited for an output buffer */
     unsigned stat_frames;
     uint64_t stat_bytes;                 /* encoder: bitstream out */
@@ -580,6 +584,7 @@ static int open_encoder(struct comp *c)
         .width = v->nFrameWidth, .height = v->nFrameHeight, .nv21 = c->nv21,
         .fps_q16 = v->xFramerate ? v->xFramerate : 30 << 16, .bitrate = c->bitrate, .gop = c->gop,
     };
+    if (c->rgb) LOGI("%s: input is RGB format %u, converted to NV12", c->kind->name, c->rgb);
     LOGI("%s: open %ux%u %s %.2f fps %u bit/s gop %u", c->kind->name, cfg.width, cfg.height, c->nv21 ? "NV21" : "NV12",
         cfg.fps_q16 / 65536.0, cfg.bitrate, cfg.gop);
     c->enc = v4l2enc_open(&cfg, &enc_ops, c);
@@ -629,6 +634,60 @@ static int64_t driver_ts(struct comp *c, int64_t ts)
     return c->drv_ts;
 }
 
+/* RGB input (screen recording: HCodec configures the encoder with the virtual screen's RGBA): msm_video takes only
+ * NV12/NV21, so each frame is converted to NV12 while it is copied, by the system's libyuv (BT.601 limited range,
+ * NEON) when it loads, else by the plain C below (same matrix), which logs once. libyuv's names are word orders:
+ * its ABGR is R,G,B,A in memory (RGBA_8888, RGBX_8888), its ARGB is B,G,R,A (BGRA_8888). */
+typedef int (*yuvconv_fn)(const uint8_t *, int, uint8_t *, int, uint8_t *, int, int, int);
+
+static void rgb_to_nv12_c(const uint8_t *src, size_t sstride, int bgr, uint8_t *y0, uint8_t *uv0, size_t dstride,
+    unsigned w, unsigned h)
+{
+    int ri = bgr ? 2 : 0, bi = bgr ? 0 : 2;
+    for (unsigned y = 0; y < h; y++) {
+        const uint8_t *s = src + (size_t)y * sstride;
+        uint8_t *d = y0 + (size_t)y * dstride;
+        for (unsigned x = 0; x < w; x++, s += 4)
+            d[x] = (uint8_t)((66 * s[ri] + 129 * s[1] + 25 * s[bi] + 0x1080) >> 8);
+    }
+    for (unsigned y = 0; y + 1 < h; y += 2) {
+        const uint8_t *s0 = src + (size_t)y * sstride, *s1 = s0 + sstride;
+        uint8_t *d = uv0 + (size_t)(y / 2) * dstride;
+        for (unsigned x = 0; x + 1 < w; x += 2) {
+            const uint8_t *a = s0 + x * 4, *b = s1 + x * 4;
+            int r = (a[ri] + a[ri + 4] + b[ri] + b[ri + 4] + 2) >> 2;
+            int g = (a[1] + a[5] + b[1] + b[5] + 2) >> 2;
+            int bl = (a[bi] + a[bi + 4] + b[bi] + b[bi + 4] + 2) >> 2;
+            d[x] = (uint8_t)((112 * bl - 74 * g - 38 * r + 0x8080) >> 8);
+            d[x + 1] = (uint8_t)((112 * r - 94 * g - 18 * bl + 0x8080) >> 8);
+        }
+    }
+}
+
+static void rgb_to_nv12(const struct comp *c, unsigned fmt, const uint8_t *src, size_t sstride, uint8_t *y0, uint8_t *uv0,
+    size_t dstride, unsigned w, unsigned h)
+{
+    static yuvconv_fn abgr, argb;
+    static int looked;
+    if (!looked) {
+        void *l = dlopen("libyuv.z.so", RTLD_NOW);
+        if (l) { abgr = (yuvconv_fn)dlsym(l, "ABGRToNV12"); argb = (yuvconv_fn)dlsym(l, "ARGBToNV12"); }
+        if (abgr && argb) LOGI("%s: RGB input converted to NV12 by libyuv", c->kind->name);
+        else LOGW("%s: libyuv not loaded (%s): RGB input converted to NV12 in plain C (slower)", c->kind->name,
+                 l ? "symbols missing" : dlerror());
+        looked = 1;
+    }
+    int bgr = fmt == GRAPHIC_PIXEL_FMT_BGRA_8888;
+    yuvconv_fn f = bgr ? argb : abgr;
+    if (f) f(src, (int)sstride, y0, (int)dstride, uv0, (int)dstride, (int)w, (int)h);
+    else rgb_to_nv12_c(src, sstride, bgr, y0, uv0, dstride, w, h);
+}
+
+static int is_rgb_format(unsigned f)
+{
+    return f == GRAPHIC_PIXEL_FMT_RGBA_8888 || f == GRAPHIC_PIXEL_FMT_RGBX_8888 || f == GRAPHIC_PIXEL_FMT_BGRA_8888;
+}
+
 /* One frame from the client's buffer into the encoder's, in the driver's layout (stride, chroma at scanlines). */
 static int copy_frame(struct comp *c, OMX_BUFFERHEADERTYPE *b, uint8_t *dst)
 {
@@ -654,9 +713,16 @@ static int copy_frame(struct comp *c, OMX_BUFFERHEADERTYPE *b, uint8_t *dst)
     } else {
         src = b->pBuffer + b->nOffset;
         sstride = v->nStride; uvoff = sstride * v->nSliceHeight; cap = b->nAllocLen - b->nOffset;
+        if (c->rgb && sstride < (size_t)w * 4) sstride = (size_t)w * 4;
     }
     int r = 0;
-    if (sstride < w || uvoff + sstride * (h / 2) > cap) r = -EINVAL;
+    if (c->rgb) {
+        /* the buffer's own format wins over the configured one (both RGB orders are handled) */
+        if (bh && !is_rgb_format((unsigned)bh->format)) r = -EINVAL;
+        else if (sstride < (size_t)w * 4 || sstride * h > cap) r = -EINVAL;
+        else rgb_to_nv12(c, bh ? (unsigned)bh->format : c->rgb, src, sstride, dst, dst + (size_t)dstride * dslice, dstride,
+                 w, h);
+    } else if (sstride < w || uvoff + sstride * (h / 2) > cap) r = -EINVAL;
     else {
         for (unsigned y = 0; y < h; y++) memcpy(dst + (size_t)y * dstride, src + (size_t)y * sstride, w);
         for (unsigned y = 0; y < h / 2; y++) {
@@ -893,9 +959,11 @@ static OMX_ERRORTYPE GetParameter(OMX_HANDLETYPE h, OMX_INDEXTYPE index, OMX_PTR
         struct CodecVideoPortFormatParam *f = param;
         if (!port_ok(f->portIndex)) { e = OMX_ErrorBadPortIndex; break; }
         OMX_VIDEO_PORTDEFINITIONTYPE *v = &c->port[f->portIndex].def.format.video;
-        if (c->kind->enc && f->portIndex == IN && f->codecColorIndex < 2) {
-            /* the encoder takes NV12 and NV21 */
-            f->codecColorFormat = f->codecColorIndex ? GRAPHIC_PIXEL_FMT_YCRCB_420_SP : GRAPHIC_PIXEL_FMT_YCBCR_420_SP;
+        if (c->kind->enc && f->portIndex == IN && f->codecColorIndex < 3) {
+            /* the encoder takes NV12 and NV21, and RGBA converted to NV12 (screen recording) */
+            static const uint32_t fmts[] = {GRAPHIC_PIXEL_FMT_YCBCR_420_SP, GRAPHIC_PIXEL_FMT_YCRCB_420_SP,
+                GRAPHIC_PIXEL_FMT_RGBA_8888};
+            f->codecColorFormat = fmts[f->codecColorIndex];
             f->codecCompressFormat = OMX_VIDEO_CodingUnused;
             f->framerate = v->xFramerate;
             break;
@@ -1038,12 +1106,15 @@ static OMX_ERRORTYPE SetParameter(OMX_HANDLETYPE h, OMX_INDEXTYPE index, OMX_PTR
     case OMX_IndexCodecVideoPortFormat: {
         struct CodecVideoPortFormatParam *f = param;
         if (f->portIndex != raw_port(c)) break;
-        if (f->codecColorFormat != GRAPHIC_PIXEL_FMT_YCBCR_420_SP && f->codecColorFormat != GRAPHIC_PIXEL_FMT_YCRCB_420_SP) {
+        if (f->codecColorFormat != GRAPHIC_PIXEL_FMT_YCBCR_420_SP && f->codecColorFormat != GRAPHIC_PIXEL_FMT_YCRCB_420_SP &&
+            !(c->kind->enc && is_rgb_format(f->codecColorFormat))) {
             LOGW("%s: colour format %u unsupported", c->kind->name, f->codecColorFormat);
             e = OMX_ErrorUnsupportedSetting;
             break;
         }
         c->nv21 = f->codecColorFormat == GRAPHIC_PIXEL_FMT_YCRCB_420_SP;
+        c->rgb = is_rgb_format(f->codecColorFormat) ? f->codecColorFormat : 0;
+        if (c->rgb) LOGI("%s: RGB input (format %u), converted to NV12 for the encoder", c->kind->name, c->rgb);
         c->port[raw_port(c)].def.format.video.eColorFormat = (OMX_COLOR_FORMATTYPE)f->codecColorFormat;
         break;
     }

@@ -7,6 +7,7 @@
 #   - boot completed (set by init itself) and any boot event still missing, the display-wake fallback
 #   - native crashes since boot, and anything a test left running (the camera test root)
 #   - the AI PQ scaler kept from loading (no OpenCL; gaps A12)
+#   - screen recording: the encoder's RGBA input and libyuv in place (gaps L17)
 #   - cellular: asteroids_atd's QMI registrations, SIM, registration and modem-state (scripts/cellular-check.sh)
 #   - user storage: /mnt/data, init_main_user, per-user folders, media FUSE, Docs at both sandbox sources (scripts/storage-check.sh)
 #   - the app freezer: kstate and its two clients, lowpower_manager's channel, apps killed while frozen at launch (scripts/freezer-check.sh)
@@ -84,6 +85,12 @@ L=/hmos-root/system/lib64/libdisplay_aipq_advanced_scale.so
 if [ -e /data/asteroids/vpe-scale ]; then bad "AI PQ scaler ALLOWED (/data/asteroids/vpe-scale): no OpenCL, wallpaper sets abort video_processing_service (gaps A12)"
 elif [ -f $L ] && [ ! -s $L ]; then ok "AI PQ scaler off (no OpenCL; gaps A12)"
 else bad "AI PQ scaler not kept out: $L is not the empty file (gaps A12)"; fi
+# Screen recording (gaps L17): the encoder takes the RGBA of the recorder and converts it to NV12 on the CPU, with libyuv
+# (the plain-C fallback is about twice as slow); both pieces in place means the libyuv path loads.
+O=/hmos-root/vendor/lib64/passthrough/indirect/libOMX_Core.z.so; Y=/hmos-root/system/lib64/chipset-sdk/libyuv.z.so
+if ! grep -q "RGB input converted to NV12 by libyuv" $O 2>/dev/null; then bad "screen recording: the OMX encoder has no RGBA input (recorder fails; gaps L17)"
+elif [ ! -f $Y ]; then bad "screen recording: libyuv missing, RGBA converted in plain C (slower; gaps L17)"
+else ok "screen recording: RGBA input converted to NV12 by libyuv on the CPU (workaround, gaps L17)"; fi
 # Boot completed: HarmonyOS init sets it once the boot events of every installed service (etc/bootevents.txt) reported.
 BL=/asteroids/etc/bootevents.txt
 bp() { chroot /hmos-root /system/bin/param get "$1" 2>/dev/null | tr -d " \n"; }

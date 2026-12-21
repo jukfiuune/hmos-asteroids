@@ -26,6 +26,7 @@
 | `port reboot`, `port log` | reboot and wait; M1's lines and the boot scripts' log |
 | `port sh "<cmd>" [timeout]`, `port put`, `port get` | M1's shell (m0net.py) |
 | `port screens [N] [out.png]` | the newest panel captures |
+| `port snap [out.jpeg]` | one full-size screenshot through HarmonyOS's own `snapshot_display` (run through hsh, whose token has CAPTURE_SCREEN) |
 
 ## Build flavors: dev and user
 
