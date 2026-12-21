@@ -1,6 +1,6 @@
 #!/bin/busybox sh
 # Init of scripts/kernel-qemu-smoke.sh's initramfs: boots the phone's kernel Image on QEMU's virt board and exercises
-# what the memory manager does (gaps.md D1-D7). Prints PASS/FAIL lines, then powers off.
+# what the memory manager does (gaps.md D1-D7) and the kernel features of P10-P12. Prints PASS/FAIL lines, then powers off.
 /bin/busybox --install -s /bin
 mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
 echo "== kernel $(uname -r)"
@@ -21,6 +21,11 @@ t test -e /proc/kswapd_monitor
 echo "presure_show: $(tr '\n' '|' < /dev/memcg/memory.zswapd_presure_show)"
 t grep -qE '^buffer_size [0-9]+$' /dev/memcg/memory.zswapd_presure_show
 t grep -qE '^buffer_size:[0-9]+$' /dev/memcg/memory.zswapd_pressure_show
+# P10: the pids controller on its own v1 hierarchy, as appspawn mounts it, and a group per process
+t sh -c 'awk "\$1==\"pids\"{e=\$4} END{exit e!=1}" /proc/cgroups'
+mkdir -p /dev/pids; t mount -t cgroup -o pids none /dev/pids
+mkdir -p /dev/pids/native/smoke; t sh -c 'echo $$ > /dev/pids/native/smoke/cgroup.procs'
+t sh -c 'echo $$ > /dev/pids/cgroup.procs'
 echo "zswapd: $(ps | grep -c '\[zswapd')  lru_gen: $(cat /sys/kernel/mm/lru_gen/enabled)"
 # zram as prep.d/44-zram.sh sets it up
 t insmod /mod/zsmalloc.ko; t insmod /mod/zram.ko

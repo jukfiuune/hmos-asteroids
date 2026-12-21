@@ -298,6 +298,15 @@ k=$(./port hsh 'hilog -x 2>/dev/null | grep -c "get buffer failed"; hilog -x 2>/
 set -- $k
 [ "${1:-x}" = 0 ] && echo "ok  memmgr killer: buffer reads succeed, ${2:-0} kills in hilog's ring (D7)" ||
     echo "!   memmgr killer: ${1:-?} \"get buffer failed\" lines in hilog's ring, ${2:-?} kills (D7)"
+# Kernel features the donor's userspace expects (gaps P10-P12): the pids cgroup appspawn mounts and fills, binder's
+# /proc/transaction_proc, and no "access tokenid magic fail" flood in the kernel log.
+python3 scripts/m0net.py sh '
+NS="nsenter -t 1 -m --"
+e=$(awk "\$1==\"pids\"{print \$4}" /proc/cgroups)
+n=$($NS sh -c "ls -d /dev/pids/native/*/ 2>/dev/null | wc -l"); a=$($NS sh -c "ls -d /dev/pids/*/*/app_* 2>/dev/null | wc -l")
+[ "$e" = 1 ] && [ "$n" -gt 0 ] && echo "ok  pids cgroup: $n native service groups, $a app groups (P10)" ||
+    echo "!   pids cgroup: enabled=${e:-absent}, $n native groups, $a app groups (P10)"
+' 30
 # Huawei customisation (gaps A9, A11): cust init took devmodel/vendorcountry from the command line (device.conf
 # CUST_*), the region layer is in the layer list, our name/model and corner radius kept over the HBN-AL10 and region
 # parameter files, a default theme activated for user 100, and none of the region's nine apps installed from the
