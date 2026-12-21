@@ -76,3 +76,17 @@ cache). `chipset_vsync_service` is missing (software vsync).
   the motion deadlock), but not closed: init panics the phone when SceneBoard exits 4 times in 240 s, which happened
   once during injected wake/power presses on that view. Watch init's "SceneBoard exits N times" and SceneBoard's pid.
 - aod_service is in the service set; AOD itself isn't supported here.
+
+## Planes on this panel (measured 2026-12-21, read-only DRM dump)
+
+Eight planes, all usable on the panel's CRTC:
+- **VIG0** (rect0 = plane 86, our `plane`; rect1 = 142): scales up 20x and down 4x, YUV and inline rotation.
+- **DMA0–2** (rect0 = 117, 121, 125; rect1 = 129, 134, 138; 125 is our `secondPlane`): RGB only, no scaling.
+
+Every plane has `zpos` 0..6, `alpha` 0..255, `blend_op` (opaque 1, premultiplied 2, coverage 3) and `input_fence`.
+UBWC is offered on the 8888, 565 and 1010102 RGB formats (and NV12 on VIG). The full dump is in the graphics notes
+(composer-overlay-stage0-1.md).
+
+Two-layer composition (branch `graphics/overlay-stage1`, test bind only, off unless `/data/asteroids/ubwc/ov-pair`
+exists) puts an Android container app's layer on VIG and render_service's layer on DMA2. With it, render_service
+never redraws those frames on the GPU, and its imports stay flat (gaps L6).
