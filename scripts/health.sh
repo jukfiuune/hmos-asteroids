@@ -223,6 +223,13 @@ if [ -n "$g" ]; then
     hw=$(nsenter -t $g -m -u -i -n -p -- /system/bin/getprop ro.hardware 2>/dev/null)
     if [ -z "$na" ]; then ok "anco props: all ASCII (ro.hardware $hw)"; else bad "anco props with non-ASCII bytes: $na(gaps Q13)"; fi
 fi
+# L22 refusals survive reboot. Keep the evidence until the offending format has been investigated.
+if [ -n "$g" ]; then
+    v=/data/asteroids/anco-video
+    if [ ! -d "$v" ]; then bad "anco video: missing reject directory (gaps L22)"
+    elif ls "$v"/unsupported-* >/dev/null 2>&1; then bad "anco video: $(ls "$v") (gaps L22)"
+    else ok "anco video: no rejected formats recorded (gaps L22)"; fi
+fi
 # Container sound (gaps L23): anco_audio, started by the job in anco_audio.cfg when the container starts, serves the guest
 # audio HAL sockets in this folder; without it the HAL logs "Check module name:anco_audio failed, ret:-522".
 if [ -n "$g" ]; then

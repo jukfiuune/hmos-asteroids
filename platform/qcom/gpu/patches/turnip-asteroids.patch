@@ -709,7 +709,7 @@ new file mode 100644
 index 0000000..685aa5f
 --- /dev/null
 +++ b/src/freedreno/vulkan/tu_ohos.cc
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,376 @@
 +#include <stdio.h>
 +/* SPDX-License-Identifier: MIT
 + * Real linear DMA-BUF import and explicit sync for the Ace5 OHOS port.
@@ -724,6 +724,9 @@ index 0000000..685aa5f
 +#include "vk_alloc.h"
 +#include <unistd.h>
 +#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <string.h>
 +#include <errno.h>
 +#include <stdio.h>
 +
@@ -845,6 +848,22 @@ index 0000000..685aa5f
 + VkBindImageMemoryInfo bind={VK_STRUCTURE_TYPE_BIND_IMAGE_MEMORY_INFO};bind.image=tu_image_to_handle(image);bind.memory=image->vk.anb_memory;
 + return tu_BindImageMemory2(tu_device_to_handle(device),1,&bind);
 +}
++// Our allocator's metadata page (platform/qcom/display/buffer_meta.h in the port): the last 4 KiB of a pixel buffer,
++// magic 'PRCS' and version 3, a present mask and lengths, then the values; key 1 (ATTRKEY_COLORSPACE_INFO) is four
++// uint32 CM enums: primaries, transfunc, matrix, range. The Android container's video copies (gralloc_priv.cpp) and
++// HarmonyOS decoders set it; without it a YUV buffer keeps the BT.601 narrow default (gaps L22).
++static bool ohos_colour_space(const Ace5OHBufferHandle *h,uint32_t info[4]) {
++ struct stat st;
++ if(fstat(h->fd,&st) || st.st_size<h->size)return false;
++ if(h->size<8192 || h->size%4096 || h->reserveInts)return false;
++ void *p=mmap(NULL,4096,PROT_READ,MAP_SHARED,h->fd,off_t(h->size)-4096);
++ if(p==MAP_FAILED)return false;
++ const uint32_t *m=(const uint32_t*)p;
++ const bool ok=m[0]==0x53435250 && m[1]==3 && (m[3]&1) && m[4]==16;
++ if(ok)memcpy(info,(const uint8_t*)p+13*4,16);
++ munmap(p,4096);
++ return ok;
++}
 +VKAPI_ATTR VkResult VKAPI_CALL sheng_observed_tu_GetNativeBufferPropertiesOHOS(VkDevice dev,const OH_NativeBuffer *buffer,VkNativeBufferPropertiesOHOS *out) {
 + VK_FROM_HANDLE(tu_device,device,dev);
 + auto *h=OH_NativeBuffer_GetBufferHandle(buffer);
@@ -881,6 +900,17 @@ index 0000000..685aa5f
 +  if(h->format==25)f->samplerYcbcrConversionComponents={VK_COMPONENT_SWIZZLE_B,VK_COMPONENT_SWIZZLE_IDENTITY,VK_COMPONENT_SWIZZLE_R,VK_COMPONENT_SWIZZLE_IDENTITY};
 +  f->suggestedYcbcrModel=yuv?VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_601:VK_SAMPLER_YCBCR_MODEL_CONVERSION_RGB_IDENTITY;
 +  f->suggestedYcbcrRange=yuv?VK_SAMPLER_YCBCR_RANGE_ITU_NARROW:VK_SAMPLER_YCBCR_RANGE_ITU_FULL;
++  uint32_t cs[4];
++  if(yuv && ohos_colour_space(h,cs)) {
++   // CM_Matrix: 1 BT709, 2 BT601_P, 3 BT601_N, 4 BT2020; CM_Range: 1 full, 2 limited.
++   if(cs[2]==1)f->suggestedYcbcrModel=VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_709;
++   else if(cs[2]==4)f->suggestedYcbcrModel=VK_SAMPLER_YCBCR_MODEL_CONVERSION_YCBCR_2020;
++   if(cs[3]==1)f->suggestedYcbcrRange=VK_SAMPLER_YCBCR_RANGE_ITU_FULL;
++   static unsigned logged=0;
++   if(__atomic_add_fetch(&logged,1,__ATOMIC_RELAXED)<=8)
++    fprintf(stderr,"SHENG_YUV_COLOUR format=%d %dx%d matrix=%u range=%u -> model=%d range=%d\n",h->format,h->width,
++            h->height,cs[2],cs[3],f->suggestedYcbcrModel,f->suggestedYcbcrRange);
++  }
 +  f->suggestedXChromaOffset=f->suggestedYChromaOffset=VK_CHROMA_LOCATION_COSITED_EVEN;
 + }
 + return VK_SUCCESS;

@@ -1,8 +1,10 @@
 // Linear DMA-heap allocator for the Ace5 display bring-up.
 // Implements the unmodified OpenHarmony 6.0 IDisplayBufferVdi ABI.
 #include "idisplay_buffer_vdi.h"
+#include "buffer_meta.h"
 #include "log.h"
 #include <cerrno>
+#include <dlfcn.h>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
@@ -149,6 +151,24 @@ bool Valid(const BufferHandle &h)
     const uint64_t rows = yuv ? uint64_t(h.height) * 3 / 2 : uint64_t(h.height);
     return h.stride > 0 && uint64_t(h.stride) >= row && !(h.stride % 64) && uint64_t(h.size) >= uint64_t(h.stride) * rows;
 }
+// The broker registers the same copy every frame. Ask the already loaded converter to
+// refresh it. Other processes have no converter or no matching entry in its private table.
+void RefreshAncoCopy(const BufferHandle &h)
+{
+    if (h.format != 24 || h.size < 8192 || h.size % 4096) return;
+    using Refresh = int (*)(const BufferHandle *);
+    static Refresh refresh;
+    Refresh fn = __atomic_load_n(&refresh, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        void *lib = dlopen("/vendor/lib64/passthrough/libgralloc_priv.z.so", RTLD_NOW | RTLD_NOLOAD);
+        if (!lib) return;
+        fn = reinterpret_cast<Refresh>(dlsym(lib, "anco_refresh_copy"));
+        Refresh empty = nullptr;
+        if (!fn || !__atomic_compare_exchange_n(&refresh, &empty, fn, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED))
+            dlclose(lib);
+    }
+    if (fn) fn(&h);
+}
 int32_t Sync(const BufferHandle &h, uint64_t flags)
 {
     if (!Valid(h)) return INVALID;
@@ -160,15 +180,7 @@ int32_t Sync(const BufferHandle &h, uint64_t flags)
 // The pixel allocation retains its original stride and offsets. New RGB/YUV
 // pixel buffers carry a page-aligned CPU metadata page, outside all pixels.
 // No extra handle FD/integer fields or GPU/display format changes are needed.
-constexpr uint32_t CROP_KEY = 7, CROP_MAGIC = 0x53435250, CROP_VERSION = 3;
-struct CropStore {
-    uint32_t magic, version, locked, present, lengths[9];
-    uint8_t values[8][256], dynamicHdr[1024];
-    uint32_t forceAlphaLength; int32_t forceAlpha;
-    uint8_t *Value(uint32_t key) { return key == 12 ? reinterpret_cast<uint8_t *>(&forceAlpha) : key == 5 ? dynamicHdr : values[key > 5 ? key - 2 : key - 1]; }
-    uint32_t &Length(uint32_t key) { return key == 12 ? forceAlphaLength : lengths[key - 1]; }
-};
-static_assert(sizeof(CropStore) <= 4096);
+// CropStore, CROP_*: buffer_meta.h (shared with gralloc_priv.cpp).
 bool KnownMetadata(uint32_t key) { return (key >= 1 && key <= 9) || key == 12; }
 bool ValidMetadata(uint32_t key, size_t size) {
     switch (key) {
@@ -316,7 +328,10 @@ public:
     }
     int32_t RegisterBuffer(const BufferHandle &h) override
     {
-        if (Valid(h) && fcntl(h.fd, F_GETFD) >= 0) return OK;  // ours: linear, or UBWC with its modifier
+        if (Valid(h) && fcntl(h.fd, F_GETFD) >= 0) {  // ours: linear, or UBWC with its modifier
+            RefreshAncoCopy(h);
+            return OK;
+        }
         // Buffers from other allocators (the anco guest's gralloc) land here when their layout isn't ours. Every
         // frame would repeat it: the first 32 per process are enough.
         static int logged;

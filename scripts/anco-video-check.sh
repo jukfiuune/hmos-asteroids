@@ -4,32 +4,47 @@
 # root shell:
 #   ./port put scripts/anco-video-check.sh /data/local/tmp/anco-video-check.sh && ./port sh 'sh /data/local/tmp/anco-video-check.sh' 60
 # For 10 s it counts the broker's buffer conversions (uprobe on convert_buffer_handle in our libgralloc_priv, with the
-# QTI format and the result), the guest's surface-delegator dequeue failures and its audio-socket failures, and reads
-# render_service's planes. A playing video shows as conversions with result 0 and no dequeue failures.
+# QTI format and the result: each guest buffer is converted once, so a playing video shows a few at its start and then
+# none), the frames refreshed into the YV12 copies (successful anco_refresh_copy returns),
+# the guest's surface-delegator dequeue failures and its audio-socket failures, the unsupported-format markers, and
+# render_service's planes. A playing video: about 30 refreshed frames a second, no dequeue failures, no markers.
 G=$(pgrep -f '^/system/bin/init second_stage' | head -1)
 [ -n "$G" ] || { echo "no container"; exit 1; }
 E="nsenter -t $G -m -u -i -n -p --"
 P=$(pidof anco_service_broker); [ -n "$P" ] || { echo "no anco_service_broker"; exit 1; }
 L=/proc/$P/root/vendor/lib64/passthrough/libgralloc_priv.z.so
-# File offset of convert_buffer_handle in libgralloc_priv 87fc5e61 (readelf: address 0x1bec, text segment address -
-# offset 0x1000). Another build of the library needs AVC_OFFSET from readelf on the PC.
+# File offsets = symbol value minus executable LOAD segment (vaddr - file offset).
+# For a different build supply both offsets from readelf -Ws and -lW.
 T=/sys/kernel/debug/tracing; I=$T/instances/avc
-off=$AVC_OFFSET
-if [ -z "$off" ]; then
-    case "$(sha256sum $L | cut -c1-8)" in 87fc5e61) off=0xbec ;; *) echo "libgralloc_priv changed: set AVC_OFFSET"; exit 1 ;; esac
-fi
-mkdir -p $I
+off=$AVC_OFFSET; refresh=$AVC_REFRESH
+case "$(sha256sum $L | cut -c1-8)" in
+    a4600f40) off=0x147c; refresh=0x1f14 ;;
+esac
+[ -n "$off" ] && [ -n "$refresh" ] || { echo "libgralloc_priv changed: set AVC_OFFSET and AVC_REFRESH"; exit 1; }
+mkdir $I || exit 1
+cleanup() {
+    for e in avc_in avc_out avc_refresh; do
+        [ -e $I/events/uprobes/$e/enable ] || continue
+        echo 0 > $I/events/uprobes/$e/enable
+        echo "-:$e" >> $T/uprobe_events
+    done
+    rmdir $I
+}
+trap cleanup EXIT
 echo "p:avc_in $L:$off fmt=+44(%x0):s32 w=+28(%x0):s32 h=+32(%x0):s32" >> $T/uprobe_events
 echo "r:avc_out $L:$off ret=\$retval:s32" >> $T/uprobe_events
-echo 1 > $I/events/uprobes/avc_in/enable; echo 1 > $I/events/uprobes/avc_out/enable
-$E /system/bin/logcat -c
+echo "r:avc_refresh $L:$refresh ok=\$retval:s32" >> $T/uprobe_events
+for e in avc_in avc_out avc_refresh; do echo 1 > $I/events/uprobes/$e/enable || exit 1; done
 echo 1 > $I/tracing_on; sleep 10; echo 0 > $I/tracing_on
+frames=$(grep -c "avc_refresh:.*ok=1" $I/trace)
 echo "== conversions in 10 s (format as fourcc/HAL number, size)"
 grep -o 'avc_in.*' $I/trace | sed 's/^avc_in: ([^)]*) *//' | sort | uniq -c | sort -rn | head -6
 echo "== results"
 grep -o 'ret=-\?[0-9]*' $I/trace | sort | uniq -c
-for e in avc_in avc_out; do echo 0 > $I/events/uprobes/$e/enable; echo "-:$e" >> $T/uprobe_events; done; rmdir $I
-echo "== guest"
+
+echo "== YV12 copies: $(( frames / 10 )) frames refreshed a second"
+echo "== unsupported formats: $(ls /data/asteroids/anco-video 2>/dev/null | tr '\n' ' ')"
+echo "== guest (retained log, including before this sample)"
 echo "delegator dequeue failures: $($E /system/bin/logcat -d 2>/dev/null | grep -c 'dequeueBuffer failed')"
 echo "audio socket failures:      $($E /system/bin/logcat -d 2>/dev/null | grep -c 'connect_to_out_stream connection is NULL')"
 echo "== planes"

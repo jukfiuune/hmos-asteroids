@@ -21,6 +21,9 @@ done
 # when the display or Turnip refuses a UBWC buffer; the allocator then hands out linear ones. Markers stay until removed
 # by hand (scripts/health.sh shows them). /data/asteroids/no-ubwc turns UBWC off.
 mkdir -p /data/asteroids/ubwc && chown 3036:3036 /data/asteroids/ubwc && chmod 0775 /data/asteroids/ubwc
+# Android container video (gaps L22): anco_service_broker (5557) leaves unsupported-<format> here when the guest
+# queues a buffer format gralloc_priv.cpp does not convert (the frame is lost); scripts/health.sh shows them.
+mkdir -p /data/asteroids/anco-video && chown 5557:5557 /data/asteroids/anco-video && chmod 0755 /data/asteroids/anco-video
 # User storage without hmdfs: storage_daemon creates children of /storage/media with a plain mkdir.
 mkdir -p $R/storage/media && chmod 0711 $R/storage/media
 # configfs on /config comes from init.cfg's own pre-init mount: M1 shares the root before the handoff, so it reaches

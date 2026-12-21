@@ -88,3 +88,21 @@ UBWC is offered on the 8888, 565 and 1010102 RGB formats (and NV12 on VIG). The 
 (composer-overlay-stage0-1.md).
 
 Overlay composition (default on, gaps L6): frames of up to four full-screen-or-smaller RGB layers go on planes (one scaled layer on VIG, the rest on DMA0-2, premultiplied over black), and when the lowest layers cannot, the top ones still go on planes over the client target (mixed composition). Layers with a transform, a mask, per-pixel alpha, a scale beyond the VIG limits or a layout the planes cannot read stay CLIENT. render_service then never redraws an Android container app on the GPU, so its image cache stops growing. Switches in `/data/asteroids/ubwc`: `ov-off` turns it all off within a second (kill switch), `ov-nomixed` turns mixed composition off, `ov-pair` holds test values (0 off, 7/8/9 test modes), `ov-log` writes the frames' layers to `ov-layers.txt`. The Turnip orphan release (L6) is off unless `l6-release` exists. Health shows both.
+
+### Android container video (L22)
+
+The guest software decoder supplies QTI YV12. At 720 pixels wide its luma pitch is 720 and chroma
+pitch is 368. Neither fits Adreno's 64-byte alignment. The broker converts each new handle once,
+then registers it again for every frame. The converter repacks to NV12 at a 128-byte aligned pitch.
+RegisterBuffer asks the loaded gralloc library to refresh the copy. The converter matches a live
+destination by device and inode, holds its cache lock through the copy and uses private source
+descriptors and layout. The shared page carries colour and diagnostics only. QTI colour metadata
+can change after queueing. Turnip reads the matrix and range when suggesting a YCbCr conversion.
+
+The broker keeps up to 32 slots. It can reuse a matching allocation once only its own source
+reference remains. Eviction can leave a cached guest handle with a stale frame, and the slot
+limit does not cap render_service imports. Check memory and GPU faults separately (L6, L18).
+Run scripts/anco-video-check.sh during uninterrupted playback. It counts successful refreshes,
+not panel presentations. Check for persistent unsupported-* files in /data/asteroids/anco-video
+and inspect guest log timestamps before attributing errors to a sample. Other guest YUV layouts,
+protected content and HDR playback have not been validated.
