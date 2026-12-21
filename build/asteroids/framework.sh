@@ -7,8 +7,7 @@
 #    profile install.
 #  - sheng's client-library patches, found again in our donor (patch-insns.py): SceneBoard's UI thread no longer
 #    blocks on services that can't come up, and the time service skips a clock Linux lacks. Plus ours: powermgr hears
-#    about every touch while the screen is on, memmgr starts without Huawei's memcg extensions, msdp stops retrying a
-#    missing HDI past its watchdog, and the Android container manager serves our re-signed DroiTong. (The composer
+#    about every touch while the screen is on, msdp stops retrying a missing HDI past its watchdog, and the Android container manager serves our re-signed DroiTong. (The composer
 #    service's patch is display's. sheng's rs-commit-sync isn't needed: the kernel reports one-way binder senders.)
 #  - A software HUKS: OpenHarmony's key engine in place of the HDI's TEE client (framework/build-huks-engine.sh), in
 #    the /vendor overlay; huks_service then publishes SA 3510, so HUKS keys work (no hardware protection).
@@ -48,7 +47,7 @@ LIBS
     for f in platformsdk/libaudio_policy_client.z.so platformsdk/libsensor_client.z.so \
              libsps_privacy_indicator_service_intf.z.so platformsdk/libwifi_sdk.z.so \
              platformsdk/libnet_tether_manager_if.z.so platformsdk/libcli_tool_client.z.so libpowermgrservice.z.so \
-             libtime_system_ability.z.so platformsdk/libsensor_utils.z.so libmemmgrservice.z.so libmovement_ar.z.so \
+             libtime_system_ability.z.so platformsdk/libsensor_utils.z.so libmovement_ar.z.so \
              libhmos_fusion_manager.z.so; do
         cat $DONOR/lib64/$f > out-framework/$(basename $f).donor
         python3 $DONORDIR/patches/patch-insns.py $(basename $f) out-framework/$(basename $f).donor out-framework/$(basename $f) >/dev/null

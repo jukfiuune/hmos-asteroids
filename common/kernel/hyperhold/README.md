@@ -12,6 +12,7 @@ Applied to `src/kernel` by `build/fetch-sources.sh` (uncommitted there, like the
 |---|---|
 | `0001-ohos-memcg-zswapd.patch` | OpenHarmony's code, ported onto the GKI 6.6 base: `mm/memcg_control.c`, `mm/zswapd.c`, `mm/zswapd_control.c`, `mm/zswapd_internal.h`, `mm/memory_monitor.c`, `drivers/hyperhold/`, `drivers/block/zram/zram_group/` and the zram hooks, the core hooks (struct fields, vm events, zswapd wakeup in the allocator, the memmgr uid in cgroup v1's attach check), and four headers. Compile fixes for GKI's APIs and the bugs below are marked `asteroids:` |
 | `0002-zswapd-mglru-reclaim.patch` | **Our own change** (gaps.md D4): memcg-targeted, anon-first reclaim that works under MGLRU, used by zswapd and `memory.force_shrink_anon` |
+| `0003-zswapd-presure-show-name.patch` | **Our own change** (gaps.md D6): `memory.zswapd_presure_show` (sic), the name Huawei's memmgr reads, for OpenHarmony's `memory.zswapd_pressure_show`; without it memmgr's low-memory killer skips every round |
 
 Config: `common/kernel/harmony.config` (`HYPERHOLD`, `HYPERHOLD_MEMCG`, `HYPERHOLD_ZSWAPD`, `MEMORY_MONITOR`,
 `ZRAM_GROUP`; no `ZRAM_GROUP_WRITEBACK`, `HYPERHOLD_FILE_LRU`, `RECLAIM_ACCT` or `MEM_PURGEABLE`). They change

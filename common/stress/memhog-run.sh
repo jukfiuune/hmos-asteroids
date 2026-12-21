@@ -1,12 +1,12 @@
 #!/bin/sh
 # asteroids: memory-pressure run on the phone (M1's shell, busybox), started by scripts/memhog-test.sh:
-#   memhog-run.sh <floor_mb> <hold_s>
+#   memhog-run.sh <floor_mb> <hold_s> [cap_mb]
 # Records which app processes exist before, every second during and after a memhog run (common/stress/memhog.c),
 # and who killed what: the kernel OOM killer (kmsg "Out of memory"/"Killed process"), Android's lmkd in the
 # container (kmsg "lowmemorykiller"), memmgr (hilog lines of memmgrservice that mention kill). Output in
 # /data/asteroids/memhog/: apps-before.txt, apps-after.txt (pid adj rss_kb name), samples.txt, hog.txt, kmsg.txt,
 # hilog-memmgr.txt, vmstat-before.txt, vmstat-after.txt. Thermal protection is not touched.
-FLOOR=${1:-300}; HOLD=${2:-60}
+FLOOR=${1:-300}; HOLD=${2:-60}; CAP=${3:-8192}
 O=/data/asteroids/memhog
 R=/hmos-root
 mkdir -p /data/asteroids/memhog
@@ -30,7 +30,7 @@ KM0=$(dmesg | wc -l)
 	echo "$(cut -d' ' -f1 /proc/uptime) avail_mb/swap_used_mb/cached_mb=$(echo $m | tr ' ' /) apps=$(apps | wc -l) $z" >> $O/samples.txt
 	sleep 1
 done) &
-/data/asteroids/memhog.bin $FLOOR $HOLD > $O/hog.txt 2>&1
+/data/asteroids/memhog.bin $FLOOR $HOLD -900 64 $CAP > $O/hog.txt 2>&1
 sleep 5
 touch $O/hog.done
 apps > $O/apps-after.txt

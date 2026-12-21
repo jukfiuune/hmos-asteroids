@@ -1,0 +1,22 @@
+asteroids, our own change (gaps.md D6): memory.zswapd_presure_show (sic), the name the donor's memmgr reads, for
+OpenHarmony's memory.zswapd_pressure_show (same show function). Applied after 0002.
+
+diff --git a/mm/zswapd_control.c b/mm/zswapd_control.c
+--- a/mm/zswapd_control.c
++++ b/mm/zswapd_control.c
+@@ -826,6 +826,15 @@
+ 		.flags = CFTYPE_ONLY_ON_ROOT,
+ 		.seq_show = zswapd_pressure_show,
+ 	},
++	/*
++	 * asteroids (gaps.md D6): the donor's memmgr (Huawei's build) reads this file as "memory.zswapd_presure_show"
++	 * (sic): its low-memory killer takes buffer_size from it and skips every round without it. Same content.
++	 */
++	{
++		.name = "zswapd_presure_show",
++		.flags = CFTYPE_ONLY_ON_ROOT,
++		.seq_show = zswapd_pressure_show,
++	},
+ 	{
+ 		.name = "zram_critical_threshold",
+ 		.flags = CFTYPE_ONLY_ON_ROOT,

@@ -81,13 +81,6 @@ PATCHES = {
         (0x2ae48, 0x940020ba, 0xd503201f, "OnCommit: bl HdifdParcelable::Move -> nop"),
         (0x2cf14, 0x94001887, 0xd503201f, "ReplyCommitAndGetReleaseFence: bl HdifdParcelable::Move -> nop"),
     ],
-    # Ours: MemMgrService::Init gives up when ReclaimStrategyManager::Init fails, and it does here (no Huawei memcg
-    # extensions: /dev/memcg/memory.app_score, memory.name). OnStart then never publishes SA 1909, and every client
-    # waits for it: inputmethod_service about 1.2 s on each keyboard show and hide, so the soft keyboard never stayed up.
-    # The failure is ignored; the reclaim strategy stays off (its users check its initialized flag).
-    "libmemmgrservice.z.so": [
-        (0x15f24c, 0x36003620, 0xd503201f, "tbz w0, #0, ReclaimStrategyManager init failed -> nop"),
-    ],
     # Ours: msdp's activity recognition (MovementAr::ConnectMovementHdi) tries the AR HDI, which nothing provides here,
     # 20 times 100 ms apart on each enable; a few types in a row pass the 5 s XCollie limit and msdp is killed, taking
     # auto-rotate's subscription down with it. One try is enough.

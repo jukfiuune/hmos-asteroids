@@ -62,11 +62,18 @@ kernel() {
         tar -xJf ref/linux-6.6.101.tar.xz -C ref
     fi
     # Our changes, in order: OpenHarmony's binder and access token driver (a "harmony" branch with two commits), the
-    # one-way binder sender pid, the haptic chip init, icnss2 without the modem's MAC; the config fragment.
+    # one-way binder sender pid, the haptic chip init, OpenHarmony's memory management, icnss2 without the modem's MAC;
+    # the config fragment.
     git -C src/kernel rev-parse --verify -q harmony >/dev/null || bash $REPO/common/kernel/apply-ohos-ipc.sh
     python3 $REPO/common/kernel/binder-oneway-pid.py src/kernel
     local p=$REPO/device/asteroids/vibrator/hapticdrv-chip-init.patch
     git -C src/kernel apply --check -R $p 2>/dev/null || git -C src/kernel apply $p
+    # OpenHarmony's memcg extensions and zswapd (0001), then ours on top (0002 MGLRU reclaim, 0003 the donor's name for
+    # the pressure file): common/kernel/hyperhold. Each is applied unless already in.
+    local h
+    for h in $REPO/common/kernel/hyperhold/000[1-9]-*.patch; do
+        git -C src/kernel apply --check -R $h 2>/dev/null || git -C src/kernel apply $h
+    done
     p=$REPO/platform/qcom/wifi/icnss2-no-dms-mac.patch
     git -C src/kernel-modules apply --check -R $p 2>/dev/null || git -C src/kernel-modules apply $p
     cp $REPO/common/kernel/harmony.config src/kernel/arch/arm64/configs/vendor/harmony.config

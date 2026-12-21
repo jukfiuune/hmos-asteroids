@@ -2,18 +2,18 @@
 # Memory-pressure test (laptop side), gaps.md D1-D4: opens stock apps from the home screen so they sit in the
 # background, then fills memory with common/stress/memhog.c down to a floor and holds it there
 # (common/stress/memhog-run.sh), and reports who was killed, by whom, and which apps came back warm.
-#   scripts/memhog-test.sh [-l label] [floor_mb] [hold_s]      (defaults 300 MB, 60 s)
+#   scripts/memhog-test.sh [-l label] [floor_mb] [hold_s] [cap_mb]      (defaults 300 MB, 60 s, 8192 MB)
 # Output: recordings/memhog/<stamp>/ (the phone's files and summary.txt). The phone must be unlocked (no PIN) on the
-# first home-screen page. memhog itself is built by build/asteroids/tools.sh; for a run before that, build it with
-# the SDK clang and put it at /data/asteroids/memhog.bin (MEMHOG=<local binary>).
+# first home-screen page. memhog is not in the image: build common/stress/memhog.c static with the SDK clang
+# (as scripts/kernel-qemu-smoke.sh does) and pass it as MEMHOG=<local binary>; it is put at /data/asteroids/memhog.bin.
 set -e
 cd "$(dirname "$0")/.."
 LABEL=; [ "$1" = -l ] && { LABEL=$2; shift 2; }
-FLOOR=${1:-300}; HOLD=${2:-60}
+FLOOR=${1:-300}; HOLD=${2:-60}; CAP=${3:-8192}
 OUT=recordings/memhog/$(date +%Y%m%d-%H%M%S); mkdir -p "$OUT"; echo "${LABEL:-unlabelled}" > "$OUT/label"
 S="python3 scripts/m0net.py"
 [ -n "$MEMHOG" ] && $S put "$MEMHOG" /data/asteroids/memhog.bin >/dev/null && $S sh "chmod 755 /data/asteroids/memhog.bin" 10 >/dev/null
-$S sh "[ -x /data/asteroids/memhog.bin ] || cp /asteroids/bin/memhog /data/asteroids/memhog.bin" 10 >/dev/null
+[ -n "$MEMHOG" ] || $S sh "[ -x /data/asteroids/memhog.bin ]" 10 >/dev/null || { echo "no memhog on the phone: MEMHOG=<binary>" >&2; exit 2; }
 $S put common/stress/memhog-run.sh /data/asteroids/memhog-run.sh >/dev/null
 ./port hsh 'power-shell wakeup; power-shell timeout -o 900000' >/dev/null
 T=/asteroids/bin/tap
@@ -26,7 +26,7 @@ for app in "video 640 1480" "music 920 1480" "themes 405 1760" "gallery 670 1760
     echo "open $1"
     $S sh "$home; $T $2 $3; sleep 5; $home" 40 >/dev/null
 done
-$S sh "nohup /asteroids/bin/busybox sh /data/asteroids/memhog-run.sh $FLOOR $HOLD >/dev/null 2>&1 &" 10 >/dev/null
+$S sh "nohup /asteroids/bin/busybox sh /data/asteroids/memhog-run.sh $FLOOR $HOLD $CAP >/dev/null 2>&1 &" 10 >/dev/null
 for i in $(seq 1 $(( (HOLD + 900) / 5 ))); do
     sleep 5
     [ "$($S sh "cat /data/asteroids/memhog/done 2>/dev/null" 10)" = done ] && break

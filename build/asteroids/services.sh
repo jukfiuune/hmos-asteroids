@@ -58,6 +58,8 @@ build() {
     # the display wake through power-shell run as a service, which gets the native token a shell lacks). Boot
     # completed is HarmonyOS init's own: it sets bootevent.boot.completed once every service's "bootevents" have
     # reported; asteroids-desktop.cfg only starts svc/bootevents.sh, which logs them (etc/bootevents.txt, below).
+    # Its post-init job makes the memory manager's groups (perf_critical, perf_sensitive, stratovirt, Camera) with the
+    # donor's own values: memmgrservice.cfg makes them before it mounts /dev/memcg, so the mount hid them (gaps.md D5).
     install -m 644 $COMMON/init/asteroids-desktop.cfg $R/init/asteroids-desktop.cfg
     # Development aid, must not ship in a user image: asteroids_hsh runs /data/local/tmp/asteroids-hsh.sh as shell with
     # a native access token (APL system_core, ohos.permission.DUMP), which M1's root shell lacks: power-shell and

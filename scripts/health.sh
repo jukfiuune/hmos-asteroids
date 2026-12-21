@@ -264,6 +264,31 @@ case "$l" in
     char) echo "ok  /dev/null: character device" ;;
     *) echo "!   /dev/null: not a character device: $l (gaps F10)" ;;
 esac
+# Memory management (gaps D1-D5): memmgr unpatched (the instruction D1 nopped is back), its reclaim strategy running
+# (per-app groups with a score under a user group), its own groups, zram swap, zswapd and MGLRU (D4's reclaim needs
+# both), and whether zswapd really reclaimed: once it reported pressure, pswpout and zswapd_reclaimed must have moved.
+python3 scripts/m0net.py sh '
+NS="nsenter -t 1 -m --"
+w=$(dd if=/hmos-root/system/lib64/libmemmgrservice.z.so bs=4 skip=358547 count=1 2>/dev/null | od -An -tx4 | tr -d " ")
+case $w in 36003620) echo "ok  memmgr: ReclaimStrategyManager::Init check intact (D1 patch gone)";;
+    d503201f) echo "!   memmgr: D1 patch still in libmemmgrservice (Init failure ignored)";; *) echo "!   memmgr: unexpected word $w at the D1 site";; esac
+p=$(pidof memmgrservice)
+n=$($NS sh -c "ls -d /dev/memcg/[0-9]*/*/ 2>/dev/null | wc -l"); s=$($NS sh -c "cat /dev/memcg/[0-9]*/*/memory.app_score 2>/dev/null" | sort -n | uniq | tr "\n" " ")
+[ -n "$p" ] && [ "$n" -gt 0 ] && echo "ok  memmgr reclaim strategy: $n app groups (scores $s)" || echo "!   memmgr reclaim strategy: pid ${p:-none}, $n app groups (D1)"
+c=$($NS cat /dev/memcg/perf_critical/cgroup.procs 2>/dev/null | grep -cx "$p")
+[ "$c" = 1 ] && echo "ok  memcg groups: perf_critical holds memmgrservice, perf_sensitive $($NS cat /dev/memcg/perf_sensitive/cgroup.procs 2>/dev/null | wc -l) procs (D5)" ||
+    echo "!   memcg groups: memmgrservice not in perf_critical ($($NS ls -d /dev/memcg/perf_critical 2>&1)) (D5)"
+if grep -q zram0 /proc/swaps; then
+    set -- $(cat /sys/block/zram0/mm_stat)
+    echo "ok  zram: $(awk "/zram0/{print int(\$3/1024)}" /proc/swaps) MB swap, $(grep -o "\[[^]]*\]" /sys/block/zram0/comp_algorithm), $(($1/1048576)) MB stored in $(($3/1048576)) MB, groups $(cat /sys/block/zram0/group)"
+else echo "!   zram: no swap ($([ -e /data/asteroids/no-zram ] && echo "off by /data/asteroids/no-zram" || echo "see prep: zram line")) (D2)"; fi
+v() { awk -v k=$1 "\$1==k{print \$2}" /proc/vmstat; }
+z=$(pidof zswapd0); g=$(cat /sys/kernel/mm/lru_gen/enabled)
+pr=$(( $(v zswapd_medium_press) + $(v zswapd_critical_press) )); out=$(v pswpout); rec=$(v zswapd_reclaimed)
+if [ -z "$z" ] || [ $((g & 1)) = 0 ]; then echo "!   zswapd: pid ${z:-none}, lru_gen $g (D4 needs both)"
+elif [ $pr -gt 0 ] && { [ "$out" = 0 ] || [ "$rec" = 0 ]; }; then echo "!   zswapd: $pr pressure reports but pswpout $out, zswapd_reclaimed $rec: it does not reclaim (D4)"
+else echo "ok  zswapd: wakeups $(v zswapd_running), pressure reports $pr, zswapd_reclaimed $rec, pswpout $out, MGLRU on (D4)"; fi
+' 30
 # Huawei customisation (gaps A9, A11): cust init took devmodel/vendorcountry from the command line (device.conf
 # CUST_*), the region layer is in the layer list, our name/model and corner radius kept over the HBN-AL10 and region
 # parameter files, a default theme activated for user 100, and none of the region's nine apps installed from the
