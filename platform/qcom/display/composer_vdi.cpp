@@ -1240,7 +1240,19 @@ int SubmitStack(std::vector<StackEntry> stack, int32_t &presentFence)
         Metric("STACK_APPLIED_ERROR layers=%zu", ids.size());
         return FAIL;
     }
-    directRelease.Adopt(ids[0], release.Take());
+    // OVERLAY_DEADLOCK_FIX (2026-12-21): the layers' release fence is this commit's retire (present) fence, which
+    // signals when this frame is on screen, i.e. when the previous frame's buffers stop being scanned out. The CRTC
+    // output fence signals only when the *next* commit completes; handed back as a release fence it closed a cycle
+    // on DEVICE→CLIENT flips: render_service's GPU work for the next (client) frame waited on it, and that frame's
+    // commit waited on that work (kgsl "syncpoint deadlock" on sde_fence crtc146:N while the commit N waited on its
+    // plane input fence; notes kgsl-fault-mechanism.md).
+    int releaseFd = present.fd >= 0 ? fcntl(present.fd, F_DUPFD_CLOEXEC, 0) : -1;
+    if (releaseFd < 0) {
+        directAppliedError = true; directReleaseUnavailable = true; directRelease.Reset(); stackReleaseLayers.clear();
+        Metric("STACK_APPLIED_ERROR no retire fence layers=%zu", ids.size());
+        return FAIL;
+    }
+    directRelease.Adopt(ids[0], releaseFd);
     stackReleaseLayers.assign(ids.begin() + 1, ids.end());
     presentFence = present.Take();
     ++pairFrames;
