@@ -223,6 +223,14 @@ if [ -n "$g" ]; then
     hw=$(nsenter -t $g -m -u -i -n -p -- /system/bin/getprop ro.hardware 2>/dev/null)
     if [ -z "$na" ]; then ok "anco props: all ASCII (ro.hardware $hw)"; else bad "anco props with non-ASCII bytes: $na(gaps Q13)"; fi
 fi
+# Container sound (gaps L23): anco_audio, started by the job in anco_audio.cfg when the container starts, serves the guest
+# audio HAL sockets in this folder; without it the HAL logs "Check module name:anco_audio failed, ret:-522".
+if [ -n "$g" ]; then
+    U=/hmos-root/data/virt_service/virt_comm/rgm_hmos/uds/anco_audio
+    p=$(pgrep -f "^/system/bin/anco_audio" | head -1); s=$(ls $U 2>/dev/null | grep -c "\.sock$")
+    if [ -n "$p" ] && [ "$s" -gt 0 ]; then ok "anco audio: anco_audio running (pid $p), $s sockets in uds/anco_audio"
+    else bad "anco audio: anco_audio ${p:+running}${p:-not running}, ${s:-0} sockets in uds/anco_audio (gaps L23)"; fi
+fi
 pgrep -f powerlog-phone >/dev/null && echo "    (powerlog is running)"
 ' 40
 scripts/cellular-check.sh

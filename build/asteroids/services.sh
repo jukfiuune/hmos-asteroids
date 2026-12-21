@@ -37,6 +37,10 @@ build() {
     # (the SA runs in foundation), the ark AOT cache and profile (appspawn checked for them on every app start), eth,
     # vpn, the musl namespace config, companiondeviceauth. aps_manager (65958) stays out: it changes per-app resolution
     # and frame rate (a display path tuned for Kirin), unlike these it is not passive. scripts/health.sh checks each.
+    # anco_audio.cfg (gaps.md L23), in the container line: the container's sound. Its job, on
+    # hmos_fusion_mgr.ctl.state=true (the container started), makes rgm_hmos/uds/anco_audio and starts /system/bin/anco_audio,
+    # which serves the guest audio HAL's sockets (audio_media.sock, ...) with one host AudioRenderer/AudioCapturer per stream.
+    # Without the folder the guest's libuds_channel fails realpath (-522) and every Android app is silent.
     ms $DONOR/etc/init $R/init $(cat $DONORDIR/desktop-services.txt)
     # Its cpuset lists, mapped to this SoC (device/asteroids/sched/cpuset-groups.tsv: render_service's frame threads
     # on gold + prime; the rest as the donor has them). cgroups.sh replays this file at boot.

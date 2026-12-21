@@ -64,7 +64,8 @@ below). Ranked; the first rows come first.
 | - | teecd, tlogcat, cadaemon (8001) | Huawei's iTrustee TEE | | out: Qualcomm TEE here |
 | - | trusted_ring_service (65936), dcm_service (65866) (taken out of ondemand-services.txt 2026-12-21) | Huawei-account trust ring, Huawei device certificates | blocked 65 s in the TEE client on every start; samgr's timer fired and hiview dumped sysrq (gaps.md H8) | out: needs Huawei's TEE |
 | - | thp_extra, hwnffserver, kingkongd, boot_detector, upgrade_thermal, updater_normal, sys_installer, sys_installer_ext, wifi_hal_service, nfc_tag_service (1148) | Kirin touch, Huawei diagnostics, boot-fail detection, OTA, Huawei's Wi-Fi HAL, NFC | | out: Kirin hardware or not used (our Wi-Fi HDI; no NFC HDI) |
-| - | hiperf, hiprofilerd, hiprofiler_plugins, hiprofiler_daemon (1205), ubsan, hdcd, xlogcat, anco_audio | profilers, sanitizer folders, HDC, log captures, the container's audio | | developer tools, or disabled in the donor too |
+| - | hiperf, hiprofilerd, hiprofiler_plugins, hiprofiler_daemon (1205), ubsan, hdcd, xlogcat | profilers, sanitizer folders, HDC, log captures | | developer tools |
+| - | anco_audio | the container's sound: serves the guest audio HAL's sockets under `rgm_hmos/uds/anco_audio`, one host AudioRenderer/AudioCapturer per stream | silent Android apps until 2026-12-21 (gaps.md L23); "disabled" in its cfg, but its job starts it when the container starts | in: desktop-services.txt container line |
 | - | audio_server, softbus_server_musl, fusion_connectivity_manager_ext | | run from our own `asteroids-desktop.cfg` | in (ours) |
 
 Outside `system/etc/init`: sys_prod's penglai_service and chip_prod's CameraDaemon and updater_firmware are not
