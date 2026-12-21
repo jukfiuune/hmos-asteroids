@@ -266,6 +266,14 @@ case "$l" in
             else echo "!   mounts: $n, arkwebcore ${l#* }: doubling on foundation restarts, reboot to clear (gaps F9)"; fi ;;
     *) echo "!   mounts: table unreadable within 15 s (gaps F9): reboot to clear" ;;
 esac
+# The bundle tree private where the spawners bind from it (gaps F9; asteroids-common.cfg's init job, after mksandbox):
+# shared, each ArkWeb bundle bind joins /data's peer group and the next one copies itself onto every earlier copy.
+l=$(python3 scripts/m0net.py sh 'grep " /data/app/el1/bundle/public " /proc/1/mountinfo | head -1' 10)
+case "$l" in
+    "") echo "!   mounts: /data/app/el1/bundle/public not a mount of its own: arkwebcore binds double on foundation restarts (gaps F9)" ;;
+    *shared:*) echo "!   mounts: /data/app/el1/bundle/public still shared: arkwebcore binds double on foundation restarts (gaps F9)" ;;
+    *) echo "ok  mounts: /data/app/el1/bundle/public private (arkwebcore binds stay single, gaps F9)" ;;
+esac
 # /dev/null (gaps F10): once found as a regular file (an unknown unlink, then a redirect recreated it).
 l=$(python3 scripts/m0net.py sh '[ -c /dev/null ] && echo char || ls -la /dev/null' 10)
 case "$l" in
