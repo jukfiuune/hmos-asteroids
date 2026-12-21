@@ -69,11 +69,13 @@ kernel() {
     local p=$REPO/device/asteroids/vibrator/hapticdrv-chip-init.patch
     git -C src/kernel apply --check -R $p 2>/dev/null || git -C src/kernel apply $p
     # OpenHarmony's memcg extensions and zswapd (0001), then ours on top (0002 MGLRU reclaim, 0003 the donor's name for
-    # the pressure file, 0004 its format): common/kernel/hyperhold. Each is applied unless already in.
-    local h
-    for h in $REPO/common/kernel/hyperhold/000[1-9]-*.patch; do
-        git -C src/kernel apply --check -R $h 2>/dev/null || git -C src/kernel apply $h
+    # the pressure file, 0004 its format): common/kernel/hyperhold. They stack (later ones touch earlier ones' files), so
+    # only the topmost one in the tree reverse-applies cleanly: those up to it are in, the ones after it are applied.
+    local h hs=($REPO/common/kernel/hyperhold/000[1-9]-*.patch) top=-1 i
+    for ((i = ${#hs[@]} - 1; i >= 0; i--)); do
+        git -C src/kernel apply --check -R ${hs[i]} 2>/dev/null && { top=$i; break; }
     done
+    for ((i = top + 1; i < ${#hs[@]}; i++)); do git -C src/kernel apply ${hs[i]}; done
     # access_token_id answers foreign ioctls (isatty's TCGETS) with -ENOTTY instead of a log line each (gaps P12).
     p=$REPO/common/kernel/accesstokenid-quiet-foreign-ioctl.patch
     git -C src/kernel apply --check -R $p 2>/dev/null || git -C src/kernel apply $p
