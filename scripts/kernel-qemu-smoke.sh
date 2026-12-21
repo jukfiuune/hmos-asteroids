@@ -23,5 +23,5 @@ install -m 755 common/kernel/qemu-smoke-init.sh $T/root/init
 gzip -dc "$IMG" > $T/Image
 timeout 600 qemu-system-aarch64 -M virt,gic-version=3 -cpu max -smp 4 -m 2048 -nographic -no-reboot -kernel $T/Image \
     -initrd $T/initrd.gz -append "console=ttyAMA0 panic=-1 cgroup.memory=nokmem,nosocket cgroup_disable=pressure" |
-    tee $T/log | grep -E '^(PASS|FAIL|==|vmstat|force_shrink|zswapd|presure_show)'
+    tee $T/log | grep -E '^(PASS|FAIL|==|vmstat|force_shrink|zswapd|presure_show|stty|access_token_id)'
 ! grep -q '^FAIL' $T/log && grep -q '^== DONE' $T/log

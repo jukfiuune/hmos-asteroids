@@ -1,0 +1,20 @@
+--- a/drivers/accesstokenid/access_tokenid.c
++++ b/drivers/accesstokenid/access_tokenid.c
+@@ -337,11 +337,12 @@
+ 		return -EINVAL;
+ 	}
+ 
+-	if (_IOC_TYPE(cmd) != ACCESS_TOKEN_ID_IOCTL_BASE) {
+-		pr_err("%s: access tokenid magic fail, TYPE=%d\n",
+-		       __func__, _IOC_TYPE(cmd));
+-		return -EINVAL;
+-	}
++	/*
++	 * Not one of this driver's ioctls (isatty()/tcgetattr() send TCGETS, type 'T'): answer as any
++	 * non-tty file does, without a log line per call (OpenHarmony's driver logs each and returns -EINVAL).
++	 */
++	if (_IOC_TYPE(cmd) != ACCESS_TOKEN_ID_IOCTL_BASE)
++		return -ENOTTY;
+ 
+ 	if (func_cmd >= ACCESS_TOKENID_MAX_NR) {
+ 		pr_err("%s: access tokenid cmd error, cmd:%d\n",

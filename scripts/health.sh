@@ -307,6 +307,7 @@ n=$($NS sh -c "ls -d /dev/pids/native/*/ 2>/dev/null | wc -l"); a=$($NS sh -c "l
 [ "$e" = 1 ] && [ "$n" -gt 0 ] && echo "ok  pids cgroup: $n native service groups, $a app groups (P10)" ||
     echo "!   pids cgroup: enabled=${e:-absent}, $n native groups, $a app groups (P10)"
 [ -r /proc/transaction_proc ] && echo "ok  /proc/transaction_proc: $(wc -l < /proc/transaction_proc) lines (P11)" || echo "!   /proc/transaction_proc missing (P11)"
+m=$(dmesg | grep -c "magic fail"); [ "$m" = 0 ] && echo "ok  access_token_id: no \"magic fail\" lines (P12)" || echo "!   access_token_id: $m \"magic fail\" lines in dmesg (P12)"
 ' 30
 # Huawei customisation (gaps A9, A11): cust init took devmodel/vendorcountry from the command line (device.conf
 # CUST_*), the region layer is in the layer list, our name/model and corner radius kept over the HBN-AL10 and region

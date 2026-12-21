@@ -28,6 +28,12 @@ mkdir -p /dev/pids/native/smoke; t sh -c 'echo $$ > /dev/pids/native/smoke/cgrou
 t sh -c 'echo $$ > /dev/pids/cgroup.procs'
 # P11: binder's /proc/transaction_proc
 t test -r /proc/transaction_proc
+# P12: a tty ioctl on access_token_id is refused (ENOTTY) without a "magic fail" line
+[ -c /dev/access_token_id ] || mknod /dev/access_token_id c $(tr : ' ' < /sys/class/misc/access_token_id/dev) 2>/dev/null
+echo "access_token_id: $(cat /sys/class/misc/access_token_id/dev 2>&1) $(dmesg | grep -m1 access_tokenid)"
+t test -c /dev/access_token_id
+stty -F /dev/access_token_id > /tmp/stty.log 2>&1; echo "stty on access_token_id: $(cat /tmp/stty.log)"
+t sh -c '! dmesg | grep -q "magic fail"'
 echo "zswapd: $(ps | grep -c '\[zswapd')  lru_gen: $(cat /sys/kernel/mm/lru_gen/enabled)"
 # zram as prep.d/44-zram.sh sets it up
 t insmod /mod/zsmalloc.ko; t insmod /mod/zram.ko
