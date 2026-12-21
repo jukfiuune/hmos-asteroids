@@ -26,6 +26,8 @@ t sh -c 'awk "\$1==\"pids\"{e=\$4} END{exit e!=1}" /proc/cgroups'
 mkdir -p /dev/pids; t mount -t cgroup -o pids none /dev/pids
 mkdir -p /dev/pids/native/smoke; t sh -c 'echo $$ > /dev/pids/native/smoke/cgroup.procs'
 t sh -c 'echo $$ > /dev/pids/cgroup.procs'
+# P11: binder's /proc/transaction_proc
+t test -r /proc/transaction_proc
 echo "zswapd: $(ps | grep -c '\[zswapd')  lru_gen: $(cat /sys/kernel/mm/lru_gen/enabled)"
 # zram as prep.d/44-zram.sh sets it up
 t insmod /mod/zsmalloc.ko; t insmod /mod/zram.ko

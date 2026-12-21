@@ -271,4 +271,4 @@ module_exit(kstate_exit);
 MODULE_DESCRIPTION("HarmonyOS kstate netlink channel for the app freezer");
 MODULE_LICENSE("GPL");
 /* prep.d/15-kstate.sh loads the partition's build when this differs from the loaded one's: change it with the code. */
-MODULE_VERSION("2026.12.17.2");
+MODULE_VERSION("2026.12.21.1"); /* rebuilt for BINDER_TRANSACTION_PROC_BRIEF: struct binder_transaction layout (gaps P11) */
