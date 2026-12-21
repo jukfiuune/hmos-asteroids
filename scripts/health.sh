@@ -100,6 +100,21 @@ d=$(dmesg | grep -c "possible gpu syncpoint deadlock"); t=$(dmesg | grep -c "sde
 if ! grep -q "no retire fence" $C 2>/dev/null; then bad "display release fence: the composer is not the retire-fence build (gaps L19)"
 elif [ "$d" != 0 ] || [ "$t" != 0 ]; then bad "display fences: $d kgsl syncpoint deadlock and $t plane input-fence timeout lines in the kernel log (gaps L19)"
 else ok "display fences: no syncpoint deadlock or plane input-fence timeout (gaps L19)"; fi
+# Overlay composition (gaps L6): container-app layers go on display planes instead of render_service GPU redraw,
+# whose image cache never lets them go. On by default; /data/asteroids/ubwc/ov-off is the kill switch, ov-pair holds
+# test values. With the overlay on, the Turnip orphan release (the L6 workaround, the L18 faults) stays off unless
+# /data/asteroids/ubwc/l6-release exists; the memory render_service imports then shows whether the leak is back.
+U=/data/asteroids/ubwc; V=/hmos-root/vendor/lib64/passthrough/vulkan.hvgr_v200.so
+p=$(cat $U/ov-pair 2>/dev/null)
+if ! grep -q "ov-nomixed" $C 2>/dev/null; then bad "overlay composition: the composer is not the overlay build (gaps L6)"
+elif [ -e $U/ov-off ]; then bad "overlay composition OFF by the kill switch $U/ov-off (container apps leak through GPU redraw; gaps L6)"
+elif [ -n "$p" ] && [ "$p" != 2 ]; then bad "overlay composition: test value $p in $U/ov-pair (remove the file; gaps L6)"
+else ok "overlay composition on (kill switch $U/ov-off; gaps L6)"; fi
+RS=$(pidof render_service); m=$(awk "\$6==\"ion\"{s+=\$3} END{printf \"%d\", s/1048576}" /sys/kernel/debug/kgsl/proc/$RS/mem 2>/dev/null)
+if ! grep -q "l6-release" $V 2>/dev/null; then ok "L6 orphan release: always on (Turnip without the switch; gaps L6, L18)"
+elif [ -e $U/l6-release ]; then bad "L6 orphan release ON by $U/l6-release (kgsl faults of L18 expected; gaps L6)"
+elif [ "${m:-0}" -gt 1024 ]; then bad "L6 orphan release off but render_service holds ${m} MB of imports (leak back? gaps L6)"
+else ok "L6 orphan release off, render_service imports ${m:-?} MB (gaps L6)"; fi
 # Boot completed: HarmonyOS init sets it once the boot events of every installed service (etc/bootevents.txt) reported.
 BL=/asteroids/etc/bootevents.txt
 bp() { chroot /hmos-root /system/bin/param get "$1" 2>/dev/null | tr -d " \n"; }
