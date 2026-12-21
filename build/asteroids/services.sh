@@ -80,7 +80,9 @@ for svc in cfg["services"]:
         svc.update({"disabled": 1, "start-mode": "condition"})
 json.dump(cfg, open(sensors, "w"), indent=4)
 # msdp looks for the motion HDI once, when it starts, and refuses every motion for the boot without it (gaps L20):
-# it starts when native_motion_hdi_publisher reports (asteroids-desktop.cfg), not in its own boot job.
+# it starts when native_motion_hdi_publisher reports, registered or failed (asteroids-desktop.cfg), not in its own boot
+# job; if the publisher never reports (hung, crashed before it could), SceneBoard's finish (~25 s) starts it anyway,
+# without motions (health.sh says so). msdp has no boot events: starting it late cannot hold up boot completion.
 msdp = sys.argv[1] + "/msdp_musl.cfg"
 cfg = json.load(open(msdp))
 for job in cfg["jobs"]:
