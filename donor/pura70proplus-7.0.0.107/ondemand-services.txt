@@ -49,6 +49,7 @@ daudio.cfg
 dcall.cfg
 dcamera.cfg
 dcas_service.cfg
+dcm_service.cfg
 devattest_service.cfg
 device_activate_service.cfg
 deviceauth_service.cfg

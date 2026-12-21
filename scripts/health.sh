@@ -24,7 +24,7 @@
 #   - Huawei customisation: devmodel/vendorcountry taken, region layer listed, our model and corner radius kept, a
 #     default theme activated, none of the region's nine apps installed from its packages (gaps A9, A11)
 #   - the build flavor of asteroids.img (dev or user) and M1's
-#   - trusted_ring_service and dcm_service out on purpose: no start timeout for them, no sysrq capture (gaps H8)
+#   - trusted_ring_service out on purpose, dcm_service's expected timeout, huks_service never waiting it out (gaps H8)
 # Each line starts with ok or a "!" for something to look at.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -317,18 +317,25 @@ n=$($NS sh -c "ls -d /dev/pids/native/*/ 2>/dev/null | wc -l"); a=$($NS sh -c "l
 [ -r /proc/transaction_proc ] && echo "ok  /proc/transaction_proc: $(wc -l < /proc/transaction_proc) lines (P11)" || echo "!   /proc/transaction_proc missing (P11)"
 m=$(dmesg | grep -c "magic fail"); [ "$m" = 0 ] && echo "ok  access_token_id: no \"magic fail\" lines (P12)" || echo "!   access_token_id: $m \"magic fail\" lines in dmesg (P12)"
 ' 30
-# trusted_ring_service and dcm_service left out on purpose (gaps H8): their configs absent, no samgr start timeout for
-# SA 65936 or 65866 in hiview's event log since boot, no sysrq capture in this boot's kernel log.
+# gaps H8: trusted_ring_service left out on purpose (config absent, no start timeout for SA 65936); dcm_service kept,
+# its own TEE wait expected (start timeouts for SA 65866 counted); huks_service never waits out a service timeout; the
+# kernel log's sysrq lines are hiview's captures, two per dcm timeout at most.
 python3 scripts/m0net.py sh '
 R=/hmos-root; E=$R/data/log/eventlog
-c=$(ls $R/system/etc/init 2>/dev/null | grep -c -E "^(trusted_ring_service|dcm_service)\.cfg$")
-[ "$c" = 0 ] && echo "ok  trusted_ring_service, dcm_service out on purpose (H8)" || echo "!   trusted_ring_service/dcm_service configs installed: $c (H8)"
-b=$(( $(date +%s) - $(cut -d. -f1 /proc/uptime) )); t=0
+c=$(ls $R/system/etc/init 2>/dev/null | grep -c -E "^trusted_ring_service\.cfg$")
+[ "$c" = 0 ] && echo "ok  trusted_ring_service out on purpose (H8)" || echo "!   trusted_ring_service config installed (H8)"
+b=$(( $(date +%s) - $(cut -d. -f1 /proc/uptime) )); r=0; d=0; h=0
 for f in $E/APP_HICOLLIE-* $E/SERVICE_TIMEOUT*; do
-    [ -f "$f" ] && [ "$(stat -c %Y "$f")" -ge "$b" ] && grep -q -E "StartSaTimeout_(65936|65866)" "$f" && t=$((t+1))
+    [ -f "$f" ] && [ "$(stat -c %Y "$f")" -ge "$b" ] || continue
+    grep -q "StartSaTimeout_65936" "$f" && r=$((r+1))
+    grep -q "StartSaTimeout_65866" "$f" && d=$((d+1))
+    grep -q "PROCESS_NAME = huks_service" "$f" && h=$((h+1))
 done
-[ "$t" = 0 ] && echo "ok  no start timeout for SA 65936/65866 this boot (H8)" || echo "!   start timeouts for SA 65936/65866 this boot: $t (H8)"
-s=$(dmesg | grep -c "sysrq: Show"); [ "$s" = 0 ] && echo "ok  no sysrq capture in the kernel log (H8)" || echo "!   sysrq captures in the kernel log: $s (H8: hiview freeze capture; see the eventlog)"
+[ "$r" = 0 ] && echo "ok  no trusted_ring start timeout this boot (H8)" || echo "!   trusted_ring start timeouts this boot: $r (H8)"
+[ "$h" = 0 ] && echo "ok  huks_service: no service timeout this boot (H8)" || echo "!   huks_service service timeouts this boot: $h (H8: keystore waited; check dcm_service is installed)"
+s=$(dmesg | grep -c "sysrq: Show")
+[ "$s" -le $((2*d)) ] && echo "ok  dcm_service start timeouts: $d (expected, TEE wait), sysrq lines: $s (H8)" ||
+    echo "!   sysrq lines: $s, more than dcm_service timeouts explain ($d) (H8: see the eventlog)"
 ' 30
 # Huawei customisation (gaps A9, A11): cust init took devmodel/vendorcountry from the command line (device.conf
 # CUST_*), the region layer is in the layer list, our name/model and corner radius kept over the HBN-AL10 and region
