@@ -970,6 +970,8 @@ int SubmitDirect(uint32_t layerId, const Layer &layer, int32_t &presentFence)
 // /data/asteroids/ubwc/ov-pair exists (test switch while this is studied).
 uint64_t pairBlend = 2;  // blend_op for the top plane: 2 premultiplied (default); the switch file may hold another
 bool pairForceReject = false;  // switch file holds 9: an out-of-range zpos, so TEST_ONLY refuses (fallback test)
+bool pairFlip = false;  // switch file holds 8: every other two-layer frame stays CLIENT (DEVICE/CLIENT flip test)
+uint64_t pairFlipCount = 0;
 bool PairEnabled()
 {
     static uint64_t checked = 0; static bool enabled = false;
@@ -981,6 +983,7 @@ bool PairEnabled()
             bool read = fscanf(f, "%u", &v) == 1;
             pairBlend = read && (v == 1 || v == 2 || v == 3) ? v : 2;
             pairForceReject = read && v == 9;
+            pairFlip = read && v == 8;
             fclose(f);
         }
     }
@@ -1141,6 +1144,263 @@ int SubmitPair(const uint32_t ids[2], const Layer *pair[2], int32_t &presentFenc
     ++pairFrames;
     return OK;
 }
+// OVERLAY_MISR_TEST (graphics session, 2026-12-21): when /data/asteroids/ubwc/ov-misr-test appears, a thread shows
+// known test images on the panel for 2 s each, naming each phase in /data/asteroids/ubwc/ov-misr-phase, while
+// render_service's frames are dropped. The shell reads the layer mixer's MISR during each phase: the two-plane blend
+// is compared with CPU composites made with several rounding rules, and the VIG pipe with a DMA pipe. Test only.
+bool misrTest = false;
+struct DumbImage { uint32_t handle = 0, fb = 0, pitch = 0; uint64_t size = 0; uint8_t *map = nullptr; };
+bool DumbCreate(DumbImage &d, uint32_t format = DRM_FORMAT_ABGR8888)
+{
+    drm_mode_create_dumb c{}; c.width = mode.hdisplay; c.height = mode.vdisplay; c.bpp = 32;
+    if (ioctl(drm, DRM_IOCTL_MODE_CREATE_DUMB, &c)) return false;
+    d.handle = c.handle; d.pitch = c.pitch; d.size = c.size;
+    drm_mode_map_dumb m{}; m.handle = d.handle;
+    if (ioctl(drm, DRM_IOCTL_MODE_MAP_DUMB, &m)) return false;
+    void *v = mmap(nullptr, d.size, PROT_READ | PROT_WRITE, MAP_SHARED, drm, m.offset);
+    if (v == MAP_FAILED) return false;
+    d.map = static_cast<uint8_t *>(v);
+    uint32_t handles[4]{d.handle}, pitches[4]{d.pitch}, offsets[4]{};
+    return !drmModeAddFB2(drm, mode.hdisplay, mode.vdisplay, format, handles, pitches, offsets, &d.fb, 0);
+}
+void DumbFree(DumbImage &d)
+{
+    if (d.fb) drmModeRmFB(drm, d.fb);
+    if (d.map) munmap(d.map, d.size);
+    if (d.handle) { drm_mode_destroy_dumb x{d.handle}; ioctl(drm, DRM_IOCTL_MODE_DESTROY_DUMB, &x); }
+    d = {};
+}
+// Bottom: opaque, every byte value on every channel. Top: premultiplied, alpha stepping through 0..255 down the
+// screen, colours ≤ alpha.
+void PatternBottom(int x, int y, uint8_t *px) { px[0] = x & 255; px[1] = y & 255; px[2] = (x + y) & 255; px[3] = 255; }
+void PatternTop(int x, int y, uint8_t *px)
+{
+    unsigned a = (y / 4) & 255;
+    unsigned c[3] = {(x * 7u) & 255, (x * 13u + y) & 255, 255u - (x & 255)};
+    for (int i = 0; i < 3; ++i) px[i] = uint8_t((c[i] * a + 127) / 255);
+    px[3] = uint8_t(a);
+}
+unsigned Blend(int rule, unsigned p, unsigned a, unsigned b)
+{
+    unsigned v = 0;
+    switch (rule) {
+        case 0: v = p + (b * (255 - a) + 127) / 255; break;   // round to nearest (what a GPU's float blend gives)
+        case 1: v = p + (b * (255 - a)) / 255; break;          // truncate
+        case 2: v = p + ((b * (255 - a)) >> 8); break;         // >>8 without correction
+        case 3: v = p + ((b * (256 - a)) >> 8); break;         // >>8 with alpha+1
+        case 4: v = p + ((b * (255 - a) + 128) >> 8); break;   // >>8 rounded
+    }
+    return v > 255 ? 255 : v;
+}
+// 10-bit candidates (ABGR2101010): 8-bit values widened by bit replication (e=0) or a plain shift (e=1); `rule`
+// -1 = the bottom image alone, 0..7 = blends (see Blend10).
+unsigned Widen(unsigned v, int e) { return e ? v << 2 : (v << 2) | (v >> 6); }
+unsigned Blend10(int rule, int e, unsigned p8, unsigned a8, unsigned b8)
+{
+    unsigned P = Widen(p8, e), A = Widen(a8, e), B = Widen(b8, e), v = 0;
+    switch (rule) {
+        case 0: v = P + (B * (1023 - A) + 511) / 1023; break;
+        case 1: v = P + (B * (1023 - A)) / 1023; break;
+        case 2: v = P + ((B * (1023 - A)) >> 10); break;
+        case 3: v = P + ((B * (1024 - A)) >> 10); break;
+        case 4: v = P + (B * (255 - a8) + 127) / 255; break;
+        case 5: v = P + (B * (255 - a8)) / 255; break;
+        case 6: v = P + ((B * (255 - a8)) >> 8); break;
+        case 7: v = P + ((B * (256 - a8)) >> 8); break;
+    }
+    return v > 1023 ? 1023 : v;
+}
+void Fill10(DumbImage &d, int rule, int e)
+{
+    for (int y = 0; y < mode.vdisplay; ++y) {
+        uint32_t *row = reinterpret_cast<uint32_t *>(d.map + size_t(y) * d.pitch);
+        for (int x = 0; x < mode.hdisplay; ++x) {
+            uint8_t b[4], t[4]; PatternBottom(x, y, b); PatternTop(x, y, t);
+            unsigned c[3];
+            for (int i = 0; i < 3; ++i) c[i] = rule < 0 ? Widen(b[i], e) : Blend10(rule, e, t[i], t[3], b[i]);
+            row[x] = (3u << 30) | (c[2] << 20) | (c[1] << 10) | c[0];
+        }
+    }
+}
+void Fill(DumbImage &d, int what)
+{
+    for (int y = 0; y < mode.vdisplay; ++y) {
+        uint8_t *row = d.map + size_t(y) * d.pitch;
+        for (int x = 0; x < mode.hdisplay; ++x) {
+            uint8_t *px = row + x * 4;
+            if (what == -1) { PatternBottom(x, y, px); continue; }
+            if (what == -2) { PatternTop(x, y, px); continue; }
+            uint8_t b[4], t[4]; PatternBottom(x, y, b); PatternTop(x, y, t);
+            for (int i = 0; i < 3; ++i) px[i] = uint8_t(Blend(what, t[i], t[3], b[i]));
+            px[3] = 255;
+        }
+    }
+}
+bool TestFrame(uint32_t fbBottom, uint32_t onPlane, uint32_t fbTop)
+{
+    auto *r = drmModeAtomicAlloc();
+    if (!r) return false;
+    bool valid = true;
+#define PROP(object, type, name, value) valid &= Property(r, object, type, name, value) >= 0
+    PROP(connector, DRM_MODE_OBJECT_CONNECTOR, "CRTC_ID", crtc);
+    PROP(crtc, DRM_MODE_OBJECT_CRTC, "MODE_ID", modeBlob);
+    PROP(crtc, DRM_MODE_OBJECT_CRTC, "ACTIVE", 1);
+    for (uint32_t target : {plane, secondPlane}) {
+        uint32_t fb = target == onPlane ? fbBottom : (target == secondPlane && fbTop ? fbTop : 0);
+        PROP(target, DRM_MODE_OBJECT_PLANE, "FB_ID", fb);
+        PROP(target, DRM_MODE_OBJECT_PLANE, "CRTC_ID", fb ? crtc : 0);
+        if (!fb) continue;
+        PROP(target, DRM_MODE_OBJECT_PLANE, "SRC_X", 0);
+        PROP(target, DRM_MODE_OBJECT_PLANE, "SRC_Y", 0);
+        PROP(target, DRM_MODE_OBJECT_PLANE, "SRC_W", uint64_t(mode.hdisplay) << 16);
+        PROP(target, DRM_MODE_OBJECT_PLANE, "SRC_H", uint64_t(mode.vdisplay) << 16);
+        PROP(target, DRM_MODE_OBJECT_PLANE, "CRTC_X", 0);
+        PROP(target, DRM_MODE_OBJECT_PLANE, "CRTC_Y", 0);
+        PROP(target, DRM_MODE_OBJECT_PLANE, "CRTC_W", mode.hdisplay);
+        PROP(target, DRM_MODE_OBJECT_PLANE, "CRTC_H", mode.vdisplay);
+        PROP(target, DRM_MODE_OBJECT_PLANE, "color_fill", 0);
+        bool top = fbTop && target == secondPlane;
+        PROP(target, DRM_MODE_OBJECT_PLANE, "zpos", top ? 1 : 0);
+        PROP(target, DRM_MODE_OBJECT_PLANE, "blend_op", top ? 2 : 1);
+        PROP(target, DRM_MODE_OBJECT_PLANE, "alpha", 255);
+    }
+#undef PROP
+    int rc = valid ? drmModeAtomicCommit(drm, r, DRM_MODE_ATOMIC_ALLOW_MODESET, nullptr) : -1;
+    drmModeAtomicFree(r);
+    return !rc;
+}
+void Phase(const char *name)
+{
+    if (FILE *f = fopen("/data/asteroids/ubwc/ov-misr-phase", "we")) { fprintf(f, "%s\n", name); fclose(f); }
+}
+// Solid probes: for each line "a c b" in /data/asteroids/ubwc/ov-misr-probes (alpha, unpremultiplied colour, bottom,
+// all 8-bit grey), the pair (bottom b opaque, top premultiplied round(c*a/255) with alpha a) is shown, then solid
+// 10-bit greys around the ideal result; the matching MISR gives the mixer's output value.
+void FillSolid8(DumbImage &d, unsigned v, unsigned a)
+{
+    uint32_t px = (a << 24) | (v << 16) | (v << 8) | v;
+    for (int y = 0; y < mode.vdisplay; ++y) {
+        uint32_t *row = reinterpret_cast<uint32_t *>(d.map + size_t(y) * d.pitch);
+        for (int x = 0; x < mode.hdisplay; ++x) row[x] = px;
+    }
+}
+void FillSolid10(DumbImage &d, unsigned v)
+{
+    uint32_t px = (3u << 30) | (v << 20) | (v << 10) | v;
+    for (int y = 0; y < mode.vdisplay; ++y) {
+        uint32_t *row = reinterpret_cast<uint32_t *>(d.map + size_t(y) * d.pitch);
+        for (int x = 0; x < mode.hdisplay; ++x) row[x] = px;
+    }
+}
+void RunProbes()
+{
+    FILE *f = fopen("/data/asteroids/ubwc/ov-misr-probes", "re");
+    if (!f) return;
+    DumbImage b8, t8, c10[2];
+    bool ok;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        ok = DumbCreate(b8) && DumbCreate(t8) && DumbCreate(c10[0], DRM_FORMAT_ABGR2101010) &&
+            DumbCreate(c10[1], DRM_FORMAT_ABGR2101010);
+    }
+    unsigned a, c, b; int n = 0, k = 0; char name[96];
+    while (ok && fscanf(f, "%u %u %u", &a, &c, &b) == 3) {
+        unsigned p = (c * a + 127) / 255;
+        FillSolid8(b8, b, 255); FillSolid8(t8, p, a);
+        { std::lock_guard<std::mutex> lock(mutex); TestFrame(b8.fb, plane, t8.fb); }
+        snprintf(name, sizeof(name), "probe %d a=%u p=%u b=%u pair", n, a, p, b); Phase(name); usleep(400000);
+        double ideal = (p + b * (255.0 - a) / 255.0) * 1023.0 / 255.0;
+        int lo = int(ideal) - 6, hi = int(ideal) + 7;
+        for (int v = lo < 0 ? 0 : lo; v <= (hi > 1023 ? 1023 : hi); ++v, ++k) {
+            DumbImage &d = c10[k & 1];
+            FillSolid10(d, unsigned(v));
+            { std::lock_guard<std::mutex> lock(mutex); TestFrame(d.fb, secondPlane, 0); }
+            snprintf(name, sizeof(name), "probe %d a=%u p=%u b=%u v=%d ideal=%.2f", n, a, p, b, v, ideal);
+            Phase(name); usleep(250000);
+        }
+        ++n;
+    }
+    fclose(f);
+    std::lock_guard<std::mutex> lock(mutex);
+    DumbFree(b8); DumbFree(t8); DumbFree(c10[0]); DumbFree(c10[1]);
+}
+void *MisrTestThread(void *)
+{
+    if (!access("/data/asteroids/ubwc/ov-misr-probes", R_OK)) {
+        RunProbes();
+        Phase("end probes");
+        { std::lock_guard<std::mutex> lock(mutex); misrTest = false; requireClientFrame = true; }
+        return nullptr;
+    }
+    DumbImage bottom, top, cand[5];
+    bool ok;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        ok = DumbCreate(bottom) && DumbCreate(top);
+        for (auto &c : cand) ok = ok && DumbCreate(c);
+        if (ok) { Fill(bottom, -1); Fill(top, -2); for (int i = 0; i < 5; ++i) Fill(cand[i], i); }
+    }
+    char name[64];
+    struct { const char *n; int kind; } phases[] = {
+        {"vig_bottom", 0}, {"dma_bottom", 1}, {"pair", 2}, {"cpu_round", 10}, {"cpu_trunc", 11}, {"cpu_shift", 12},
+        {"cpu_shift_a1", 13}, {"cpu_shift_round", 14}, {"pair_again", 2}};
+    for (auto &ph : phases) {
+        if (!ok) break;
+        bool done;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (ph.kind == 0) done = TestFrame(bottom.fb, plane, 0);
+            else if (ph.kind == 1) done = TestFrame(bottom.fb, secondPlane, 0);
+            else if (ph.kind == 2) done = TestFrame(bottom.fb, plane, top.fb);
+            else done = TestFrame(cand[ph.kind - 10].fb, secondPlane, 0);
+        }
+        snprintf(name, sizeof(name), "%s %s", ph.n, done ? "shown" : "refused");
+        Phase(name);
+        usleep(2000000);
+    }
+    // 10-bit: widening of an opaque 8-bit image (compare with vig_bottom), then 10-bit blend rules (compare with pair).
+    DumbImage ten[2];
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        ok = ok && DumbCreate(ten[0], DRM_FORMAT_ABGR2101010) && DumbCreate(ten[1], DRM_FORMAT_ABGR2101010);
+    }
+    static const char *rules[] = {"r1023", "t1023", "s1024", "s1024a1", "r255a8", "t255a8", "s256a8", "s256a8a1"};
+    int k = 0;
+    for (int e = 0; e < 2 && ok; ++e)
+        for (int rule = -1; rule < 8 && ok; ++rule, ++k) {
+            DumbImage &d = ten[k & 1];
+            Fill10(d, rule, e);
+            bool done;
+            { std::lock_guard<std::mutex> lock(mutex); done = TestFrame(d.fb, secondPlane, 0); }
+            snprintf(name, sizeof(name), "x10_%s_%s %s", e ? "shift" : "rep", rule < 0 ? "bottom" : rules[rule],
+                done ? "shown" : "refused");
+            Phase(name);
+            usleep(2000000);
+        }
+    { std::lock_guard<std::mutex> lock(mutex); DumbFree(ten[0]); DumbFree(ten[1]); }
+    Phase(ok ? "end" : "end setup_failed");
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        misrTest = false; requireClientFrame = true;
+    }
+    usleep(1000000);
+    std::lock_guard<std::mutex> lock(mutex);
+    DumbFree(bottom); DumbFree(top); for (auto &c : cand) DumbFree(c);
+    return nullptr;
+}
+void MisrTestCheck()
+{
+    static uint64_t checked = 0; static bool started = false;
+    uint64_t now = MonotonicNs();
+    if (started || now - checked < 1000000000ULL) return;
+    checked = now;
+    struct stat st;
+    if (stat("/data/asteroids/ubwc/ov-misr-test", &st)) return;
+    started = true; misrTest = true;
+    pthread_t t;
+    if (pthread_create(&t, nullptr, MisrTestThread, nullptr)) { misrTest = false; return; }
+    pthread_detach(t);
+}
 void LogPair(const char *what, const char *why)
 {
     struct stat st;
@@ -1163,6 +1423,7 @@ void PrepareSingleLayer(bool &needFlushFb)
         requestedPowerOn && layers.size() == 2 && PairEnabled()) {
         const Layer *pair[2]; uint32_t ids[2]; const char *why = nullptr;
         if (!PairCandidate(pair, ids, &why)) { ++pairRejects; LogPair("reject", why); return; }
+        if (pairFlip && (pairFlipCount++ & 1)) return;
         if (TestPair(pair)) { ++pairRejects; LogPair("test_only refused", nullptr); return; }
         preparedPair[0] = ids[0]; preparedPair[1] = ids[1]; needFlushFb = false;
         return;
@@ -1729,7 +1990,11 @@ extern "C" int32_t SetDisplayClientCrop(uint32_t id, const IRect &rect)
 extern "C" int32_t SetDisplayClientDamage(uint32_t id, std::vector<IRect> &rects)
 { DEVICE_LOCK(id); clientDamage = rects; return OK; }
 extern "C" int32_t Commit(uint32_t id, int32_t &fence)
-{ DEVICE_LOCK(id); int result = CommitFrame(fence); if (!result) { MaybeWritebackCheck(); MaybeMisrCheck(); } return result; }
+{
+    DEVICE_LOCK(id);
+    if (misrTest) { fence = -1; return OK; }  // OVERLAY_MISR_TEST: the test images stay on the panel
+    int result = CommitFrame(fence); if (!result) { MaybeWritebackCheck(); MaybeMisrCheck(); } return result;
+}
 // Explicit test-only entry point for the independent recovery contract test.
 extern "C" int32_t Ace5TestClientBuffer(uint32_t id)
 { DEVICE_LOCK(id); return Submit(true); }
@@ -1773,7 +2038,11 @@ void LogLayerSet()
     if (f) { fprintf(f, "t=%llu n=%zu\n%s", (unsigned long long)now, layers.size(), sig.c_str()); fclose(f); }
 }
 extern "C" int32_t PrepareDisplayLayers(uint32_t id, bool &needFlushFb)
-{ DEVICE_LOCK(id); LogLayerSet(); PrepareSingleLayer(needFlushFb); return OK; }
+{
+    DEVICE_LOCK(id); LogLayerSet(); MisrTestCheck();
+    if (misrTest) { preparedDirectLayer = 0; preparedPair[0] = preparedPair[1] = 0; needFlushFb = true; return OK; }
+    PrepareSingleLayer(needFlushFb); return OK;
+}
 extern "C" int32_t GetDisplayCompChange(uint32_t id, std::vector<uint32_t> &ids, std::vector<int32_t> &types)
 {
     DEVICE_LOCK(id); ids.clear(); types.clear();
