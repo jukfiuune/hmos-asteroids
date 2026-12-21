@@ -106,3 +106,20 @@ Run scripts/anco-video-check.sh during uninterrupted playback. It counts success
 not panel presentations. Check for persistent unsupported-* files in /data/asteroids/anco-video
 and inspect guest log timestamps before attributing errors to a sample. Other guest YUV layouts,
 protected content and HDR playback have not been validated.
+
+**2026-12-21, asteroids 76af8c66 (6cbe6d1 including e252c2e).** On-device readback matched the
+image. No temporary bindings. Instagram Reels visibly moved and the broker refreshed 29 frames/s in
+10-second samples before and after 32 upward swipes spaced four seconds apart. During transitions
+the probe saw six new YV12 conversions (720×1280 and 1280×718), all successful, and 25 refreshes/s.
+No reject markers, guest dequeue or audio socket errors, native crashes or KGSL page faults appeared
+on this boot. Audio had eight sockets. This does not verify audible output or resolve L18 on other boots.
+
+One paused 720×1280 frame compared with the guest YV12 planes, registered to the screenshot
+(luma correlation 0.905), gave mean absolute RGB error on 16×16 block averages of 4.57/255 for
+BT.709 limited, 12.97 full, 8.65 with Cb/Cr exchanged and 4.79 for BT.601 limited. Range and
+chroma order are better distinguished than matrix on this sample.
+
+KGSL ion imports for render_service rose from 62 (235.9 MiB) to 95 (340.1 MiB). After Home and
+about 15 seconds idle they held at 91 (300.2 MiB), with 207468 KiB RSS and 7258696 KiB system
+MemAvailable. The broker cache does not resolve L6 retention. A longer run is needed to tell
+whether these imports plateau.
