@@ -1,6 +1,7 @@
 // Sheng 显示后端：保留客户端合成，按原生同步协议直扫不透明单层
 #include "composer_exports.h"
 #include "log.h"
+#include <algorithm>
 #include <cerrno>
 #include <climits>
 #include <cstdarg>
@@ -8,6 +9,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <map>
+#include <vector>
 #include <string>
 #include <mutex>
 #include <poll.h>
@@ -92,7 +94,7 @@ struct Layer {
 };
 #include "direct_scanout_state.h"
 DirectReleaseCache directRelease;
-uint32_t pairReleaseLayer = 0;  // OVERLAY_STAGE1: the second layer sharing directRelease's fence, or 0
+std::vector<uint32_t> stackReleaseLayers;  // OVERLAY_STAGE2: more layers sharing directRelease's fence
 uint32_t preparedDirectLayer = 0;
 int scanoutPolicy = 0;
 uint64_t policyReadTime = 0, directFrames = 0, directFailures = 0, frameAtomicTotal = 0, frameAtomicEnd = 0;
@@ -113,10 +115,19 @@ int drm = -1;
 uint32_t connector = 0, crtc = 0, plane = 0, secondPlane = 0, modeBlob = 0, currentFb = 0;
 // OVERLAY_STAGE1: the top plane's framebuffer of the last two-layer commit (secondPlane), removed by the next commit
 // of any route; the two layers prepared for this frame (bottom, top), or 0 when the frame is not a two-layer one.
-uint32_t overlayFb = 0;
-uint32_t preparedPair[2] = {0, 0};
-uint64_t pairFrames = 0, pairFailures = 0, pairRejects = 0;
-void DropOverlayFb() { if (overlayFb && drm >= 0) drmModeRmFB(drm, overlayFb); overlayFb = 0; }
+// OVERLAY_STAGE2: up to four planes (VIG0 and the three DMA pipes' first rects) for the layers of one frame; with
+// mixed composition the client target takes one of them, under the DEVICE layers.
+std::vector<uint32_t> overlayFbs;
+std::vector<uint32_t> preparedStack;  // DEVICE layer ids, bottom to top; empty when the frame is not a stack frame
+bool preparedStackClient = false;      // the stack sits on the client target (CLIENT layers under it)
+uint32_t extraPlanes[2] = {0, 0};      // two more DMA planes besides plane (VIG) and secondPlane
+bool extraPlanesQueried = false;
+uint64_t pairFrames = 0, pairFailures = 0, pairRejects = 0, mixedFrames = 0;
+void DropOverlayFb()
+{
+    for (uint32_t fb : overlayFbs) if (fb && drm >= 0) drmModeRmFB(drm, fb);
+    overlayFbs.clear();
+}
 uint32_t mmWidth = 0, mmHeight = 0, nextLayer = 1;
 drmModeModeInfo mode{};
 std::vector<drmModeModeInfo> displayModes;
@@ -182,7 +193,7 @@ int Property(drmModeAtomicReqPtr request, uint32_t id, uint32_t type,
 void CleanupDrm()
 {
     directRelease.Reset(); preparedDirectLayer = 0; requireClientFrame = false; directReleaseUnavailable = false;
-    preparedPair[0] = preparedPair[1] = 0;
+    preparedStack.clear(); preparedStackClient = false;
     planeRulesApplied = false; planeBlend[0] = {}; planeBlend[1] = {};
     if (drm >= 0) {
         if (currentFb) drmModeRmFB(drm, currentFb);
@@ -191,6 +202,7 @@ void CleanupDrm()
         close(drm);
     }
     drm = -1; connector = crtc = plane = secondPlane = modeBlob = currentFb = 0;
+    extraPlanes[0] = extraPlanes[1] = 0; extraPlanesQueried = false;
     propertyIds.clear(); displayModes.clear(); selectedMode = 0;
 }
 int Initialize()
@@ -497,6 +509,9 @@ bool ScanoutProperties(drmModeAtomicReqPtr request, uint32_t fb,
         PROP(secondPlane, DRM_MODE_OBJECT_PLANE, "FB_ID", 0);
         PROP(secondPlane, DRM_MODE_OBJECT_PLANE, "CRTC_ID", 0);
     }
+    // OVERLAY_STAGE2: the stack's extra planes off whenever a single plane scans out.
+    for (uint32_t extra : extraPlanes)
+        if (extra) { PROP(extra, DRM_MODE_OBJECT_PLANE, "FB_ID", 0); PROP(extra, DRM_MODE_OBJECT_PLANE, "CRTC_ID", 0); }
     // Partition the source exactly; no gap or duplicated column at the seam.
     const int leftSourceWidth = split ? crop.w / 2 : crop.w;
     for (unsigned half = 0; half < (split ? 2u : 1u); ++half) {
@@ -951,7 +966,7 @@ int SubmitDirect(uint32_t layerId, const Layer &layer, int32_t &presentFence)
         Metric("DIRECT_APPLIED_ERROR no retire fence layer=%u", layerId);
         return FAIL;
     }
-    directRelease.Adopt(layerId, releaseFd); pairReleaseLayer = 0;
+    directRelease.Adopt(layerId, releaseFd); stackReleaseLayers.clear();
     presentFence = present.Take();
     ++directFrames;
     FenceObservation observation = ObserveFence(presentFence);
@@ -970,8 +985,10 @@ int SubmitDirect(uint32_t layerId, const Layer &layer, int32_t &presentFence)
 // /data/asteroids/ubwc/ov-pair exists (test switch while this is studied).
 uint64_t pairBlend = 2;  // blend_op for the top plane: 2 premultiplied (default); the switch file may hold another
 bool pairForceReject = false;  // switch file holds 9: an out-of-range zpos, so TEST_ONLY refuses (fallback test)
+bool pairBottomClient = false;  // switch file holds 7: the bottom layer counts as ineligible (mixed composition test)
 bool pairFlip = false;  // switch file holds 8: every other two-layer frame stays CLIENT (DEVICE/CLIENT flip test)
 uint64_t pairFlipCount = 0;
+bool mixedEnabled = false;  // /data/asteroids/ubwc/ov-mixed: CLIENT layers under DEVICE ones (client target on a plane)
 bool PairEnabled()
 {
     static uint64_t checked = 0; static bool enabled = false;
@@ -984,8 +1001,13 @@ bool PairEnabled()
             pairBlend = read && (v == 1 || v == 2 || v == 3) ? v : 2;
             pairForceReject = read && v == 9;
             pairFlip = read && v == 8;
+            pairBottomClient = read && v == 7;
             fclose(f);
         }
+    }
+    static uint64_t mixedChecked = 0;
+    if (now - mixedChecked > 1000000000ULL) {
+        mixedChecked = now; struct stat st; mixedEnabled = !stat("/data/asteroids/ubwc/ov-mixed", &st);
     }
     return enabled;
 }
@@ -995,27 +1017,21 @@ bool Inside(const IRect &r)
         int64_t(r.y) + r.h <= mode.vdisplay;
 }
 bool SameRect(const IRect &a, const IRect &b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
-// The bottom layer goes on `plane`, the VIG pipe (it scales: up to 20x, down to 4x): any destination inside the
-// panel, its source scaled to it (an app window between the bars, sometimes one line taller on screen than its
-// buffer). The top layer goes on a DMA pipe (no scaling) and must cover the panel 1:1.
-const char *PairLayerReason(const Layer &layer, bool bottom)
+// Whether a layer may go on a plane, and whether it needs the VIG pipe's scaler (crop size ≠ destination size).
+const char *StackLayerReason(const Layer &layer, bool &scaled)
 {
     const auto &b = layer.buffer.value;
+    scaled = false;
     if (layer.buffer.value.fd < 0) return "buffer";
     if (layer.composition != V::COMPOSITION_DEVICE) return "composition";
     if (!Linear(b) || layer.buffer.modifier == DRM_FORMAT_MOD_INVALID) return "layout";
-    if (b.width < layer.crop.x + layer.crop.w || b.height < layer.crop.y + layer.crop.h || layer.crop.x < 0 ||
-        layer.crop.y < 0) return "crop";
-    if (layer.crop.w <= 0 || layer.crop.h <= 0) return "crop";
-    if (bottom) {
-        if (!Inside(layer.region)) return "rect";
-        if (layer.region.w > layer.crop.w * 20 || layer.region.h > layer.crop.h * 20 ||
-            layer.region.w * 4 < layer.crop.w || layer.region.h * 4 < layer.crop.h) return "scale";
-        if (layer.visible.size() != 1 || !SameRect(layer.visible[0], layer.region)) return "visible";
-    } else {
-        if (!FullScreen(layer.region) || layer.crop.w != layer.region.w || layer.crop.h != layer.region.h) return "rect";
-        if (layer.visible.size() != 1 || !FullScreen(layer.visible[0])) return "visible";
-    }
+    if (layer.crop.w <= 0 || layer.crop.h <= 0 || layer.crop.x < 0 || layer.crop.y < 0 ||
+        b.width < layer.crop.x + layer.crop.w || b.height < layer.crop.y + layer.crop.h) return "crop";
+    if (!Inside(layer.region)) return "rect";
+    scaled = layer.crop.w != layer.region.w || layer.crop.h != layer.region.h;
+    if (layer.region.w > layer.crop.w * 20 || layer.region.h > layer.crop.h * 20 ||
+        layer.region.w * 4 < layer.crop.w || layer.region.h * 4 < layer.crop.h) return "scale";
+    if (layer.visible.size() != 1 || !SameRect(layer.visible[0], layer.region)) return "visible";
     if (layer.transform != V::ROTATE_NONE) return "transform";
     if (layer.mask != V::LAYER_NORAML) return "mask";
     if (layer.alpha.enPixelAlpha) return "pixel_alpha";
@@ -1025,8 +1041,77 @@ const char *PairLayerReason(const Layer &layer, bool bottom)
 // The layer's global alpha as the plane's (0..255 on SDE): premultiplied blending with a plane alpha scales the whole
 // premultiplied pixel, as render_service's GPU redraw does with the layer alpha.
 uint64_t PairAlpha(const Layer &layer) { return layer.alpha.enGlobalAlpha ? layer.alpha.gAlpha : 255; }
-bool PairProperties(drmModeAtomicReqPtr request, const uint32_t fb[2], const Layer *pair[2], uint64_t *retireFence,
-    uint64_t *releaseFence)
+// Two more full planes for the panel's CRTC: DMA pipes' first rects (not a smart-DMA second rect, which shares its
+// pipe), not bound to another CRTC. Measured: 117 and 121 (DMA0, DMA1) on this phone.
+void FindExtraPlanes()
+{
+    if (extraPlanesQueried) return;
+    extraPlanesQueried = true;
+    auto *res = drmModeGetPlaneResources(drm);
+    if (!res) return;
+    unsigned n = 0;
+    for (uint32_t i = 0; i < res->count_planes && n < 2; ++i) {
+        uint32_t id = res->planes[i];
+        if (id == plane || id == secondPlane) continue;
+        auto *pl = drmModeGetPlane(drm, id);
+        if (!pl) continue;
+        bool ok = (pl->possible_crtcs & (1u << hardwareCrtcIndex)) && (!pl->crtc_id || pl->crtc_id == crtc);
+        drmModeFreePlane(pl);
+        if (!ok) continue;
+        bool rect1 = false, scaler = false;
+        if (auto *props = drmModeObjectGetProperties(drm, id, DRM_MODE_OBJECT_PLANE)) {
+            for (uint32_t j = 0; j < props->count_props; ++j)
+                if (auto *pp = drmModeGetProperty(drm, props->props[j])) {
+                    if (!strcmp(pp->name, "multirect_mode")) rect1 = true;
+                    if (!strcmp(pp->name, "scaler_v2")) scaler = true;
+                    drmModeFreeProperty(pp);
+                }
+            drmModeFreeObjectProperties(props);
+        }
+        if (!rect1 && !scaler) extraPlanes[n++] = id;
+    }
+    drmModeFreePlaneResources(res);
+    Ace5Log("OVERLAY_STAGE2 extra planes %u %u", extraPlanes[0], extraPlanes[1]);
+}
+// One frame's plan: entries bottom to top; `layer` null for the client target. Each entry's plane is chosen so the
+// one scaled layer (if any) gets VIG (`plane`).
+struct StackEntry { uint32_t id = 0; const Layer *layer = nullptr; uint32_t planeId = 0; uint32_t fb = 0; };
+bool AssignPlanes(std::vector<StackEntry> &stack)
+{
+    uint32_t dma[3] = {secondPlane, extraPlanes[0], extraPlanes[1]};
+    unsigned nextDma = 0; bool vigUsed = false;
+    for (auto &e : stack) {
+        bool scaled = false;
+        if (e.layer) StackLayerReason(*e.layer, scaled);
+        if (scaled) { if (vigUsed) return false; e.planeId = plane; vigUsed = true; }
+    }
+    for (auto &e : stack) {
+        if (e.planeId) continue;
+        if (nextDma < 3 && dma[nextDma]) e.planeId = dma[nextDma++];
+        else if (!vigUsed) { e.planeId = plane; vigUsed = true; }
+        else return false;
+    }
+    return true;
+}
+const BufferHandle &EntryBuffer(const StackEntry &e) { return e.layer ? e.layer->buffer.value : client.value; }
+bool StackFramebuffers(std::vector<StackEntry> &stack)
+{
+    bool ok = true;
+    for (auto &e : stack) {
+        const Buffer &buffer = e.layer ? e.layer->buffer : client;
+        uint32_t handle = 0;
+        if (buffer.value.fd < 0 || drmPrimeFDToHandle(drm, buffer.value.fd, &handle)) { ok = false; break; }
+        int rc = AddFb(buffer, handle, &e.fb);
+        drm_gem_close closeHandle{handle, 0};
+        int cleanup = ioctl(drm, DRM_IOCTL_GEM_CLOSE, &closeHandle);
+        if (rc || cleanup) { if (!rc) drmModeRmFB(drm, e.fb); e.fb = 0; ok = false; break; }
+    }
+    if (!ok) for (auto &e : stack) if (e.fb) { drmModeRmFB(drm, e.fb); e.fb = 0; }
+    return ok;
+}
+void StackDropFramebuffers(std::vector<StackEntry> &stack) { for (auto &e : stack) if (e.fb) drmModeRmFB(drm, e.fb); }
+bool StackProperties(drmModeAtomicReqPtr request, const std::vector<StackEntry> &stack, uint64_t *retireFence,
+    uint64_t *releaseFence, bool fences)
 {
     bool valid = true;
 #define PROP(object, type, name, value) valid &= Property(request, object, type, name, value) >= 0
@@ -1035,86 +1120,98 @@ bool PairProperties(drmModeAtomicReqPtr request, const uint32_t fb[2], const Lay
     PROP(crtc, DRM_MODE_OBJECT_CRTC, "ACTIVE", 1);
     if (retireFence) PROP(connector, DRM_MODE_OBJECT_CONNECTOR, "RETIRE_FENCE", reinterpret_cast<uintptr_t>(retireFence));
     if (releaseFence) PROP(crtc, DRM_MODE_OBJECT_CRTC, "output_fence", reinterpret_cast<uintptr_t>(releaseFence));
-    for (unsigned i = 0; i < 2; ++i) {
-        const uint32_t target = i ? secondPlane : plane;
-        const IRect &c = pair[i]->crop, &r = pair[i]->region;
-        PROP(target, DRM_MODE_OBJECT_PLANE, "FB_ID", fb[i]);
-        PROP(target, DRM_MODE_OBJECT_PLANE, "CRTC_ID", crtc);
-        PROP(target, DRM_MODE_OBJECT_PLANE, "SRC_X", uint64_t(c.x) << 16);
-        PROP(target, DRM_MODE_OBJECT_PLANE, "SRC_Y", uint64_t(c.y) << 16);
-        PROP(target, DRM_MODE_OBJECT_PLANE, "SRC_W", uint64_t(c.w) << 16);
-        PROP(target, DRM_MODE_OBJECT_PLANE, "SRC_H", uint64_t(c.h) << 16);
-        PROP(target, DRM_MODE_OBJECT_PLANE, "CRTC_X", r.x);
-        PROP(target, DRM_MODE_OBJECT_PLANE, "CRTC_Y", r.y);
-        PROP(target, DRM_MODE_OBJECT_PLANE, "CRTC_W", r.w);
-        PROP(target, DRM_MODE_OBJECT_PLANE, "CRTC_H", r.h);
-        PROP(target, DRM_MODE_OBJECT_PLANE, "color_fill", 0);
-        PROP(target, DRM_MODE_OBJECT_PLANE, "zpos", pairForceReject && i ? 7 : i);
-        PROP(target, DRM_MODE_OBJECT_PLANE, "blend_op", i ? pairBlend : 2);
-        PROP(target, DRM_MODE_OBJECT_PLANE, "alpha", PairAlpha(*pair[i]));
+    for (uint32_t id : {plane, secondPlane, extraPlanes[0], extraPlanes[1]}) {
+        if (!id) continue;
+        bool used = false;
+        for (auto &e : stack) used |= e.planeId == id;
+        if (!used) { PROP(id, DRM_MODE_OBJECT_PLANE, "FB_ID", 0); PROP(id, DRM_MODE_OBJECT_PLANE, "CRTC_ID", 0); }
+    }
+    for (unsigned i = 0; i < stack.size(); ++i) {
+        const auto &e = stack[i];
+        const IRect c = e.layer ? e.layer->crop : clientCrop;
+        const IRect r = e.layer ? e.layer->region : IRect{0, 0, mode.hdisplay, mode.vdisplay};
+        PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "FB_ID", e.fb);
+        PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "CRTC_ID", crtc);
+        PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "SRC_X", uint64_t(c.x) << 16);
+        PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "SRC_Y", uint64_t(c.y) << 16);
+        PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "SRC_W", uint64_t(c.w) << 16);
+        PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "SRC_H", uint64_t(c.h) << 16);
+        PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "CRTC_X", r.x);
+        PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "CRTC_Y", r.y);
+        PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "CRTC_W", r.w);
+        PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "CRTC_H", r.h);
+        PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "color_fill", 0);
+        PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "zpos", pairForceReject && i ? 7 : i);
+        PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "blend_op", i ? pairBlend : 2);
+        PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "alpha", e.layer ? PairAlpha(*e.layer) : 255);
+        if (fences) {
+            int fence = e.layer ? e.layer->buffer.fence : client.fence;
+            if (fence >= 0 && Property(request, e.planeId, DRM_MODE_OBJECT_PLANE, "input_fence", fence) < 0 &&
+                Property(request, e.planeId, DRM_MODE_OBJECT_PLANE, "IN_FENCE_FD", fence) < 0) valid = false;
+        }
     }
 #undef PROP
     return valid;
 }
-// Imports both buffers as framebuffers (closing the GEM handles at once, as the single-layer path does).
-bool PairFramebuffers(const Layer *pair[2], uint32_t fb[2])
+// The frame's stack: all layers as planes when every one can go (at most 4, one scaled), else with ov-mixed the
+// longest run of top layers that can, above the client target. Ids of the DEVICE layers in `ids`.
+bool StackCandidate(std::vector<StackEntry> &stack, bool &withClient, const char **why)
 {
-    fb[0] = fb[1] = 0;
-    for (unsigned i = 0; i < 2; ++i) {
-        uint32_t handle = 0;
-        if (drmPrimeFDToHandle(drm, pair[i]->buffer.value.fd, &handle)) break;
-        int rc = AddFb(pair[i]->buffer, handle, &fb[i]);
-        drm_gem_close closeHandle{handle, 0};
-        int cleanup = ioctl(drm, DRM_IOCTL_GEM_CLOSE, &closeHandle);
-        if (rc || cleanup) { if (!rc) drmModeRmFB(drm, fb[i]); fb[i] = 0; break; }
+    stack.clear(); withClient = false; *why = "count";
+    if (layers.size() < 2 || layers.size() > 8 || mode.hdisplay > 2048 || !plane || !secondPlane) return false;
+    FindExtraPlanes();
+    std::vector<std::pair<uint32_t, const Layer *>> order;
+    for (const auto &entry : layers) order.push_back({entry.first, &entry.second});
+    std::sort(order.begin(), order.end(), [](auto &x, auto &y) { return x.second->zorder < y.second->zorder; });
+    for (size_t i = 1; i < order.size(); ++i)
+        if (order[i].second->zorder == order[i - 1].second->zorder) { *why = "zorder"; return false; }
+    size_t firstDevice = order.size();
+    const char *reason = nullptr;
+    for (size_t i = order.size(); i-- > 0;) {
+        bool scaled; const char *r = StackLayerReason(*order[i].second, scaled);
+        if (!r && pairBottomClient && i == 0) r = "test_bottom_client";
+        if (r) { reason = r; break; }
+        firstDevice = i;
     }
-    if (fb[0] && fb[1]) return true;
-    for (unsigned i = 0; i < 2; ++i) if (fb[i]) drmModeRmFB(drm, fb[i]);
-    fb[0] = fb[1] = 0;
-    return false;
-}
-// The two layers ordered bottom, top, when the frame is a two-layer frame the planes may take; null otherwise.
-bool PairCandidate(const Layer *pair[2], uint32_t ids[2], const char **why)
-{
-    *why = "count";
-    if (layers.size() != 2 || mode.hdisplay > 2048 || !plane || !secondPlane || plane == secondPlane) return false;
-    auto a = layers.begin(), b = std::next(a);
-    if (a->second.zorder == b->second.zorder) { *why = "zorder"; return false; }
-    if (a->second.zorder > b->second.zorder) std::swap(a, b);
-    if ((*why = PairLayerReason(a->second, true)) || (*why = PairLayerReason(b->second, false))) return false;
-    pair[0] = &a->second; pair[1] = &b->second; ids[0] = a->first; ids[1] = b->first;
+    if (firstDevice == order.size()) { *why = reason; return false; }
+    if (firstDevice > 0) {
+        if (!mixedEnabled) { *why = reason; return false; }
+        withClient = true;
+        stack.push_back({});  // the client target
+    }
+    unsigned planes = 2 + (extraPlanes[0] ? 1 : 0) + (extraPlanes[1] ? 1 : 0);
+    if (order.size() - firstDevice + (withClient ? 1 : 0) > planes) {
+        // Too many: with mixed composition the bottom DEVICE candidates go to the client target too.
+        if (!mixedEnabled) { *why = "planes"; return false; }
+        if (!withClient) { withClient = true; stack.push_back({}); }
+        firstDevice = order.size() - (planes - 1);
+    }
+    for (size_t i = firstDevice; i < order.size(); ++i) stack.push_back({order[i].first, order[i].second});
+    if (!AssignPlanes(stack)) { *why = "scalers"; return false; }
     return true;
 }
-int TestPair(const Layer *pair[2])
+int TestStack(std::vector<StackEntry> stack)
 {
-    uint32_t fb[2];
-    if (!PairFramebuffers(pair, fb)) return FAIL;
+    if (!StackFramebuffers(stack)) return FAIL;
     auto *request = drmModeAtomicAlloc();
     int rc = FAIL;
     if (request) {
-        bool valid = PairProperties(request, fb, pair, nullptr, nullptr);
+        bool valid = StackProperties(request, stack, nullptr, nullptr, false);
         rc = valid ? drmModeAtomicCommit(drm, request, DRM_MODE_ATOMIC_ALLOW_MODESET | DRM_MODE_ATOMIC_TEST_ONLY,
             nullptr) : FAIL;
         drmModeAtomicFree(request);
     }
-    drmModeRmFB(drm, fb[0]); drmModeRmFB(drm, fb[1]);
+    StackDropFramebuffers(stack);
     return rc ? FAIL : OK;
 }
-int SubmitPair(const uint32_t ids[2], const Layer *pair[2], int32_t &presentFence)
+int SubmitStack(std::vector<StackEntry> stack, int32_t &presentFence)
 {
     presentFence = -1;
-    uint32_t fb[2];
-    if (!PairFramebuffers(pair, fb)) return FAIL;
+    if (!StackFramebuffers(stack)) return FAIL;
     auto *request = drmModeAtomicAlloc();
-    if (!request) { drmModeRmFB(drm, fb[0]); drmModeRmFB(drm, fb[1]); return FAIL; }
+    if (!request) { StackDropFramebuffers(stack); return FAIL; }
     uint64_t presentSlot = UINT64_MAX, releaseSlot = UINT64_MAX;
-    bool valid = PairProperties(request, fb, pair, &presentSlot, &releaseSlot);
-    for (unsigned i = 0; i < 2; ++i) {
-        int fence = pair[i]->buffer.fence;
-        uint32_t target = i ? secondPlane : plane;
-        if (fence >= 0 && Property(request, target, DRM_MODE_OBJECT_PLANE, "input_fence", fence) < 0 &&
-            Property(request, target, DRM_MODE_OBJECT_PLANE, "IN_FENCE_FD", fence) < 0) valid = false;
-    }
+    bool valid = StackProperties(request, stack, &presentSlot, &releaseSlot, true);
     int rc = valid ? drmModeAtomicCommit(drm, request, DRM_MODE_ATOMIC_ALLOW_MODESET | DRM_MODE_ATOMIC_NONBLOCK,
         nullptr) : FAIL;
     if (rc && valid && errno == EBUSY) {
@@ -1130,16 +1227,21 @@ int SubmitPair(const uint32_t ids[2], const Layer *pair[2], int32_t &presentFenc
     OwnedFence release(releaseSlot <= INT_MAX ? int(releaseSlot) : -1);
     if (present.fd >= 0) fcntl(present.fd, F_SETFD, FD_CLOEXEC);
     if (release.fd >= 0) fcntl(release.fd, F_SETFD, FD_CLOEXEC);
-    if (rc) { drmModeRmFB(drm, fb[0]); drmModeRmFB(drm, fb[1]); errno = error; return FAIL; }
+    if (rc) { StackDropFramebuffers(stack); errno = error; return FAIL; }
+    // The framebuffers of the previous commit (any route) go now that this one is applied.
     if (currentFb) drmModeRmFB(drm, currentFb);
-    DropOverlayFb();
-    currentFb = fb[0]; overlayFb = fb[1]; planeRulesApplied = true;
+    currentFb = 0; DropOverlayFb();
+    for (auto &e : stack) overlayFbs.push_back(e.fb);
+    planeRulesApplied = true;
+    std::vector<uint32_t> ids;
+    for (auto &e : stack) if (e.layer) ids.push_back(e.id);
     if (release.fd < 0) {
-        directAppliedError = true; directReleaseUnavailable = true; directRelease.Reset(); pairReleaseLayer = 0;
-        Metric("PAIR_APPLIED_ERROR layers=%u,%u", ids[0], ids[1]);
+        directAppliedError = true; directReleaseUnavailable = true; directRelease.Reset(); stackReleaseLayers.clear();
+        Metric("STACK_APPLIED_ERROR layers=%zu", ids.size());
         return FAIL;
     }
-    directRelease.Adopt(ids[0], release.Take()); pairReleaseLayer = ids[1];
+    directRelease.Adopt(ids[0], release.Take());
+    stackReleaseLayers.assign(ids.begin() + 1, ids.end());
     presentFence = present.Take();
     ++pairFrames;
     return OK;
@@ -1418,14 +1520,18 @@ void PrepareSingleLayer(bool &needFlushFb)
 {
     RefreshScanoutPolicy(MonotonicNs());
     preparedDirectLayer = 0; needFlushFb = true;
-    preparedPair[0] = preparedPair[1] = 0;
+    preparedStack.clear(); preparedStackClient = false;
     if (scanoutPolicy == 2 && !requireClientFrame && !directAppliedError && !singleLayerCleanupError &&
-        requestedPowerOn && layers.size() == 2 && PairEnabled()) {
-        const Layer *pair[2]; uint32_t ids[2]; const char *why = nullptr;
-        if (!PairCandidate(pair, ids, &why)) { ++pairRejects; LogPair("reject", why); return; }
+        requestedPowerOn && layers.size() >= 2 && PairEnabled()) {
+        std::vector<StackEntry> stack; bool withClient = false; const char *why = nullptr;
+        if (!StackCandidate(stack, withClient, &why)) { ++pairRejects; LogPair("reject", why); return; }
         if (pairFlip && (pairFlipCount++ & 1)) return;
-        if (TestPair(pair)) { ++pairRejects; LogPair("test_only refused", nullptr); return; }
-        preparedPair[0] = ids[0]; preparedPair[1] = ids[1]; needFlushFb = false;
+        // The client target is not drawn yet: test with the previous one standing in for it (same size and format).
+        if (withClient && client.value.fd < 0) { ++pairRejects; LogPair("reject", "no_client_target"); return; }
+        if (TestStack(stack)) { ++pairRejects; LogPair("test_only refused", nullptr); return; }
+        for (auto &e : stack) if (e.layer) preparedStack.push_back(e.id);
+        preparedStackClient = withClient; needFlushFb = withClient;
+        if (withClient) ++mixedFrames;
         return;
     }
     if (scanoutPolicy != 2 || requireClientFrame || directAppliedError ||
@@ -1441,20 +1547,20 @@ void PrepareSingleLayer(bool &needFlushFb)
 int CommitFrame(int32_t &fence)
 {
     RefreshScanoutPolicy(MonotonicNs());
-    if (preparedPair[0]) {
+    if (!preparedStack.empty()) {
         fence = -1;
-        uint32_t ids[2] = {preparedPair[0], preparedPair[1]};
-        auto a = layers.find(ids[0]), b = layers.find(ids[1]);
         int result = FAIL;
-        if (!requestedPowerOn) { preparedPair[0] = preparedPair[1] = 0; return OK; }
-        if (scanoutPolicy == 2 && a != layers.end() && b != layers.end() && layers.size() == 2 &&
-            !PairLayerReason(a->second, true) && !PairLayerReason(b->second, false)) {
-            const Layer *pair[2] = {&a->second, &b->second};
-            result = SubmitPair(ids, pair, fence);
+        if (!requestedPowerOn) { preparedStack.clear(); preparedStackClient = false; return OK; }
+        // Rebuild the plan from the layers as they are now and require the same DEVICE set as prepared.
+        std::vector<StackEntry> stack; bool withClient = false; const char *why = nullptr;
+        if (scanoutPolicy == 2 && StackCandidate(stack, withClient, &why) && withClient == preparedStackClient) {
+            std::vector<uint32_t> ids;
+            for (auto &e : stack) if (e.layer) ids.push_back(e.id);
+            if (ids == preparedStack) result = SubmitStack(stack, fence);
         }
         if (result) {
-            ++pairFailures; preparedPair[0] = preparedPair[1] = 0; requireClientFrame = true;
-            LogPair("submit failed: client composition next frame", nullptr);
+            ++pairFailures; preparedStack.clear(); preparedStackClient = false; requireClientFrame = true;
+            LogPair("submit failed: client composition next frame", why);
         } else if (pairFrames == 1 || pairFrames % 600 == 0) {
             LogPair("submitted", nullptr);
         }
@@ -1908,7 +2014,8 @@ extern "C" int32_t SetDisplayPowerStatus(uint32_t id, V::DispPowerStatus status)
         // SHENG_FULL_POWER_OFF_V1: detach all objects, so reactivation
         // rebuilds the complete routing state instead of retaining a mode.
         bool valid = true;
-        for (uint32_t target : {plane, secondPlane}) {
+        for (uint32_t target : {plane, secondPlane, extraPlanes[0], extraPlanes[1]}) {
+            if (!target) continue;
             valid &= Property(request, target, DRM_MODE_OBJECT_PLANE, "FB_ID", 0) >= 0;
             valid &= Property(request, target, DRM_MODE_OBJECT_PLANE, "CRTC_ID", 0) >= 0;
         }
@@ -1925,7 +2032,7 @@ extern "C" int32_t SetDisplayPowerStatus(uint32_t id, V::DispPowerStatus status)
         loggedOffSubmission = false;
         if (!wanted) {
             directRelease.Reset(); preparedDirectLayer = 0; directReleaseUnavailable = false;
-            preparedPair[0] = preparedPair[1] = 0;
+            preparedStack.clear(); preparedStackClient = false;
         }
     } else {
         requestedPowerOn = previousRequest;
@@ -2008,7 +2115,8 @@ extern "C" int32_t DestroyLayer(uint32_t id, uint32_t layerId)
     DEVICE_LOCK(id);
     if (!layers.erase(layerId)) return INVALID;
     directRelease.ResetLayer(layerId);
-    if (pairReleaseLayer == layerId) pairReleaseLayer = 0;
+    stackReleaseLayers.erase(std::remove(stackReleaseLayers.begin(), stackReleaseLayers.end(), layerId),
+        stackReleaseLayers.end());
     return OK;
 }
 // OVERLAY_STUDY: logs each distinct layer set render_service sends (one line per layer) to
@@ -2040,7 +2148,7 @@ void LogLayerSet()
 extern "C" int32_t PrepareDisplayLayers(uint32_t id, bool &needFlushFb)
 {
     DEVICE_LOCK(id); LogLayerSet(); MisrTestCheck();
-    if (misrTest) { preparedDirectLayer = 0; preparedPair[0] = preparedPair[1] = 0; needFlushFb = true; return OK; }
+    if (misrTest) { preparedDirectLayer = 0; preparedStack.clear(); preparedStackClient = false; needFlushFb = true; return OK; }
     PrepareSingleLayer(needFlushFb); return OK;
 }
 extern "C" int32_t GetDisplayCompChange(uint32_t id, std::vector<uint32_t> &ids, std::vector<int32_t> &types)
@@ -2048,7 +2156,7 @@ extern "C" int32_t GetDisplayCompChange(uint32_t id, std::vector<uint32_t> &ids,
     DEVICE_LOCK(id); ids.clear(); types.clear();
     for (const auto &entry : layers) {
         bool device = entry.first == preparedDirectLayer ||
-            (preparedPair[0] && (entry.first == preparedPair[0] || entry.first == preparedPair[1]));
+            std::find(preparedStack.begin(), preparedStack.end(), entry.first) != preparedStack.end();
         auto wanted = device ? V::COMPOSITION_DEVICE : V::COMPOSITION_CLIENT;
         if (entry.second.composition != wanted) {
             ids.push_back(entry.first); types.push_back(wanted);
@@ -2062,11 +2170,12 @@ extern "C" int32_t GetDisplayReleaseFence(uint32_t id, std::vector<uint32_t> &id
     if (directReleaseUnavailable) return FAIL;
     uint32_t layerId = 0;
     int fd = directRelease.Borrow(layerId);
-    if (fd >= 0 && pairReleaseLayer) {
-        // OVERLAY_STAGE1: one CRTC release fence covers both planes of the last two-layer commit.
+    if (fd >= 0 && !stackReleaseLayers.empty()) {
+        // OVERLAY_STAGE2: one CRTC release fence covers every plane of the last stack commit.
         for (const auto &entry : layers) {
-            ids.push_back(entry.first);
-            fences.push_back(entry.first == layerId || entry.first == pairReleaseLayer ? fd : -1);
+            bool mine = entry.first == layerId || std::find(stackReleaseLayers.begin(), stackReleaseLayers.end(),
+                entry.first) != stackReleaseLayers.end();
+            ids.push_back(entry.first); fences.push_back(mine ? fd : -1);
         }
         return OK;
     }
@@ -2082,7 +2191,8 @@ extern "C" int32_t SetLayerBuffer(uint32_t id, uint32_t layerId, const BufferHan
 extern "C" int32_t ClearLayerBuffer(uint32_t id, uint32_t layerId)
 {
     LAYER_LOCK(id, layerId); layer.buffer.Clear(); directRelease.ResetLayer(layerId);
-    if (pairReleaseLayer == layerId) pairReleaseLayer = 0;
+    stackReleaseLayers.erase(std::remove(stackReleaseLayers.begin(), stackReleaseLayers.end(), layerId),
+        stackReleaseLayers.end());
     return OK;
 }
 extern "C" int32_t ClearDisplayClientBuffer(uint32_t id)
