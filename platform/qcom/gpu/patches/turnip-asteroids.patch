@@ -284,7 +284,7 @@ index f9fb8e8..44ed838 100644
     return VK_SUCCESS;
  }
  
-@@ -4751,3 +4863,45 @@ tu_SetDebugUtilsObjectNameEXT(
+@@ -4751,3 +4863,50 @@ tu_SetDebugUtilsObjectNameEXT(
  
     return result;
  }
@@ -304,7 +304,12 @@ index f9fb8e8..44ed838 100644
 +      if (++ohos_imports_since_scan >= 16 && now - last_scan >= 250000000) {
 +         ohos_imports_since_scan = 0;
 +         last_scan = now;
-+         unsigned released = tu_ohos_release_orphans();
++         /* asteroids (gaps L6): off unless /data/asteroids/ubwc/l6-release exists (read at each scan): the composer's
++          * overlay planes keep container-app buffers out of render_service's GPU redraw, which was the leak. */
++         FILE *marker = fopen("/data/asteroids/ubwc/l6-release", "re");
++         unsigned released = marker ? tu_ohos_release_orphans() : 0;
++         if (marker)
++            fclose(marker);
 +         static unsigned total, scans;
 +         if (released || ++scans % 64 == 0)
 +            fprintf(stderr, "SHENG_OHOS_RELEASE released=%u total=%u live=%zu scan_us=%llu\n", released,
