@@ -1,0 +1,11 @@
+# asteroids: the phone's sensors as the sensor HDI reports them, declared so the HDI can publish its list at boot
+# (the role HDF's sensor HCS plays for Huawei's sensor_host) instead of after the ~8 s the ADSP's sensor framework
+# (SSC) needs to enumerate. The HDI checks every line against SSC once SSC is up and logs any difference
+# (asteroids.sensors.declared, health.sh). Measured 2026-12-21 from the sensor service's list (hidumper -s 3601).
+# kind (HDF sensor type id = sheng's SSC kind) name vendor firmware max_range accuracy min_delay_ns max_delay_ns
+# "-" for firmware or accuracy: not declared (served as "0" and 1.0, not compared).
+1  lsm6dsv     STMicro   - 156.906403 - 2083333  33333333
+2  lsm6dsv     STMicro   - 34.906559  - 2083333  33333333
+6  mmc56x3x    memsic    - 3000.0     - 10000000 100000000
+5  stk_stk3a5x sensortek - 4096.0     - 66666666 200000000
+12 stk_stk3a5x sensortek - 5.0        - 0        1000000000

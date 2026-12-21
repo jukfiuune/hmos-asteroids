@@ -2,7 +2,7 @@ access_token.cfg privacy.cfg concurrent_task_service.cfg memmgrservice.cfg stora
 distributed_data.cfg accountmgr.cfg appspawn.cfg installs.cfg foundation.cfg themeManagerServer.cfg
 wallpaperservice.cfg ui_service.cfg multimodalinput.cfg inputmethodservice.cfg pasteboardservice.cfg msdp_musl.cfg
 timeservice.cfg i18n_service.cfg device_manager.cfg deviceinfoservice.cfg huks_service.cfg
-compatibility_config_center.cfg powermgr.cfg faultloggerd.cfg hiview.cfg hiview_engine.cfg hiview_broker.cfg resource_schedule_service.cfg init.sched.cfg
+compatibility_config_center.cfg powermgr.cfg brightness_wrapper.cfg faultloggerd.cfg hiview.cfg hiview_engine.cfg hiview_broker.cfg resource_schedule_service.cfg init.sched.cfg
 locationsa.cfg app_lock_service.cfg parentcontrolservice.cfg swing_service.cfg avsession_service.cfg
 telephony.cfg CollaborationFwk.cfg
 resource_schedule_executor.cfg huawei_id_svc.cfg display_engine_service.cfg

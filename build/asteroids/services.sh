@@ -79,6 +79,16 @@ for svc in cfg["services"]:
     if svc["name"] == "sensors":
         svc.update({"disabled": 1, "start-mode": "condition"})
 json.dump(cfg, open(sensors, "w"), indent=4)
+# msdp looks for the motion HDI once, when it starts, and refuses every motion for the boot without it (gaps L20):
+# it starts when native_motion_hdi_publisher reports (asteroids-desktop.cfg), not in its own boot job.
+msdp = sys.argv[1] + "/msdp_musl.cfg"
+cfg = json.load(open(msdp))
+for job in cfg["jobs"]:
+    job["cmds"] = [c for c in job["cmds"] if c != "start msdp"]
+for svc in cfg["services"]:
+    if svc["name"] == "msdp":
+        svc.update({"disabled": 1, "start-mode": "condition"})
+json.dump(cfg, open(msdp, "w"), indent=4)
 graphic = sys.argv[1] + "/graphic.cfg"
 cfg = json.load(open(graphic))
 for svc in cfg["services"]:

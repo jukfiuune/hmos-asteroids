@@ -23,7 +23,7 @@ L=$O/link
 G=$O/gen
 mkdir -p $L
 for f in system/system/lib64/chipset-sdk-sp/{libc++.so,libutils.z.so,libhdi.z.so,libhdi_base.z.so,libbegetutil.z.so} \
-         system/system/lib64/chipset-pub-sdk/{libipc_single.z.so,libipc_common.z.so}; do
+         system/system/lib64/chipset-pub-sdk/{libipc_single.z.so,libipc_common.z.so,libhilog.so}; do
     [ -f $L/$(basename $f) ] || cat $DONOR/$f > $L/$(basename $f)
 done
 
@@ -51,7 +51,8 @@ $CC -std=c11 -D_GNU_SOURCE -fPIC -pthread -I$QRTR -c $QRTR/logging.c -o $O/loggi
 $CC -std=c11 -D_GNU_SOURCE -fPIC -pthread -c $SH/ssc_time.c -o $O/ssc_time.o
 BASE="$L/libutils.z.so $L/libc++.so $L/libipc_single.z.so $L/libipc_common.z.so -Wl,--allow-shlib-undefined"
 $CXX $INC -fPIC -fvisibility=hidden -shared -Wl,-soname,libsensor_interface_service_3.1.z.so \
-    $SH/sensor_interface_service.cpp $O/ssc_backend.o $O/qrtr.o $O/logging.o $O/ssc_time.o $BASE -ldl -pthread \
+    $SH/sensor_interface_service.cpp $O/ssc_backend.o $O/qrtr.o $O/logging.o $O/ssc_time.o $BASE $L/libhilog.so \
+    $L/libbegetutil.z.so -ldl -pthread \
     -o $O/libsensor_interface_service_3.1.z.so
 $CXX $INC $SH/sensor_hdi_publisher.cpp $L/libhdi.z.so $L/libhdi_base.z.so $L/libbegetutil.z.so $BASE -ldl -pthread \
     -o $O/native_sensor_hdi_publisher

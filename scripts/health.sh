@@ -13,6 +13,7 @@
 #   - the app freezer: kstate and its two clients, lowpower_manager's channel, apps killed while frozen at launch (scripts/freezer-check.sh)
 #   - thermal: zones, HDI, policy active, actuators linked and writable, mismatches, the shutdown test switch, last action
 #   - the keyboard: Celia running, its HAP (donor or bound copy), enabled languages and their dictionaries, IME crash logs
+#   - auto-rotate and auto-brightness: msdp after the motion HDI, the light sensor seen, the declared sensor list (L20, L21)
 #   - display: the composer's scanout route, queued commits and direct-scanout failures (hilog)
 #   - the GPU shader cache: Turnip's pipeline disk cache set for render_service and filled
 #   - SocPerf: the moved ext boosts and power-mode limits bound, clusters not capped below their tops
@@ -220,6 +221,24 @@ case "$l" in
     route=DIRECT*direct_failures=0) echo "ok  display: $l" ;;
     "") echo "    display: no composer submit line in hilog yet (no frames since the log rotated?)" ;;
     *) echo "!   display: $l (docs/display.md)" ;;
+esac
+# Auto-rotate (gaps L20): msdp looks for the motion HDI once, at its start, so it must start after
+# native_motion_hdi_publisher registered it (bootevent.asteroids_motion_hdi.ready=true; asteroids-desktop.cfg).
+# Auto-brightness (gaps L21): the display power manager looks for the light sensor once, ~15 s into boot, so the sensor
+# HDI serves the declared list at once (sensors.list); asteroids.sensors.declared says whether SSC matched it.
+l=$(python3 scripts/m0net.py sh 'P="chroot /hmos-root /system/bin/param get"; st() { cut -d" " -f22 /proc/$1/stat 2>/dev/null; }
+    m=$(pidof msdp | cut -d" " -f1); h=$(pidof native_motion_hdi_publisher | cut -d" " -f1)
+    echo "$($P bootevent.asteroids_motion_hdi.ready 2>/dev/null | tr -d "[:space:]") ${m:-none} $(st $m) ${h:-none} $(st $h) $($P asteroids.sensors.declared 2>/dev/null | tr -d "[:space:]")"' 20)
+set -- $l
+if [ "$1" = true ] && [ "$2" != none ] && [ "$4" != none ] && [ "${3:-0}" -ge "${5:-1}" ]; then
+    echo "ok  auto-rotate: motion HDI registered, msdp started after it (gaps L20)"
+else
+    echo "!   auto-rotate: motion HDI ready=${1:-unset}, msdp ${2:-?} (start ${3:-?}), publisher ${4:-?} (start ${5:-?}): msdp may have locked the motion HDI out (gaps L20)"
+fi
+a=$(./port hsh 'hidumper -s 3308 -a -a' 2>/dev/null | grep -o "Support Ambient Light: [A-Z]*" | head -1)
+case "$6:$a" in
+    "match:Support Ambient Light: TRUE") echo "ok  auto-brightness: light sensor seen by the display power manager, declared sensor list matches SSC (gaps L21)" ;;
+    *) echo "!   auto-brightness: ${a:-no display power dump}, declared list ${6:-unset} (waiting: SSC not up; mismatch: fix asteroids-sensors.list; gaps L21)" ;;
 esac
 # Turnip's pipeline disk cache (render_service_launcher sets MESA_SHADER_CACHE_DIR): render_service runs with it and
 # the cache holds files (empty only before the first frames after a fresh install).

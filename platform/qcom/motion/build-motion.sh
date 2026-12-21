@@ -38,6 +38,6 @@ BASE="$L/libutils.z.so $L/libc++.so $L/libipc_single.z.so $L/libipc_common.z.so 
 $CXX $INC -I$S/drivers_peripheral/motion/interfaces/v1_0 -fPIC -fvisibility=hidden -shared \
     -Wl,-soname,libhdi_motion_impl.z.so $QCOM/motion/motion_vdi.cpp $BASE -lohsensor $WORK/out-zink/link/libhilog.so $L/libbegetutil.z.so -pthread \
     -o $O/libhdi_motion_impl.z.so
-$CXX $INC $QCOM/motion/motion_hdi_publisher.cpp $L/libhdi.z.so $L/libhdi_base.z.so $BASE -ldl -pthread \
+$CXX $INC $QCOM/motion/motion_hdi_publisher.cpp $L/libhdi.z.so $L/libhdi_base.z.so $L/libbegetutil.z.so $BASE -ldl -pthread \
     -o $O/native_motion_hdi_publisher
 ls -l $O/libhdi_motion_impl.z.so $O/native_motion_hdi_publisher

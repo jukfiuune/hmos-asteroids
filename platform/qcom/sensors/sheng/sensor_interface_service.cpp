@@ -6,12 +6,27 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <hilog/log.h>
 #include <iproxy_broker.h>
 #include <map>
 #include <mutex>
 #include <set>
+#include <string>
+#include <thread>
 #include <time.h>
+#include <vector>
+
+extern "C" int SetParameter(const char *key, const char *value);
+
+#undef LOG_DOMAIN
+#undef LOG_TAG
+#define LOG_DOMAIN 0xD002515
+#define LOG_TAG "asteroids_sensor_hdi"
 
 namespace OHOS::HDI::Sensor::V3_1 {
 using namespace V3_0;
@@ -20,6 +35,55 @@ namespace {
 constexpr uint64_t LEGACY_CLIENT = UINT64_MAX;
 constexpr int64_t DEFAULT_INTERVAL_NS = 20000000;
 constexpr int32_t LOCAL_DEVICE = -1;
+// asteroids: the declared sensor list (asteroids-sensors.list): served at once, checked against SSC once it is up.
+constexpr char DECLARED_LIST[] = "/vendor/etc/asteroids/sensors.list";
+constexpr char DECLARED_PARAMETER[] = "asteroids.sensors.declared";
+
+struct Declared {
+    uint32_t kind = 0;
+    std::string name;
+    std::string vendor;
+    std::string firmware;  // empty: not declared
+    float maxRange = 0;
+    float accuracy = -1;  // negative: not declared
+    int64_t minDelay = 0;
+    int64_t maxDelay = 0;
+};
+
+std::vector<Declared> LoadDeclared()
+{
+    std::vector<Declared> list;
+    FILE *file = std::fopen(DECLARED_LIST, "re");
+    if (file == nullptr) {
+        HILOG_ERROR(LOG_CORE, "no declared sensor list %{public}s: the list waits for SSC", DECLARED_LIST);
+        return list;
+    }
+    char line[256];
+    while (std::fgets(line, sizeof(line), file) != nullptr) {
+        if (line[0] == '#' || line[0] == '\n') continue;
+        unsigned kind = 0;
+        char name[64], vendor[64], firmware[64], accuracy[32];
+        float range = 0;
+        long long minDelay = 0, maxDelay = 0;
+        if (std::sscanf(line, "%u %63s %63s %63s %f %31s %lld %lld", &kind, name, vendor, firmware, &range, accuracy,
+                &minDelay, &maxDelay) != 8 || SscKindType(kind) == nullptr) {
+            HILOG_ERROR(LOG_CORE, "declared sensor list: bad line \"%{public}s\"", line);
+            continue;
+        }
+        Declared entry;
+        entry.kind = kind;
+        entry.name = name;
+        entry.vendor = vendor;
+        entry.firmware = std::strcmp(firmware, "-") == 0 ? "" : firmware;
+        entry.maxRange = range;
+        entry.accuracy = std::strcmp(accuracy, "-") == 0 ? -1.0f : std::strtof(accuracy, nullptr);
+        entry.minDelay = minDelay;
+        entry.maxDelay = maxDelay;
+        list.push_back(entry);
+    }
+    std::fclose(file);
+    return list;
+}
 
 DeviceSensorInfo Identity(uint32_t kind)
 {
@@ -65,6 +129,12 @@ struct SensorInterfaceService::Impl {
     bool timeReady = false;
     std::atomic<int64_t> nextTimeRefresh{0};
     std::atomic<bool> stopped{false};
+    // asteroids: declared list mode (see LoadDeclared): discovery runs in this thread, never in a caller's.
+    std::vector<Declared> declared;
+    bool allDiscovered = false;  // under operationMutex
+    std::thread discoverer;
+    std::mutex wakeMutex;
+    std::condition_variable wake;
 
     Impl()
     {
@@ -75,10 +145,110 @@ struct SensorInterfaceService::Impl {
             stream.kind = KINDS[index];
             SscBackendCreate(stream.kind, &stream.backend);
         }
+        declared = LoadDeclared();
+        if (!declared.empty()) {
+            SetParameter(DECLARED_PARAMETER, "waiting");
+            discoverer = std::thread([this] { DiscoverDeclared(); });
+        }
+    }
+
+    const Declared *DeclaredFor(uint32_t kind) const
+    {
+        for (const auto &entry : declared) {
+            if (entry.kind == kind) return &entry;
+        }
+        return nullptr;
+    }
+
+    void StopDiscoverer()
+    {
+        stopped.store(true);
+        {
+            std::lock_guard<std::mutex> lock(wakeMutex);
+            wake.notify_all();
+        }
+        if (discoverer.joinable()) discoverer.join();
+    }
+
+    static int64_t NowMs()
+    {
+        timespec now{};
+        clock_gettime(CLOCK_BOOTTIME, &now);
+        return now.tv_sec * INT64_C(1000) + now.tv_nsec / 1000000;
+    }
+
+    // Discovers every declared kind (SSC may take seconds to come up after sscrpcd starts; each attempt may wait for
+    // its QRTR lookup), outside operationMutex so callers are never held up. Streams enabled meanwhile start as soon
+    // as their sensor is discovered. Then compares SSC's description with the declared one.
+    void DiscoverDeclared()
+    {
+        const int64_t start = NowMs();
+        unsigned backoff = 500;
+        while (!stopped.load()) {
+            bool all = true;
+            for (auto &stream : streams) {
+                if (DeclaredFor(stream.kind) == nullptr) continue;
+                {
+                    std::lock_guard<std::mutex> lock(operationMutex);
+                    if (stream.discovered) continue;
+                }
+                SscSensorInfo info{};
+                int32_t result = stream.backend == nullptr ? SSC_INVALID : SscBackendDiscover(stream.backend, &info);
+                std::lock_guard<std::mutex> lock(operationMutex);
+                if (stopped.load()) return;
+                HdfSensorInformation described{};
+                if (result == SSC_OK && info.available && info.type_matches) {
+                    stream.info = info;
+                    stream.discovered = Describe(stream, described);
+                }
+                if (!stream.discovered) {
+                    all = false;
+                    continue;
+                }
+                if (!stream.enabled.empty() && Apply(stream) != HDF_SUCCESS) {
+                    HILOG_ERROR(LOG_CORE, "kind %{public}u: starting the streams enabled before discovery failed",
+                        stream.kind);
+                }
+            }
+            if (all) break;
+            std::unique_lock<std::mutex> lock(wakeMutex);
+            wake.wait_for(lock, std::chrono::milliseconds(backoff), [this] { return stopped.load(); });
+            backoff = backoff < 2000 ? backoff * 2 : 2000;
+        }
+        if (stopped.load()) return;
+        std::lock_guard<std::mutex> lock(operationMutex);
+        allDiscovered = true;
+        unsigned mismatches = 0;
+        for (auto &stream : streams) {
+            const Declared *entry = DeclaredFor(stream.kind);
+            HdfSensorInformation real{};
+            if (entry == nullptr || !Describe(stream, real)) continue;
+            HILOG_WARN(LOG_CORE, "SSC kind %{public}u: %{public}s %{public}s firmware %{public}s range %{public}f "
+                "accuracy %{public}f delay %{public}lld..%{public}lld ns", stream.kind, real.sensorName.c_str(),
+                real.vendorName.c_str(), real.firmwareVersion.c_str(), real.maxRange, real.accuracy,
+                static_cast<long long>(real.minDelay), static_cast<long long>(real.maxDelay));
+            bool same = real.sensorName == entry->name && real.vendorName == entry->vendor &&
+                std::fabs(real.maxRange - entry->maxRange) <= 0.001f * std::max(1.0f, entry->maxRange) &&
+                real.minDelay == entry->minDelay && real.maxDelay == entry->maxDelay &&
+                (entry->firmware.empty() || real.firmwareVersion == entry->firmware) &&
+                (entry->accuracy < 0 || std::fabs(real.accuracy - entry->accuracy) <= 1e-6f);
+            if (!same) {
+                ++mismatches;
+                HILOG_ERROR(LOG_CORE, "kind %{public}u differs from the declared list (%{public}s %{public}s range "
+                    "%{public}f delay %{public}lld..%{public}lld): the sensor service keeps the declared values until "
+                    "the next boot; update asteroids-sensors.list", stream.kind, entry->name.c_str(),
+                    entry->vendor.c_str(), entry->maxRange, static_cast<long long>(entry->minDelay),
+                    static_cast<long long>(entry->maxDelay));
+            }
+        }
+        HILOG_WARN(LOG_CORE, "declared list checked against SSC after %{public}lld ms: %{public}u differences",
+            static_cast<long long>(NowMs() - start), mismatches);
+        SetParameter(DECLARED_PARAMETER, mismatches == 0 ? "match" : "mismatch");
     }
 
     ~Impl()
     {
+        StopDiscoverer();
         for (auto &stream : streams) {
             if (stream.backend != nullptr) {
                 SscBackendDestroy(stream.backend);
@@ -117,6 +287,41 @@ struct SensorInterfaceService::Impl {
         }
         stream.discovered = stream.info.available && stream.info.type_matches;
         return stream.discovered ? HDF_SUCCESS : HDF_FAILURE;
+    }
+
+    // The sensor's description from SSC's; false while its metadata is incomplete (then it is rediscovered).
+    bool Describe(Stream &stream, HdfSensorInformation &sensor)
+    {
+        const auto &native = stream.info;
+        // asteroids: on-change sensors (light, proximity) report no rates, and may lack a selected range or
+        // resolution: those come from the range list, or default.
+        const bool onChange = SscKindOnChange(stream.kind) != 0;
+        uint32_t required = onChange ? 0 : SSC_INFO_SELECTED_RANGE | SSC_INFO_SELECTED_RESOLUTION | SSC_INFO_RATES;
+        if ((native.present & required) != required || (!onChange && native.rate_count == 0)) {
+            // 元数据不完整时允许下一次重新发现
+            stream.discovered = false;
+            return false;
+        }
+        sensor.deviceSensorInfo = Identity(stream.kind);
+        sensor.sensorName = native.name;
+        sensor.vendorName = native.vendor;
+        sensor.firmwareVersion = std::to_string(native.version);
+        SscRange range = native.selected_range;
+        if (!(native.present & SSC_INFO_SELECTED_RANGE) && native.range_count > 0) {
+            range = native.ranges[0];
+        }
+        sensor.maxRange = std::max(std::fabs(range.minimum), std::fabs(range.maximum));
+        sensor.accuracy = (native.present & SSC_INFO_SELECTED_RESOLUTION) ? native.selected_resolution : 1.0f;
+        // 供体SensorService直接按纳秒接收HDI采样间隔
+        if (native.rate_count > 0) {
+            auto rates = std::minmax_element(native.rates_hz, native.rates_hz + native.rate_count);
+            sensor.minDelay = static_cast<int64_t>(1000000000.0 / *rates.second);
+            sensor.maxDelay = static_cast<int64_t>(1000000000.0 / *rates.first);
+        } else {
+            sensor.minDelay = 0;
+            sensor.maxDelay = 1000000000;
+        }
+        return true;
     }
 
     static void OnError(const SscBackendError *error, void *context)
@@ -180,6 +385,10 @@ struct SensorInterfaceService::Impl {
 
     int32_t Apply(Stream &stream)
     {
+        // asteroids: a declared sensor SSC has not described yet: DiscoverDeclared applies its requests later.
+        if (!stream.discovered) {
+            return HDF_SUCCESS;
+        }
         float rate = 0.0f;
         for (auto id : stream.enabled) {
             auto iterator = stream.intervals.find(id);
@@ -215,8 +424,16 @@ struct SensorInterfaceService::Impl {
     {
         std::lock_guard<std::mutex> lock(operationMutex);
         auto *stream = Find(identity);
-        if (stream == nullptr || !timeReady || Discover(*stream) != HDF_SUCCESS) {
+        if (stream == nullptr || !timeReady) {
             return HDF_ERR_INVALID_PARAM;
+        }
+        // asteroids: with a declared list, a declared sensor may be enabled before SSC has described it (it starts
+        // once discovered; never discover here, in the caller's thread); one not declared is not in the list.
+        if (!declared.empty() ? DeclaredFor(stream->kind) == nullptr : Discover(*stream) != HDF_SUCCESS) {
+            return HDF_ERR_INVALID_PARAM;
+        }
+        if (!stream->discovered && enabled) {
+            HILOG_WARN(LOG_CORE, "kind %{public}u enabled before SSC is up: starts once discovered", stream->kind);
         }
         const auto previous = stream->enabled;
         {
@@ -341,6 +558,7 @@ SensorInterfaceService::~SensorInterfaceService() = default;
 
 int32_t SensorInterfaceService::Shutdown()
 {
+    impl_->StopDiscoverer();  // it takes operationMutex: before ours
     std::lock_guard<std::mutex> lock(impl_->operationMutex);
     impl_->stopped.store(true);
     {
@@ -363,39 +581,31 @@ int32_t SensorInterfaceService::GetAllSensorInfo(std::vector<HdfSensorInformatio
 {
     std::lock_guard<std::mutex> lock(impl_->operationMutex);
     info.clear();
-    for (auto &stream : impl_->streams) {
-        if (impl_->Discover(stream) != HDF_SUCCESS) {
-            continue;
+    // asteroids: with a declared list, it is the answer until SSC has described every declared sensor, so the sensor
+    // service can start at boot (the display power manager and msdp look for sensors once, early).
+    if (!impl_->declared.empty() && !impl_->allDiscovered) {
+        for (const auto &entry : impl_->declared) {
+            HdfSensorInformation sensor{};
+            sensor.deviceSensorInfo = Identity(entry.kind);
+            sensor.sensorName = entry.name;
+            sensor.vendorName = entry.vendor;
+            sensor.firmwareVersion = entry.firmware.empty() ? "0" : entry.firmware;
+            sensor.maxRange = entry.maxRange;
+            sensor.accuracy = entry.accuracy < 0 ? 1.0f : entry.accuracy;
+            sensor.minDelay = entry.minDelay;
+            sensor.maxDelay = entry.maxDelay;
+            info.push_back(std::move(sensor));
         }
-        const auto &native = stream.info;
-        // asteroids: on-change sensors (light, proximity) report no rates, and may lack a selected range or
-        // resolution: those come from the range list, or default.
-        const bool onChange = SscKindOnChange(stream.kind) != 0;
-        uint32_t required = onChange ? 0 : SSC_INFO_SELECTED_RANGE | SSC_INFO_SELECTED_RESOLUTION | SSC_INFO_RATES;
-        if ((native.present & required) != required || (!onChange && native.rate_count == 0)) {
-            // 元数据不完整时允许下一次重新发现
-            stream.discovered = false;
+        HILOG_WARN(LOG_CORE, "served the declared sensor list (%{public}zu sensors), SSC not yet up", info.size());
+        return HDF_SUCCESS;
+    }
+    for (auto &stream : impl_->streams) {
+        if (!impl_->declared.empty() && impl_->DeclaredFor(stream.kind) == nullptr) {
             continue;
         }
         HdfSensorInformation sensor{};
-        sensor.deviceSensorInfo = Identity(stream.kind);
-        sensor.sensorName = native.name;
-        sensor.vendorName = native.vendor;
-        sensor.firmwareVersion = std::to_string(native.version);
-        SscRange range = native.selected_range;
-        if (!(native.present & SSC_INFO_SELECTED_RANGE) && native.range_count > 0) {
-            range = native.ranges[0];
-        }
-        sensor.maxRange = std::max(std::fabs(range.minimum), std::fabs(range.maximum));
-        sensor.accuracy = (native.present & SSC_INFO_SELECTED_RESOLUTION) ? native.selected_resolution : 1.0f;
-        // 供体SensorService直接按纳秒接收HDI采样间隔
-        if (native.rate_count > 0) {
-            auto rates = std::minmax_element(native.rates_hz, native.rates_hz + native.rate_count);
-            sensor.minDelay = static_cast<int64_t>(1000000000.0 / *rates.second);
-            sensor.maxDelay = static_cast<int64_t>(1000000000.0 / *rates.first);
-        } else {
-            sensor.minDelay = 0;
-            sensor.maxDelay = 1000000000;
+        if (impl_->Discover(stream) != HDF_SUCCESS || !impl_->Describe(stream, sensor)) {
+            continue;
         }
         info.push_back(std::move(sensor));
     }
