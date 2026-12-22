@@ -167,7 +167,7 @@ index 13fc7b0..9c54ea5 100644
  
  struct dri2_egl_sync {
 diff --git a/src/egl/drivers/dri2/platform_ohos.c b/src/egl/drivers/dri2/platform_ohos.c
-index a80db40..f49629a 100644
+index a80db40..7a8c27f 100644
 --- a/src/egl/drivers/dri2/platform_ohos.c
 +++ b/src/egl/drivers/dri2/platform_ohos.c
 @@ -1,7 +1,12 @@
@@ -300,11 +300,10 @@ index a80db40..f49629a 100644
  
        dri2_surf->window = window;
     }
-@@ -107,17 +195,161 @@ static EGLBoolean
+@@ -107,17 +195,164 @@ static EGLBoolean
  ohos_swap_buffers(_EGLDisplay *disp, _EGLSurface *draw)
  {
     struct dri2_egl_surface *dri2_surf = dri2_egl_surface(draw);
--
 +   struct ohos_egl_surface *ohos_surf = (struct ohos_egl_surface *)dri2_surf;
 +
 +   if (dri2_surf->window) {
@@ -337,8 +336,9 @@ index a80db40..f49629a 100644
 +      }
 +      errno = saved_errno;
 +   }
-    driSwapBuffers(dri2_surf->dri_drawable);
- 
++   /* asteroids: a frame that did not reach the window is the app's to know (EGL_FALSE), not dropped in silence */
++   const bool lost = kopperSwapBuffers(dri2_surf->dri_drawable, 0) < 0;
++
 +   if (ohos_surf->resize_pending) {
 +      const int saved_errno = errno;
 +      int width = 0;
@@ -355,9 +355,12 @@ index a80db40..f49629a 100644
 +                          ohos_surf->old_width, ohos_surf->old_height);
 +      errno = saved_errno;
 +   }
-    return EGL_TRUE;
- }
++   if (lost)
++      return _eglError(EGL_BAD_ALLOC, "eglSwapBuffers: no image for the window, frame lost");
++   return EGL_TRUE;
++}
  
+-   driSwapBuffers(dri2_surf->dri_drawable);
 +/* 将原生缓冲映射为保留通道顺序的共享图像 */
 +static _EGLImage *
 +ohos_create_image(_EGLDisplay *disp, _EGLContext *ctx, EGLenum target,
@@ -392,7 +395,8 @@ index a80db40..f49629a 100644
 +      _eglError(EGL_BAD_MATCH, "ohos_create_image: dma-buf import unavailable");
 +      return NULL;
 +   }
-+
+ 
+-   return EGL_TRUE;
 +   /* 通过原厂接口解包真实载体 */
 +   handle = OH_NativeWindow_GetBufferHandleFromNative(native);
 +   if (!ohos_native_image_layout(handle, &layout) ||
@@ -453,8 +457,8 @@ index a80db40..f49629a 100644
 +   }
 +   dri2_egl_image(image)->ohos_buffer = native;
 +   return image;
-+}
-+
+ }
+ 
  static const struct dri2_egl_display_vtbl dri2_ohos_display_vtbl = {
     .create_window_surface = ohos_create_window_surface,
     .create_pbuffer_surface = ohos_create_pbuffer_surface,
@@ -464,7 +468,7 @@ index a80db40..f49629a 100644
     .get_dri_drawable = dri2_surface_get_dri_drawable,
     .swap_buffers = ohos_swap_buffers,
  };
-@@ -174,6 +406,35 @@ ohos_drawable_info(struct dri_drawable *draw, int *x, int *y, int *w, int *h,
+@@ -174,6 +409,35 @@ ohos_drawable_info(struct dri_drawable *draw, int *x, int *y, int *w, int *h,
                     void *loaderPrivate)
  {
     struct dri2_egl_surface *dri2_surf = loaderPrivate;
@@ -500,7 +504,7 @@ index a80db40..f49629a 100644
  
     *x = *y = 0;
     *w = dri2_surf->base.Width;
-@@ -296,7 +557,7 @@ EGLBoolean
+@@ -296,7 +560,7 @@ EGLBoolean
  dri2_initialize_ohos(_EGLDisplay *disp)
  {
     const char *err;
@@ -509,7 +513,7 @@ index a80db40..f49629a 100644
     if (!dri2_dpy)
        return EGL_FALSE;
  
-@@ -317,6 +578,7 @@ dri2_initialize_ohos(_EGLDisplay *disp)
+@@ -317,6 +581,7 @@ dri2_initialize_ohos(_EGLDisplay *disp)
     ohos_add_configs_for_visuals(disp);
  
     disp->Extensions.KHR_image = EGL_TRUE;
@@ -517,7 +521,7 @@ index a80db40..f49629a 100644
  
     /* Fill vtbl last to prevent accidentally calling virtual function during
      * initialization.
-@@ -326,6 +588,6 @@ dri2_initialize_ohos(_EGLDisplay *disp)
+@@ -326,6 +591,6 @@ dri2_initialize_ohos(_EGLDisplay *disp)
     return EGL_TRUE;
  
  cleanup:
@@ -901,10 +905,35 @@ index 5354bc0..351128b 100644
        struct pipe_resource *pres = (void*)entry->key;
        pipe_resource_reference(&pres, NULL);
 diff --git a/src/gallium/drivers/zink/zink_kopper.c b/src/gallium/drivers/zink/zink_kopper.c
-index 5fa43f4..baf5cb4 100644
+index 5fa43f4..41745c0 100644
 --- a/src/gallium/drivers/zink/zink_kopper.c
 +++ b/src/gallium/drivers/zink/zink_kopper.c
-@@ -311,7 +311,9 @@ kopper_CreateSwapchain(struct zink_screen *screen, struct kopper_displaytarget *
+@@ -259,7 +259,14 @@ zink_kopper_deinit_displaytarget(struct zink_screen *screen, struct kopper_displ
+    _mesa_hash_table_remove(&screen->dts, he);
+    simple_mtx_unlock(&screen->dt_lock);
+    destroy_swapchain(screen, cdt->swapchain);
+-   prune_old_swapchains(screen, cdt, true);
++   /* Every batch and present that uses a swapchain holds a reference to the displaytarget, and the last one is gone:
++    * the old swapchains are idle too. Their batch_uses may point to a batch state that has been reused since, which
++    * reads as unflushed: prune_old_swapchains gave up on those and they leaked. */
++   while (cdt->old_swapchain) {
++      struct kopper_swapchain *cswap = cdt->old_swapchain;
++      cdt->old_swapchain = cswap->next;
++      destroy_swapchain(screen, cswap);
++   }
+    VKSCR(DestroySurfaceKHR)(screen->instance, cdt->surface, NULL);
+    cdt->swapchain = cdt->old_swapchain = NULL;
+    cdt->surface = VK_NULL_HANDLE;
+@@ -280,7 +287,7 @@ kopper_CreateSwapchain(struct zink_screen *screen, struct kopper_displaytarget *
+    bool has_alpha = cdt->info.has_alpha && (cdt->caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR);
+    if (cdt->swapchain) {
+       cswap->scci = cdt->swapchain->scci;
+-      cswap->scci.oldSwapchain = cdt->swapchain->swapchain;
++      cswap->scci.oldSwapchain = cdt->retired ? VK_NULL_HANDLE : cdt->swapchain->swapchain;
+    } else {
+       cswap->scci.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+       cswap->scci.pNext = NULL;
+@@ -311,7 +318,9 @@ kopper_CreateSwapchain(struct zink_screen *screen, struct kopper_displaytarget *
     } else {
        cswap->scci.minImageCount = cdt->caps.minImageCount;
     }
@@ -915,7 +944,7 @@ index 5fa43f4..baf5cb4 100644
     if (cdt->formats[1])
        cswap->scci.pNext = &cdt->format_list;
  
-@@ -347,8 +349,15 @@ kopper_CreateSwapchain(struct zink_screen *screen, struct kopper_displaytarget *
+@@ -347,8 +356,15 @@ kopper_CreateSwapchain(struct zink_screen *screen, struct kopper_displaytarget *
        cswap->scci.imageExtent.height = h;
        break;
     case KOPPER_OHOS:
@@ -933,6 +962,118 @@ index 5fa43f4..baf5cb4 100644
        break;
     default:
        unreachable("unknown display platform");
+@@ -369,6 +385,8 @@ kopper_CreateSwapchain(struct zink_screen *screen, struct kopper_displaytarget *
+    }
+    if (error != VK_SUCCESS) {
+        mesa_loge("CreateSwapchainKHR failed with %s\n", vk_Result_to_str(error));
++       cdt->retired = cdt->swapchain && error != VK_ERROR_NATIVE_WINDOW_IN_USE_KHR;
++       util_queue_fence_destroy(&cswap->present_fence);
+        free(cswap);
+        *result = error;
+        return NULL;
+@@ -420,14 +438,28 @@ update_swapchain(struct zink_screen *screen, struct kopper_displaytarget *cdt, u
+    struct kopper_swapchain *cswap = kopper_CreateSwapchain(screen, cdt, w, h, &error);
+    if (!cswap)
+       return error;
++   error = kopper_GetSwapchainImages(screen, cswap);
++   if (error != VK_SUCCESS) {
++      /* without its images it's no use: keep the old one, which is retired now */
++      cdt->retired = !!cdt->swapchain;
++      util_queue_fence_destroy(&cswap->present_fence);
++      VKSCR(DestroySwapchainKHR)(screen->dev, cswap->swapchain, NULL);
++      if (cswap->presents)
++         _mesa_hash_table_destroy(cswap->presents, NULL);
++      free(cswap->images);
++      free(cswap);
++      return error;
++   }
++   cdt->retired = false;
+    prune_old_swapchains(screen, cdt, false);
++   /* append (the walk must not write through pswap: that dropped, and leaked, the swapchains still in use) */
+    struct kopper_swapchain **pswap = &cdt->old_swapchain;
+    while (*pswap)
+-      *pswap = (*pswap)->next;
++      pswap = &(*pswap)->next;
+    *pswap = cdt->swapchain;
+    cdt->swapchain = cswap;
+ 
+-   return kopper_GetSwapchainImages(screen, cdt->swapchain);
++   return VK_SUCCESS;
+ }
+ 
+ struct kopper_displaytarget *
+@@ -552,6 +584,8 @@ zink_kopper_displaytarget_create(struct zink_screen *screen, unsigned tex_usage,
+ 
+ //moar cleanup
+ out:
++   if (cdt->surface)
++      VKSCR(DestroySurfaceKHR)(screen->instance, cdt->surface, NULL);
+    FREE(cdt);
+    return NULL;
+ }
+@@ -586,8 +620,11 @@ kopper_acquire(struct zink_screen *screen, struct zink_resource *res, uint64_t t
+       if (res->obj->new_dt) {
+          VkResult error = update_swapchain(screen, cdt, res->base.b.width0, res->base.b.height0);
+          zink_screen_handle_vkresult(screen, error);
+-         if (error != VK_SUCCESS)
++         if (error != VK_SUCCESS) {
++            if (acquire)
++               VKSCR(DestroySemaphore)(screen->dev, acquire, NULL);
+             return error;
++         }
+          res->obj->new_dt = false;
+          res->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+          res->obj->access = 0;
+@@ -669,6 +706,15 @@ kill_swapchain(struct zink_context *ctx, struct zink_resource *res)
+    mesa_loge("zink: swapchain killed %p\n", res);
+    zink_batch_reference_resource(ctx, res);
+    struct pipe_resource *pres = screen->base.resource_create(&screen->base, &res->base.b);
++   if (!pres) {
++      /* No image to take its place either: res stays a swapchain without an image, whose every acquire fails and
++       * comes back here, until the swap drops it (upstream dereferences NULL). */
++      res->obj->dt_idx = UINT32_MAX;
++      res->obj->new_dt = true;
++      ((struct kopper_displaytarget *)res->obj->dt)->frame_lost = true;
++      mesa_loge("zink: no memory for an image in place of swapchain %p", res);
++      return;
++   }
+    zink_resource_object_reference(screen, &res->obj, zink_resource(pres)->obj);
+    res->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    res->swapchain = false;
+@@ -707,12 +753,13 @@ zink_kopper_acquire(struct zink_context *ctx, struct zink_resource *res, uint64_
+          res->base.b.width0 = ctx->swapchain_size.width;
+          res->base.b.height0 = ctx->swapchain_size.height;
+       }
++      cdt->frame_lost = false;
+    } else if (is_swapchain_kill(ret)) {
+       kill_swapchain(ctx, res);
++      return false;
+    }
+-   bool is_kill = is_swapchain_kill(ret);
+    zink_batch_usage_set(&cdt->swapchain->batch_uses, ctx->bs);
+-   return !is_kill;
++   return true;
+ }
+ 
+ VkSemaphore
+@@ -720,6 +767,8 @@ zink_kopper_acquire_submit(struct zink_screen *screen, struct zink_resource *res
+ {
+    assert(res->obj->dt);
+    struct kopper_displaytarget *cdt = res->obj->dt;
++   if (cdt->frame_lost && res->obj->dt_idx == UINT32_MAX)
++      return VK_NULL_HANDLE; /* no image: see kill_swapchain */
+    assert(res->obj->dt_idx != UINT32_MAX);
+    if (cdt->swapchain->images[res->obj->dt_idx].dt_has_data)
+       return VK_NULL_HANDLE;
+@@ -1190,7 +1239,7 @@ zink_kopper_check(struct pipe_resource *pres)
+    if (!res->obj->dt)
+       return false;
+    struct kopper_displaytarget *cdt = res->obj->dt;
+-   return !cdt->is_kill;
++   return !cdt->is_kill && !cdt->frame_lost;
+ }
+ 
+ void
 diff --git a/src/gallium/drivers/zink/zink_render_pass.c b/src/gallium/drivers/zink/zink_render_pass.c
 index 8c457e2..63e6724 100644
 --- a/src/gallium/drivers/zink/zink_render_pass.c
@@ -957,7 +1098,7 @@ index 8c457e2..63e6724 100644
                                   src_view, &dstbox, ctx->fb_state.width, ctx->fb_state.height,
                                   PIPE_MASK_RGBAZS, PIPE_TEX_FILTER_NEAREST, NULL,
 diff --git a/src/gallium/drivers/zink/zink_screen.c b/src/gallium/drivers/zink/zink_screen.c
-index 535d5db..2689278 100644
+index 535d5db..0b19569 100644
 --- a/src/gallium/drivers/zink/zink_screen.c
 +++ b/src/gallium/drivers/zink/zink_screen.c
 @@ -51,6 +51,11 @@
@@ -1001,7 +1142,18 @@ index 535d5db..2689278 100644
        ? DRM_PRIME_CAP_IMPORT | DRM_PRIME_CAP_EXPORT : 0;
  #else
        0;
-@@ -2353,51 +2365,53 @@ VkSemaphore
+@@ -1822,7 +1834,9 @@ zink_flush_frontbuffer(struct pipe_screen *pscreen,
+ 
+    if (!zink_kopper_acquired(res->obj->dt, res->obj->dt_idx)) {
+       /* swapbuffers to an undefined surface: acquire and present garbage */
+-      zink_kopper_acquire(ctx, res, UINT64_MAX);
++      if (!zink_kopper_acquire(ctx, res, UINT64_MAX))
++         /* nothing to present: the swap reports it (zink_kopper_check) */
++         return;
+       zink_resource_reference(&ctx->needs_present, res);
+       /* set batch usage to submit acquire semaphore */
+       zink_batch_resource_usage_set(ctx->bs, res, true, false);
+@@ -2353,51 +2367,53 @@ VkSemaphore
  zink_screen_export_dmabuf_semaphore(struct zink_screen *screen, struct zink_resource *res)
  {
     VkSemaphore sem = VK_NULL_HANDLE;
@@ -1085,7 +1237,7 @@ index 535d5db..2689278 100644
        VKSCR(DestroySemaphore)(screen->dev, sem, NULL);
        return VK_NULL_HANDLE;
     }
-@@ -2406,49 +2420,49 @@ zink_screen_export_dmabuf_semaphore(struct zink_screen *screen, struct zink_reso
+@@ -2406,49 +2422,49 @@ zink_screen_export_dmabuf_semaphore(struct zink_screen *screen, struct zink_reso
  }
  
  bool
@@ -2373,3 +2525,188 @@ index 0000000..338a8d0
 +}
 +
 +#endif
+diff --git a/src/gallium/drivers/zink/zink_blit.c b/src/gallium/drivers/zink/zink_blit.c
+index c207e69..d445b86 100644
+--- a/src/gallium/drivers/zink/zink_blit.c
++++ b/src/gallium/drivers/zink/zink_blit.c
+@@ -70,6 +70,8 @@ blit_resolve(struct zink_context *ctx, const struct pipe_blit_info *info, bool *
+ 
+    if (src->obj->dt)
+       *needs_present_readback = zink_kopper_acquire_readback(ctx, src, &use_src);
++   if (!use_src)
++      return false; /* the window has no image */
+ 
+    zink_resource_setup_transfer_layouts(ctx, use_src, dst);
+    VkCommandBuffer cmdbuf = *needs_present_readback ?
+@@ -275,6 +277,8 @@ blit_native(struct zink_context *ctx, const struct pipe_blit_info *info, bool *n
+ 
+    if (src->obj->dt)
+       *needs_present_readback = zink_kopper_acquire_readback(ctx, src, &use_src);
++   if (!use_src)
++      return false; /* the window has no image */
+ 
+    zink_resource_setup_transfer_layouts(ctx, use_src, dst);
+    VkCommandBuffer cmdbuf = *needs_present_readback ?
+@@ -384,6 +388,8 @@ zink_blit(struct pipe_context *pctx,
+    if (src->obj->dt) {
+       zink_fb_clears_apply_region(ctx, info->src.resource, zink_rect_from_box(&info->src.box));
+       needs_present_readback = zink_kopper_acquire_readback(ctx, src, &use_src);
++      if (!use_src)
++         goto end; /* the window has no image */
+    }
+ 
+    /* this is discard_only because we're about to start a renderpass that will
+diff --git a/src/gallium/drivers/zink/zink_context.c b/src/gallium/drivers/zink/zink_context.c
+index 9bc47a5..3a3b1aa 100644
+--- a/src/gallium/drivers/zink/zink_context.c
++++ b/src/gallium/drivers/zink/zink_context.c
+@@ -4722,6 +4722,8 @@ zink_copy_image_buffer(struct zink_context *ctx, struct zink_resource *dst, stru
+       assert(!(map_flags & PIPE_MAP_UNSYNCHRONIZED));
+       if (zink_is_swapchain(img))
+          needs_present_readback = zink_kopper_acquire_readback(ctx, img, &use_img);
++      if (!use_img)
++         return; /* the window has no image */
+       zink_screen(ctx->base.screen)->image_barrier(ctx, use_img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, 0);
+       zink_resource_buffer_transfer_dst_barrier(ctx, buf, dstx, src_box->width);
+    }
+diff --git a/src/gallium/drivers/zink/zink_kopper.h b/src/gallium/drivers/zink/zink_kopper.h
+index 9fcf01a..8c62a0e 100644
+--- a/src/gallium/drivers/zink/zink_kopper.h
++++ b/src/gallium/drivers/zink/zink_kopper.h
+@@ -97,6 +97,12 @@ struct kopper_displaytarget
+    VkImageFormatListCreateInfo format_list;
+    enum kopper_type type;
+    bool is_kill;
++   /* The last vkCreateSwapchainKHR failed. That retired cdt->swapchain all the same: the surface has none now, and the
++    * next creation must not name it as oldSwapchain. */
++   bool retired;
++   /* The last acquire failed and there was no memory for an ordinary image in the swapchain's place either
++    * (kill_swapchain): this frame has no image at all. Reported by the swap (zink_kopper_check). */
++   bool frame_lost;
+    VkPresentModeKHR present_mode;
+    unsigned readback_counter;
+ 
+diff --git a/src/gallium/frontends/dri/dri2.c b/src/gallium/frontends/dri/dri2.c
+index d7d0b17..cc32aad 100644
+--- a/src/gallium/frontends/dri/dri2.c
++++ b/src/gallium/frontends/dri/dri2.c
+@@ -1873,9 +1873,10 @@ dri_set_damage_region(struct dri_drawable *drawable, unsigned int nrects, int *r
+       else
+          resource = drawable->textures[ST_ATTACHMENT_BACK_LEFT];
+ 
+-      screen->set_damage_region(screen, resource,
+-                                drawable->num_damage_rects,
+-                                drawable->damage_rects);
++      if (resource)
++         screen->set_damage_region(screen, resource,
++                                   drawable->num_damage_rects,
++                                   drawable->damage_rects);
+    }
+ }
+ 
+diff --git a/src/gallium/frontends/dri/dri_drawable.c b/src/gallium/frontends/dri/dri_drawable.c
+index c909967..b8c4f16 100644
+--- a/src/gallium/frontends/dri/dri_drawable.c
++++ b/src/gallium/frontends/dri/dri_drawable.c
+@@ -96,9 +96,11 @@ dri_st_framebuffer_validate(struct st_context *st,
+        pscreen->set_damage_region) {
+       struct pipe_resource *resource = textures[ST_ATTACHMENT_BACK_LEFT];
+ 
+-      pscreen->set_damage_region(pscreen, resource,
+-                                 drawable->num_damage_rects,
+-                                 drawable->damage_rects);
++      /* no back buffer: could not be allocated, the swap reports it and tries again (kopperSwapBuffersWithDamage) */
++      if (resource)
++         pscreen->set_damage_region(pscreen, resource,
++                                    drawable->num_damage_rects,
++                                    drawable->damage_rects);
+    }
+ 
+    if (!out)
+diff --git a/src/gallium/frontends/dri/kopper.c b/src/gallium/frontends/dri/kopper.c
+index 1ec930e..a2485f6 100644
+--- a/src/gallium/frontends/dri/kopper.c
++++ b/src/gallium/frontends/dri/kopper.c
+@@ -322,7 +322,8 @@ XXX do this once swapinterval is hooked up
+             assert(data);
+             drawable->textures[statts[i]] =
+                screen->base.screen->resource_create_drawable(screen->base.screen, &templ, data);
+-            drawable->window_valid = !!drawable->textures[statts[i]];
++            if (data == &drawable->info)
++               drawable->window_valid = !!drawable->textures[statts[i]];
+          }
+ #ifdef VK_USE_PLATFORM_XCB_KHR
+          else if (is_pixmap && statts[i] == ST_ATTACHMENT_FRONT_LEFT && !screen->is_sw) {
+@@ -343,9 +344,10 @@ XXX do this once swapinterval is hooked up
+          drawable->msaa_textures[statts[i]] =
+             screen->base.screen->resource_create(screen->base.screen, &templ);
+ 
+-         dri_pipe_blit(ctx->st->pipe,
+-                       drawable->msaa_textures[statts[i]],
+-                       drawable->textures[statts[i]]);
++         if (drawable->msaa_textures[statts[i]] && drawable->textures[statts[i]])
++            dri_pipe_blit(ctx->st->pipe,
++                          drawable->msaa_textures[statts[i]],
++                          drawable->textures[statts[i]]);
+       }
+    }
+ }
+@@ -525,6 +527,21 @@ kopper_init_drawable(struct dri_drawable *drawable, bool isPixmap, int alphaBits
+    drawable->is_window = !isPixmap && drawable->info.bos.sType != 0;
+ }
+ 
++/* The window's swapchain, or its next image, could not be created (out of memory, or the window is gone): the frame
++ * went to an ordinary image that no one shows, or nowhere. Drops what stood in for the back buffer, so that the next
++ * frame creates the swapchain again (once a frame, not at every draw), and has the swap fail, so that the app knows.
++ * Without this the window stays frozen for as long as the app keeps its surface. */
++static int64_t
++kopper_lose_frame(struct dri_drawable *drawable)
++{
++   mesa_loge("kopper: window %p has no swapchain image: frame lost, trying again at the next one", drawable);
++   for (unsigned i = 0; i < ST_ATTACHMENT_DEPTH_STENCIL; i++)
++      pipe_resource_reference(&drawable->textures[i], NULL);
++   drawable->window_valid = false;
++   dri_invalidate_drawable(drawable);
++   return -1;
++}
++
+ int64_t
+ kopperSwapBuffersWithDamage(struct dri_drawable *drawable, uint32_t flush_flags, int nrects, const int *rects)
+ {
+@@ -535,7 +552,7 @@ kopperSwapBuffersWithDamage(struct dri_drawable *drawable, uint32_t flush_flags,
+       return 0;
+ 
+    ptex = drawable->textures[ST_ATTACHMENT_BACK_LEFT];
+-   if (!ptex)
++   if (!ptex && !drawable->is_window)
+       return 0;
+ 
+    /* ensure invalidation is applied before renderpass ends */
+@@ -547,12 +564,18 @@ kopperSwapBuffersWithDamage(struct dri_drawable *drawable, uint32_t flush_flags,
+     */
+    _mesa_glthread_finish(ctx->st->ctx);
+ 
++   /* Its last commands may have allocated the back buffer (after kopper_lose_frame it starts from none). */
++   ptex = drawable->textures[ST_ATTACHMENT_BACK_LEFT];
++
+    drawable->texture_stamp = drawable->lastStamp - 1;
+ 
+    dri_flush(ctx, drawable,
+              __DRI2_FLUSH_DRAWABLE | __DRI2_FLUSH_CONTEXT | flush_flags,
+              __DRI2_THROTTLE_SWAPBUFFER);
+ 
++   if (drawable->is_window && (!ptex || !drawable->window_valid))
++      return kopper_lose_frame(drawable);
++
+    struct pipe_box stack_boxes[64];
+    if (nrects > ARRAY_SIZE(stack_boxes))
+       nrects = 0;
+@@ -566,7 +589,7 @@ kopperSwapBuffersWithDamage(struct dri_drawable *drawable, uint32_t flush_flags,
+ 
+    kopper_copy_to_front(ctx->st->pipe, drawable, ptex, nrects, stack_boxes);
+    if (drawable->is_window && !zink_kopper_check(ptex))
+-      return -1;
++      return kopper_lose_frame(drawable);
+    if (!drawable->textures[ST_ATTACHMENT_FRONT_LEFT]) {
+       return 0;
+    }
