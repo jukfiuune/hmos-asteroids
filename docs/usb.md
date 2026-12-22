@@ -48,7 +48,7 @@ Not the donor's own implementations: they drive Huawei's kernel (gadget `g1`, `f
 server is the donor's (media library). The host side is the donor's too: `usb_service` (SA 4201) carries it in its own process; the
 publisher only loads it when a PC or a device shows up.
 
-**Lock screen.** While the phone is locked, or its lock state can't be read, only opening and closing a session and the
+**Lock screen.** (`IsLocked` returns 77856768 on success, not 0; image 57f29e4f took that for an error, so it refused everything, even unlocked.) While the phone is locked, or its lock state can't be read, only opening and closing a session and the
 device description are answered: no storage, no names, no files. A transfer that is running when the screen locks is allowed to
 finish that one file; the next is refused. Nothing is offered until the user picks file transfer.
 

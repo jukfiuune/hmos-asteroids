@@ -82,6 +82,10 @@ int64_t Now()
  * never freed, so the reference is kept. */
 struct Ref { void *object; ~Ref() {} };
 
+/* What IsLocked returns when it has answered: the ScreenLock service's own error base plus 0, not 0 (libscreenlock_server:
+ * it stores the state, then returns this; seen on the phone 2026-12-22). 0 is accepted too, should a version return it. */
+constexpr int32_t E_SCREENLOCK_OK = 0x04a40000;
+
 /* Locked unless the service clearly says otherwise: no library, no service, before the first unlock, any error. */
 bool Locked()
 {
@@ -107,6 +111,7 @@ bool Locked()
     void *manager = instance().object;
     int32_t rc = manager ? isLocked(manager, &locked) : -1;
     static int32_t last = 0;
+    if (rc == E_SCREENLOCK_OK) rc = 0;
     if (rc != last) { Log("lock state query: %d%s", rc, rc ? " (counts as locked)" : ""); last = rc; }
     state = rc != 0 || locked;
     at = Now();

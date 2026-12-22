@@ -2,6 +2,9 @@
 
 State 2026-12-22: steps 0 to 7 ran on the phone and passed, with one finding in step 7 (GPU page faults, gaps L26); 8 to 14 have not
 run. `S2 auto` runs 8 to 14 in one go: it sees the user's file transfer, lock and unlock by itself and renews the timer while it waits.
+Second attempt the same evening: file transfer chosen in the UI at 19:09, the PC saw it, debug link back
+after the change; then every operation was refused although the phone was unlocked: the HDI took the lock service's success code for an
+error. Fixed in the source; no copy, kill or lock step has passed on the phone yet.
 The write needed the user's yes. Commands are
 `scripts/usb-stage2.sh <step>` (S2 below), run from the USB branch's worktree on the PC the phone is plugged into. Each ends
 with `STEP PASSED` or `STEP FAILED`; on a failure stop there and report, unless this sheet says otherwise.

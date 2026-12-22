@@ -194,7 +194,7 @@ midlock)
 auto)
     link || exit 1
     say "waiting for the phone to be unlocked"; wait_lock false 900 || { no "not unlocked"; end; }
-    say "USER: choose file transfer"; wait_mtp 900 || { ph '/asteroids/bin/usbguard confirm'; no "file transfer was not chosen (timer off)"; end; }
+    say "USER: choose file transfer"; wait_mtp 1800 || { ph '/asteroids/bin/usbguard confirm'; no "file transfer was not chosen (timer off)"; end; }
     confirmed; [ $bad = 0 ] || end
     say "files"; "$0" files || { no "files"; end; }
     ph '/asteroids/bin/usbguard arm 300' >/dev/null; say "kill"; "$0" kill || { no "kill"; end; }
