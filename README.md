@@ -94,7 +94,9 @@ sudo. Every download is checked against its sha256; `FETCH_CACHE=<dir>` makes `f
 
 **One file can't be downloaded any more**: `busybox-static-1.37.0-r31.apk`, as Alpine v3.24 built it (sha256
 `965777e0...17bc75`, [build/fetch-cache.txt](build/fetch-cache.txt)). `fetch-sources.sh tools` stops there unless you have
-a copy. Any static arm64 BusyBox 1.37 with Alpine's applets should do: put it at
+a copy. Alpine's own servers and archives don't have that build any more. The Internet Archive has a capture of Alpine's
+URL with these bytes (2026-11-29; it isn't Alpine's, so nothing here downloads from it): save it under that name in
+`FETCH_CACHE`, where the sha256 is checked. Any other static arm64 BusyBox 1.37 with Alpine's applets should do: put it at
 `$HARMONY_BUILD/tools/busybox/x/bin/busybox.static` before running it, and the check is skipped. That is untested, and
 your images' hashes will differ from [build/expected-hashes.txt](build/expected-hashes.txt).
 
