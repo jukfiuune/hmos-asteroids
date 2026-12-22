@@ -232,6 +232,12 @@ render_service's shader_cache don't match them.
 | donor, same, Turnip `sysmem` / `gmem` / `flushall,syncdraw` | 10 / 4 / 5 | 10 / 4 / 5 |
 | patched (bind), shader_cache kept | 27 | 0 |
 | donor again | 7 | 7 |
+| **patched, installed (asteroids 12f28f84), fresh boot**: 25 after folder and Home, 4 page swipes, 4 screen off/on | 33 | 0 |
 
 Ruled out: display planes (render_service's snapshot has it), GMEM and stale bin state, missing cache flushes, the copy itself
 (its flag buffer, read from memory, is right for the whole copied area), a stale 2D scissor (good frames have it too).
+
+On that boot (2026-12-22): YouTube, a landscape video (4 screen-size imports to 7 and back to 4) and Reels are right, as are
+Settings, Gallery, Music, Video, the browser and the control centre. Five YouTube passes leave render_service with the same 30
+imports each time, 43.5 MiB: the 4 screen buffers of the earlier 42.1 MiB and 26 small 132 KiB buffers of SceneBoard's
+instead of 15. The GPU faults of L18 are still there (73 lines in the kernel log after 19 minutes).
