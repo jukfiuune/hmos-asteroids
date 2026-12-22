@@ -34,18 +34,27 @@ serial() {
 # Commands that must not run twice go through ph only after a shell was seen to answer.
 ph() { if [ "$(net 'echo up')" = up ]; then net "$1"; elif [ "$(serial 'echo up')" = up ]; then echo "(serial shell)" >&2; serial "$1"; else echo "NO SHELL ANSWERS" >&2; return 1; fi; }
 link() {   # <seconds>: waits for a shell; says which answer
-    local end=$((SECONDS + $1)) n= s= i fixed=
+    local end=$((SECONDS + $1)) n= s= i next=0
     while [ $SECONDS -lt $end ]; do
         [ "$(net 'echo up')" = up ] && n=yes; [ "$(serial 'echo up')" = up ] && s=yes
         [ -n "$n" ] && [ -n "$s" ] && break
         i=$(iface)
-        if [ -z "$n" ] && [ -n "$i" ] && [ -z "$fixed" ]; then     # no root needed: NetworkManager's own permissions
+        # No root needed: NetworkManager's own permissions. Not while it still has its first name (usb0), and again if taken again.
+        if [ -z "$n" ] && [ -n "$i" ] && [ "$i" != usb0 ] && [ $SECONDS -ge $next ]; then
             echo "  network shell silent on $i: $(nmcli -g GENERAL.STATE,GENERAL.NM-MANAGED device show "$i" 2>&1 | tr '\n' ' '); taking it back"
-            nmcli device set "$i" managed yes; nmcli -w 8 device connect "$i" >/dev/null 2>&1; fixed=1
+            nmcli device set "$i" managed yes; nmcli -w 8 device connect "$i" >/dev/null 2>&1; next=$((SECONDS + 5))
         fi
         sleep 1
     done
     echo "  network shell: ${n:-NO}, serial shell: ${s:-NO}"; [ -n "$n$s" ]
+}
+# <seconds>: until usbguard itself says it is back to debug only; a fixed wait once looked just before the change.
+debug_only() {
+    local end=$((SECONDS + $1)) st
+    while [ $SECONDS -lt $end ]; do
+        st=$(ph '$U status' 2>/dev/null); case "$st" in *mode=debug*bound=1*lease=0*) echo "$st"; return 0;; esac; sleep 1
+    done
+    echo "${st:-no answer}"; return 1
 }
 giveup() { echo "NOT CONFIRMED: $*. The phone restores the gadget when the timer ends (90 s after the start) and reboots 60 s later."; exit 1; }
 mtp_seen() { lsusb -v -d 1d6b:0104 2>/dev/null | grep -q 'iInterface.*MTP'; }
@@ -66,9 +75,9 @@ hold|kill)
     if [ "$1" = hold ]; then ph "$HOLD"; else ph "$HOLDK"; fi || exit 1
     sleep 4; mtp_seen && echo "the PC sees the MTP interface" || echo "THE PC DOES NOT SEE MTP"
     echo "with file transfer on:"; link 12 || giveup "no shell while file transfer was on"
-    if [ "$1" = kill ]; then ph "$KILL"; sleep 5; else sleep 14; fi
-    echo "after it:"; link 30 || giveup "no shell after file transfer"
-    st=$(ph '$U status'); echo "$st"; case "$st" in *mode=debug*bound=1*) ;; *) giveup "not back to debug only";; esac
+    if [ "$1" = kill ]; then ph "$KILL"; fi
+    debug_only 30 || giveup "not back to debug only"
+    echo "after it:"; link 15 || giveup "no shell after file transfer"
     mtp_seen && giveup "the PC still sees MTP"
     ph '$U confirm; cat /run/usbguard/hold.log; grep "usbguard: " /data/local/tmp/asteroids-boot.log | tail -12' ;;
 reboot)
