@@ -84,7 +84,7 @@ Run `./port sync` after every change. The commands in steps 2 to 4 run on the bu
 | HarmonyOS donor: Huawei Pura 70 Pro+ (HBN-AL10) 7.0.0.107, full base OTA (7 050 120 690 bytes) | `update_full_base.zip` from `http://update.dbankcdn.com/download/data/pub_13/HWHOTA_hota_900_9/6e/v3/v8JuxUb2TBejup8P2vgrrQ/full/update_full_base.zip` | `36fbb2d601ddf94a4b6542f5a58ecf5337344c0ad3cdd2090e4e894e771a154b` | argument to `build/unpack-donor.sh` |
 | The same release's preload app package | `update_full_preload_HBN-AL10_all_cn_R3.zip` | `cc7156075c89a4cbef411a78be0ee002ca545bda5e2d9e80e585357c518affe0` | argument to `build/unpack-donor.sh` |
 | Nothing OS `Asteroids_C5.0-261023-2146`, the logical partitions (from [Nothing Archive](https://github.com/spike0en/nothing_archive)) | `system.img`, `system_ext.img`, `vendor.img`, `odm.img` | in `device/asteroids/android/inputs.sha256` | `$HARMONY_BUILD/android-b/` as `system_b.img`, `system_ext_b.img`, `vendor_b.img`, `odm_b.img` |
-| Android container image: Huawei BRE-AL80 full base OTA (optional, for Android apps) | `update_full_base.zip` (URL in `common/apps/build-anco-preset.sh`) | `d1703a5985eccaac8ec1e3a067debb50f0fd23a02ee9d94250c3c2f29ec8e795` | `build-anco-preset.sh` downloads it |
+| Android container image: Huawei BRE-AL80 full base OTA (for Android apps; step 4 reads it too, unless you leave them out) | `update_full_base.zip` (URL in `common/apps/build-anco-preset.sh`) | `d1703a5985eccaac8ec1e3a067debb50f0fd23a02ee9d94250c3c2f29ec8e795` | `build-anco-preset.sh` downloads it |
 | Google apps for the container (optional) | `MindTheGapps-16.0.0-arm64-20261023_034858.zip` | `6929593937cd85541228e4e5db9cbb5455338bf33c75eabf610de632ac155810` | `$HARMONY_BUILD/fw/gapps/dl/` |
 
 Then:
@@ -140,6 +140,10 @@ Then, from the laptop:
 ```bash
 ./port build boot asteroids android    # boot images (assemble-boot.sh), the asteroids partition, Android's helpers
 ```
+
+The asteroids partition carries graphics files for the Android container, so its build reads the BRE-AL80 OTA: run
+`common/apps/build-anco-preset.sh` on the build machine first. To leave them out, build it there with
+`ASTEROIDS_ANCO=0 build/build-asteroids.sh`; Android apps then don't work.
 
 Each piece's details are in [docs/](docs/README.md): [kernel.md](docs/kernel.md), [boot.md](docs/boot.md),
 [gpu.md](docs/gpu.md), [framework.md](docs/framework.md), [apps.md](docs/apps.md).
