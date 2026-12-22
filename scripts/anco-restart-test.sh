@@ -10,14 +10,16 @@ up() { cut -d' ' -f1 /proc/uptime; }
 since() { echo "$(up) $1" | awk '{printf "%.1f", $1 - $2}'; }
 init() { pgrep -f '^/system/bin/init second_stage' | head -1; }
 prop() { nsenter -t $1 -m -u -i -n -p -- /system/bin/getprop $2 2>/dev/null; }
-# Frozen groups with processes: "<group> <first pid> <name>", the guest's (g) or HarmonyOS's own (h). After a suspend
+# Frozen groups with processes: "<group> <pid> <name>", the guest's (g) or HarmonyOS's own (h). After a suspend
 # a frozen group reads FREEZING (6.6's resume), its processes still don't run.
 groups() {
     find $F/ -name freezer.state | while read -r s; do
         case "$(cat $s 2>/dev/null)" in FROZEN|FREEZING) ;; *) continue ;; esac
-        d=${s%/freezer.state}; p=$(head -n 1 $d/cgroup.procs 2>/dev/null); [ -n "$p" ] || continue
-        if grep -q '::/isulad/' /proc/$p/cgroup 2>/dev/null; then k=g; else k=h; fi
-        [ $k = $1 ] && echo "${d#$F/} $p $(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -d' ' -f1)"
+        d=${s%/freezer.state}
+        for p in $(cat $d/cgroup.procs 2>/dev/null); do
+            if grep -q '::/isulad/' /proc/$p/cgroup 2>/dev/null; then k=g; else k=h; fi
+            [ $k = $1 ] && echo "${d#$F/} $p $(tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null | cut -d' ' -f1)"
+        done
     done
 }
 if [ "$1" = thaw ]; then
@@ -26,7 +28,7 @@ fi
 bad=0; grep -q ' wake_frozen_dying$' /proc/kallsyms || { echo "! this kernel lacks freezer-killed-tasks.patch"; exit 1; }
 I=$(init); [ -n "$I" ] && [ "$(prop $I sys.boot_completed)" = 1 ] || { echo "! no booted guest: open an Android app first"; exit 1; }
 wait_frozen() { # seconds: until the guest has frozen an app
-    s=$(up); while [ "$(since $s | cut -d. -f1)" -lt $1 ]; do [ -n "$(groups g)" ] && return 0; sleep 2; done; return 1
+    s=$(up); while [ "$(since $s | cut -d. -f1)" -lt $1 ]; do [ -n "$(groups g)" ] && return 0; sleep 0.2; done; return 1
 }
 groups h > /data/local/tmp/q16-h0; echo "HarmonyOS apps frozen before: $(wc -l < /data/local/tmp/q16-h0)"
 r=1
@@ -39,11 +41,20 @@ while [ $r -le ${1:-3} ]; do
         echo $p > $F/Group_q16/cgroup.procs; echo FROZEN > $F/Group_q16/freezer.state; sleep 1
         echo "round $r: the guest froze nothing in 90 s; frozen by this test: $p $(tr '\0' ' ' < /proc/$p/cmdline)"
     fi
-    groups g > /data/local/tmp/q16-g; fp=$(awk '{print $2}' /data/local/tmp/q16-g)
-    t0() { for p in $fp; do cut -d' ' -f14,15 /proc/$p/stat; done 2>/dev/null; }
-    a=$(t0); sleep 5; b=$(t0)
-    [ "$a" = "$b" ] && c="0 CPU ticks in 5 s" || { c="! they used CPU time"; bad=1; }
-    echo "round $r: $(wc -l < /data/local/tmp/q16-g) frozen Android app(s), $c: $(awk '{printf "%s ", $3}' /data/local/tmp/q16-g)"
+    # CPU ticks over ten half seconds. While the pause is blocked (gaps.md Q7) the guest freezes its apps for each pause
+    # attempt and thaws them half a second later, so often there is nothing to count. The guest also thaws an app for a call
+    # or an alarm: only steps with the app frozen at both ends count.
+    n=0; m=0; i=0; : > /data/local/tmp/q16-t0
+    while [ $i -le 10 ]; do
+        groups g | while read -r d p x; do echo "$d $p $x $(sed 's/.*) //' /proc/$p/stat | cut -d' ' -f12,13)"; done > /data/local/tmp/q16-t1
+        n=$((n + $(awk 'NR == FNR { t[$1 $2] = $4 + $5; next } ($1 $2) in t' /data/local/tmp/q16-t0 /data/local/tmp/q16-t1 | wc -l)))
+        m=$((m + $(awk 'NR == FNR { t[$1 $2] = $4 + $5; next } ($1 $2) in t && t[$1 $2] != $4 + $5' /data/local/tmp/q16-t0 /data/local/tmp/q16-t1 | wc -l)))
+        mv /data/local/tmp/q16-t1 /data/local/tmp/q16-t0; sleep 0.5; i=$((i + 1))
+    done
+    echo "round $r: $m of $n half seconds of frozen apps with CPU time used"
+    i=0; while groups g > /data/local/tmp/q16-g; [ ! -s /data/local/tmp/q16-g ] && [ $i -lt 300 ]; do sleep 0.2; i=$((i + 1)); done
+    [ -s /data/local/tmp/q16-g ] || { echo "! round $r: no app frozen for a minute or more, not killed"; bad=1; break; }
+    echo "round $r: $(wc -l < /data/local/tmp/q16-g) frozen Android process(es) at the kill: $(awk '{printf "%s ", $3}' /data/local/tmp/q16-g)"
     L=$(pgrep lxc-start | head -1); k=$(up); kill -9 $I
     while [ -d /proc/$I ] && [ "$(since $k | cut -d. -f1)" -lt 20 ]; do sleep 0.1; done
     [ -d /proc/$I ] && { echo "! round $r: the old init is still there after 20 s: Q16 not fixed (thaw: this script with 'thaw')"; bad=1; break; }
@@ -61,8 +72,8 @@ while [ $r -le ${1:-3} ]; do
         { echo "! the fusion manager wants to restart the device"; bad=1; break; }
 done
 rmdir $F/Group_q16 2>/dev/null
-# HarmonyOS's own frozen apps: any that left its group did so by HarmonyOS's own thaw or by ending, not through this.
+# HarmonyOS's own frozen apps: one that is no longer frozen was thawed by HarmonyOS or ended.
 groups h > /data/local/tmp/q16-h1
 echo "HarmonyOS apps frozen after: $(wc -l < /data/local/tmp/q16-h1); no longer frozen: $(grep -vxF -f /data/local/tmp/q16-h1 /data/local/tmp/q16-h0 | tr '\n' ';')"
-rm -f /data/local/tmp/q16-*; [ $bad = 0 ] && echo "== ok" || echo "== FAILED"
+rm -f /data/local/tmp/q16-h0 /data/local/tmp/q16-h1 /data/local/tmp/q16-g /data/local/tmp/q16-t0; [ $bad = 0 ] && echo "== ok" || echo "== FAILED"
 exit $bad
