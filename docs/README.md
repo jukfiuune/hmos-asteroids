@@ -54,6 +54,7 @@ On the phone these merge again: the asteroids partition's `boot/` is the three l
 | USB file transfer | passed on the phone 2026-12-22 | [usb.md](usb.md) |
 | USB sticks, keyboards, headsets | **untested on the phone**, PC tests only | [usb.md](usb.md) |
 | Android apps (Huawei's container) | run, with Google Play if you add it | [anco.md](anco.md) |
+| Patches to checks, signatures and identity | what each does and costs | [patches.md](patches.md) |
 | Hardware inventory | what exists and what's missing | [hardware.md](hardware.md) |
 | History, reference ports | | [history.md](history.md) |
 

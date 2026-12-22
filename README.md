@@ -38,6 +38,8 @@ The port is less secure than the Android or HarmonyOS it is made from, and not f
   ([docs/tooling.md](docs/tooling.md)), but that build has not run on a phone yet.
 - Keys and the PIN are kept in software, not in the secure hardware.
 - The phone trusts apps signed under the root certificate the image is built with. Use your own (step 3).
+- What each patch to a security check, a signed app or the Android container's identity does and costs:
+  [docs/patches.md](docs/patches.md).
 
 > **Warning.** This replaces Android on your phone and needs an unlocked bootloader. It writes slot b's boot partitions
 > (boot, vendor_boot, init_boot, dtbo), super (shared by both slots: Android on slot a stops booting too) and erases
@@ -163,7 +165,7 @@ The port is rebuilt from these steps, but not every step has run on a clean mach
   hasn't run from scratch.
 - DroiTong (Huawei's Android app front end) isn't in this repository: you supply your own copy, as a decrypted HAP
   (`common/apps/sign-droitong.sh`), and nothing here makes one. Every image builds without it, and HarmonyOS runs without
-  it. Android apps don't: `./port anco-stage` stops when it is missing, `./port health` reports it, and the container never starts.
+  it. Android apps don't: `./port anco-stage` stops when it is missing, `scripts/health.sh` reports it, and the container never starts.
 - `./port sync` copies the working tree, uncommitted files included (it lists them).
 
 ## Layout
