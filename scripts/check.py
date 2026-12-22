@@ -337,6 +337,13 @@ class Scripts(unittest.TestCase):
         r = subprocess.run(["shellcheck", "-S", "error", "-s", "sh"] + boot_scripts(), capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout[-3000:])
 
+    def test_analysers(self):
+        # The graphics analysers of phone captures (gaps L6, L18) carry their own cases.
+        for f in ("anco-mem-compare.py", "kgsl-fault-owner.py"):
+            r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), f), "--self-test"],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, f + ": " + r.stderr)
+
 
 def elf_info(path):
     """(is ELF, NEEDED names) for a 64-bit little-endian ELF; None for anything else."""

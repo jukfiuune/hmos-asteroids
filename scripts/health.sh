@@ -227,7 +227,7 @@ fi
 if [ -n "$g" ]; then
     v=/data/asteroids/anco-video
     if [ ! -d "$v" ]; then bad "anco video: missing reject directory (gaps L22)"
-    elif ls "$v"/unsupported-* >/dev/null 2>&1; then bad "anco video: $(ls "$v") (gaps L22)"
+    elif ls "$v"/unsupported-* >/dev/null 2>&1; then bad "anco video: refused $(cat "$v"/unsupported-* | tr "\n" ";") (gaps L22)"
     else ok "anco video: no rejected formats recorded (gaps L22)"; fi
 fi
 # Container sound (gaps L23): anco_audio, started by the job in anco_audio.cfg when the container starts, serves the guest

@@ -91,7 +91,7 @@ Overlay composition (default on, gaps L6): frames of up to four full-screen-or-s
 
 ### Android container video (L22)
 
-The guest software decoder supplies QTI YV12. At 720 pixels wide its luma pitch is 720 and chroma
+Instagram's Reels arrive as QTI YV12, the one app measured. The guest also lists OMX.hisi decoders, not seen in use. At 720 pixels wide its luma pitch is 720 and chroma
 pitch is 368. Neither fits Adreno's 64-byte alignment. The broker converts each new handle once,
 then registers it again for every frame. The converter repacks to NV12 at a 128-byte aligned pitch.
 RegisterBuffer asks the loaded gralloc library to refresh the copy. The converter matches a live
@@ -123,3 +123,19 @@ KGSL ion imports for render_service rose from 62 (235.9 MiB) to 95 (340.1 MiB). 
 about 15 seconds idle they held at 91 (300.2 MiB), with 207468 KiB RSS and 7258696 KiB system
 MemAvailable. The broker cache does not resolve L6 retention. A longer run is needed to tell
 whether these imports plateau.
+
+**YouTube (reported by the user on 76af8c66, not yet measured).** The video does not show. What the converter takes:
+RGBA/RGBX/BGRA_8888, RGB_565 and 8-bit QTI YV12 with even sizes, one layer and no offset. It refuses NV12, NV21,
+YCbCr_420_888, P010, RGBA_1010102 and FP16. It does not check for UBWC or protected memory. Whether YouTube sends one of these, never
+decodes, or draws the video itself is open. Start `anco-video-check.sh 40` first, then open the video:
+its header says how to read the result.
+
+**Who holds render_service's imports.** `scripts/phone-tools/dmabuf-ledger` lists every display dma-buf by inode with its
+holders. `scripts/anco-mem-compare.py` splits the imports into live converter slots, other broker buffers, buffers held
+elsewhere and buffers only render_service still holds, and says whether each class plateaus over repeated passes.
+Take one ledger per pass at the same point (the same videos, Home, 30 s idle), at least four, five with a warm-up. The 32-swipe
+run above counted totals only: it fits a copy table filling up to its 32 slots as well as copies render_service keeps
+after eviction, and cannot tell them apart.
+
+**GPU faults (L18).** Arm `scripts/kgsl-fault.sh on` after a boot, before the first Android app. `dump` saves the trace,
+and `scripts/kgsl-fault-owner.py` names the buffer at the faulting address and when it was freed.

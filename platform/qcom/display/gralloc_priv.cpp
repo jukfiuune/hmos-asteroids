@@ -5,9 +5,10 @@
 // display gralloc/QtiGrallocPriv.h): linear buffers only (the guest's anco_spec turns UBWC off).
 //   RGB (RGBA/RGBX_8888, RGB_565, BGRA_8888): handed on as they are, zero copy. The result has to pass our allocator's
 //     RegisterBuffer (buffer_vdi.cpp), so it carries no reserved fds or ints; the metadata fd stays with the guest.
-//   YV12 (gaps L22): what every video in the container arrives as. The guest has only software decoders (Codec2's
-//     c2.android.*, and apps' own, Instagram's), which write YV12 with the CPU: Y with the handle's pitch (16-aligned:
-//     720 for a 720-wide video), then Cr and Cb with a pitch of align(pitch / 2, 16) (368), as QTI lays it out.
+//   YV12 (gaps L22): 8-bit video as Instagram's Reels deliver it, the one app measured (2026-12-21). Other players
+//     may use other codecs and formats: the guest's codec list also names OMX.hisi decoders (not seen in use).
+//     The CPU writes Y with the handle's pitch (16-aligned: 720 for a 720-wide video), then Cr and Cb with a pitch
+//     of align(pitch / 2, 16) (368), as QTI lays it out.
 //     Adreno samples a linear plane only at a pitch that is a multiple of 64 bytes (fdl6_layout), so these can't be
 //     imported in place: each is repacked into NV12 in a buffer of our allocator's own layout (128-byte pitch, the
 //     metadata page last, buffer_meta.h), one per guest buffer id, reused while the guest cycles its buffers. The

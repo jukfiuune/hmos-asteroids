@@ -3,22 +3,33 @@
 # on screen first (a Reel, a trailer; the user's own app: view only, never sign in or clear data), then run it in M1's
 # root shell:
 #   ./port put scripts/anco-video-check.sh /data/local/tmp/anco-video-check.sh && ./port sh 'sh /data/local/tmp/anco-video-check.sh' 60
-# For 10 s it counts the broker's buffer conversions (uprobe on convert_buffer_handle in our libgralloc_priv, with the
-# QTI format and the result: each guest buffer is converted once, so a playing video shows a few at its start and then
-# none), the frames refreshed into the YV12 copies (successful anco_refresh_copy returns),
-# the guest's surface-delegator dequeue failures and its audio-socket failures, the unsupported-format markers, and
-# render_service's planes. A playing video: about 30 refreshed frames a second, no dequeue failures, no markers.
+# A video that does not show: give a longer time and open it only after "sampling", so the codec's selection and the
+# first buffers are in the sample:  ./port sh 'sh /data/local/tmp/anco-video-check.sh 40' 80
+# For 10 s (or $1) it reports the codecs the guest's log names and the codec warnings, the broker's buffer conversions
+# (uprobe on convert_buffer_handle in our libgralloc_priv, with the QTI format and the result: each guest buffer is
+# converted once, so a playing video shows a few at its start and then none), the frames refreshed into the YV12 copies
+# (successful anco_refresh_copy returns), the guest's surface-delegator dequeue and audio-socket failures, the
+# unsupported-format markers, and render_service's planes. A playing video: about its frame rate in refreshes, no
+# dequeue failures, no markers. Reading a failure:
+#   no codec named, or codec errors               the guest never decoded: not a buffer format
+#   conversions with ret=-1, a marker             a format or layout the converter refuses
+#   codec running, no YV12 conversion or refresh  the video does not reach the broker as YV12 (e.g. the app draws it
+#                                                 into its own RGB window), or the player stalled: compare planes
+#   refreshes at the frame rate, nothing seen     past the converter: render_service or the planes
+SECS=${1:-10}
+case $SECS in ''|0|*[!0-9]*) echo "usage: $0 [seconds]"; exit 2 ;; esac
 G=$(pgrep -f '^/system/bin/init second_stage' | head -1)
 [ -n "$G" ] || { echo "no container"; exit 1; }
 E="nsenter -t $G -m -u -i -n -p --"
 P=$(pidof anco_service_broker); [ -n "$P" ] || { echo "no anco_service_broker"; exit 1; }
 L=/proc/$P/root/vendor/lib64/passthrough/libgralloc_priv.z.so
-# File offsets = symbol value minus executable LOAD segment (vaddr - file offset).
+# File offsets = symbol value minus executable LOAD segment (vaddr - file offset). Keyed on the .text bytes (offset and
+# size from readelf -SW): the whole file's hash changes with every edited comment, through the debug line numbers.
 # For a different build supply both offsets from readelf -Ws and -lW.
-T=/sys/kernel/debug/tracing; I=$T/instances/avc
+T=/sys/kernel/debug/tracing; I=$T/instances/avc; LOG=/data/local/tmp/avc-guest.log
 off=$AVC_OFFSET; refresh=$AVC_REFRESH
-case "$(sha256sum $L | cut -c1-8)" in
-    a4600f40) off=0x147c; refresh=0x1f14 ;;
+case "$(dd if=$L bs=4 skip=$((0x1344 / 4)) count=$((0x15f0 / 4)) 2>/dev/null | sha256sum | cut -c1-8)" in
+    b863044f) off=0x147c; refresh=0x1f14 ;;
 esac
 [ -n "$off" ] && [ -n "$refresh" ] || { echo "libgralloc_priv changed: set AVC_OFFSET and AVC_REFRESH"; exit 1; }
 mkdir $I || exit 1
@@ -29,23 +40,35 @@ cleanup() {
         echo "-:$e" >> $T/uprobe_events
     done
     rmdir $I
+    rm -f $LOG
 }
 trap cleanup EXIT
-echo "p:avc_in $L:$off fmt=+44(%x0):s32 w=+28(%x0):s32 h=+32(%x0):s32" >> $T/uprobe_events
+echo "p:avc_in $L:$off fmt=+44(%x0):x32 w=+36(%x0):s32 h=+40(%x0):s32 pitch=+28(%x0):s32 rows=+32(%x0):s32 usage=+64(%x0):x64" >> $T/uprobe_events
 echo "r:avc_out $L:$off ret=\$retval:s32" >> $T/uprobe_events
 echo "r:avc_refresh $L:$refresh ok=\$retval:s32" >> $T/uprobe_events
 for e in avc_in avc_out avc_refresh; do echo 1 > $I/events/uprobes/$e/enable || exit 1; done
-echo 1 > $I/tracing_on; sleep 10; echo 0 > $I/tracing_on
+echo 1 > $I/tracing_on
+# timeout runs inside the guest: killing nsenter from here would leave logcat behind.
+$E /system/bin/timeout "$SECS" /system/bin/logcat -v threadtime -T 1 > $LOG 2>/dev/null &
+echo "sampling $SECS s from uptime $(cut -d' ' -f1 /proc/uptime)"
+sleep "$SECS"; echo 0 > $I/tracing_on; wait
+[ -s $LOG ] || echo "WARNING: no guest log in the sample: the codec and guest counts below are blind"
+C='CodecTracker|CCodec|ACodec|MediaCodec|Codec2|C2Soft|OMX|hisi|SurfaceDelegator|dav1d|libgav1|vpx'
+echo "== codecs named by the guest (lines)"
+grep -oE '(c2|OMX)\.[A-Za-z0-9]+\.[A-Za-z0-9._-]+' $LOG | sort | uniq -c | sort -rn | head -12
+echo "== codec warnings and errors"
+grep -E '^[0-9-]+ +[0-9:.]+ +[0-9]+ +[0-9]+ [WEF] ' $LOG | grep -E "$C" | cut -c32-230 | sort | uniq -c | sort -rn | head -20
 frames=$(grep -c "avc_refresh:.*ok=1" $I/trace)
-echo "== conversions in 10 s (format as fourcc/HAL number, size)"
-grep -o 'avc_in.*' $I/trace | sed 's/^avc_in: ([^)]*) *//' | sort | uniq -c | sort -rn | head -6
+echo "== conversions in $SECS s (HAL format; 0x32315659 is YV12)"
+grep -o 'avc_in.*' $I/trace | sed 's/^avc_in: ([^)]*) *//' | sort | uniq -c | sort -rn | head -12
 echo "== results"
 grep -o 'ret=-\?[0-9]*' $I/trace | sort | uniq -c
 
-echo "== YV12 copies: $(( frames / 10 )) frames refreshed a second"
-echo "== unsupported formats: $(ls /data/asteroids/anco-video 2>/dev/null | tr '\n' ' ')"
-echo "== guest (retained log, including before this sample)"
-echo "delegator dequeue failures: $($E /system/bin/logcat -d 2>/dev/null | grep -c 'dequeueBuffer failed')"
-echo "audio socket failures:      $($E /system/bin/logcat -d 2>/dev/null | grep -c 'connect_to_out_stream connection is NULL')"
+echo "== YV12 copies: $(( frames / SECS )) frames refreshed a second"
+echo "== unsupported formats (markers outlive reboots: check the date)"
+for m in /data/asteroids/anco-video/unsupported-*; do [ -e "$m" ] && echo "$(date -r "$m" '+%F %T') $(cat "$m")"; done
+echo "== guest, this sample"
+echo "delegator dequeue failures: $(grep -c 'dequeueBuffer failed' $LOG)"
+echo "audio socket failures:      $(grep -c 'connect_to_out_stream connection is NULL' $LOG)"
 echo "== planes"
 for p in 86 117 121 125; do printf '%s:%s ' $p "$(grep -A12 "plane\[$p\]" /sys/kernel/debug/dri/0/state | grep -m1 -o 'fb=[0-9]*')"; done; echo
