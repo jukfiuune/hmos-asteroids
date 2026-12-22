@@ -3,7 +3,7 @@
 State 2026-12-22: all steps ran on the phone. The image installed is 57f29e4f; its USB service refused every copy (it took the lock service's
 success code for an error), so 8 to 14 passed with the fixed service (from image 9c143627, sha256 066b1855) laid over it
 for one boot: copies both ways with equal checksums on both sides, also after the HDI was killed; file transfer came back by itself
-6 s after the kill; locked: nothing readable; locked in the middle of 1 GB: that file arrived whole, the next was refused. Step 7 had one finding
+12 s after the kill; locked: nothing readable; locked in the middle of 1 GB: that file arrived whole, the next was refused. Step 7 had one finding
 (GPU page faults, gaps L26). A reboot brings the refusing service back until 9c143627 or later is written.
 Not checked: copying again after an unlock without choosing file transfer anew.
 The write needed the user's yes. Commands are
