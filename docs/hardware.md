@@ -31,7 +31,7 @@ Measured on the phone with stock Android on 2026-11-11; the inventory below was 
 | Sensors | LSM6DSV, MMC56x3x, STK3A5x (on the ADSP hub) | works | [sensors.md](sensors.md) |
 | Battery, charging | PM charger via ADSP (qti_battery_charger) | level and charging shown | thermal policy missing [power.md](power.md) |
 | Suspend | s2idle | works unplugged | drain not measured |
-| Video decode and encode | msm_video (V4L2 M2M) | H.264, HEVC both ways | VP9 [media.md](media.md) |
+| Video decode and encode | msm_video (V4L2 M2M) | H.264, HEVC both ways, VP9 decoding (also in Android apps) | AV1 none; VP9 by type in HarmonyOS [media.md](media.md) |
 | Flash LED | PMIC flash (torch_0/3) | works as torch | [camera.md](camera.md) |
 | Cameras | Spectra, 4 sensors (CCI0 ×2, CCI1 ×2) | photos and video (CamX bridge) | other modes [camera.md](camera.md) |
 | Fingerprint | Goodix under-display (`goodix_fp`) | **missing** | matching runs in a QSEE trusted app [lockscreen.md](lockscreen.md) |

@@ -7,7 +7,7 @@
 # first buffers are in the sample:  ./port sh 'sh /data/local/tmp/anco-video-check.sh 40' 80
 # For 10 s (or $1) it reports the codecs the guest's log names and the codec warnings, the broker's buffer conversions
 # (uprobe on convert_buffer_handle in our libgralloc_priv, with the QTI format and the result: each guest buffer is
-# converted once, so a playing video shows a few at its start and then none), the frames refreshed into the video copies
+# converted once, so a playing video shows a few at its start and then none; VP9 in hardware goes on, media.md), the frames refreshed into the video copies
 # (successful anco_refresh_copy returns), the guest's surface-delegator dequeue and audio-socket failures, the
 # unsupported-format markers, and render_service's planes. A playing video: about its frame rate in refreshes, no
 # dequeue failures, no markers. Reading a failure:

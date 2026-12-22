@@ -130,8 +130,8 @@ codec three times, each closed at once, and no video buffer reached the broker. 
 entries out of the two codec lists. MPEG-2 had no other decoder and has none now. Installed image, public video
 aqz-KE-bpKQ: `c2.android.vp9.decoder`, 1280x720 YV12, 60 refreshes/s; an Instagram Reel 59. No refusals.
 The converter takes RGBA/RGBX/BGRA_8888, RGB_565 and, with even sizes, one layer and no offset, 8-bit QTI YV12 and
-the hardware decoder's linear Venus NV12 (0x7fa30c04) and P010 (0x36, 0x7fa30c0a; cut to 8 bits, gaps O10). The last two are
-built, not seen on the phone yet; `video_test.cpp` checks the layouts on the PC. They are copied too: the decoder leaves 1080
+the hardware decoder's linear Venus NV12 (0x7fa30c04) and P010 (0x36, 0x7fa30c0a; cut to 8 bits, gaps O10). NV12 is in
+use since asteroids 169cd247 (P010 not seen on the phone); `video_test.cpp` checks the layouts on the PC. They are copied too: the decoder leaves 1080
 rows in 1088 before the chroma, which our NV12 handle cannot say. It refuses other NV12, NV21, YCbCr_420_888, RGBA_1010102, FP16
 and UBWC video, and does not check for UBWC RGB or protected memory. For a video that
 does not show, start `anco-video-check.sh 40` first, then open it: its header says how to read the result.
