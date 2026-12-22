@@ -24,7 +24,7 @@ QCA6750 (WPSS remoteproc, qcacld `qca_cld3_qca6750` over icnss2). Scans, connect
   reports the chip's own (its factory address); this qcacld build ignores wlan_mac.bin (WLAN_MAC_ADDR_UPDATE_DISABLE)
   and cnss_utils' debugfs MAC write rejects everything.
 
-## Roaming (2026-12-22, not yet checked on the phone)
+## Roaming (2026-12-22)
 
 qcacld's firmware roams between access points by itself, 4-way handshake included (`key_mgmt_offload`). It reports a roam
 twice: nl80211's `CMD_ROAM`, and Qualcomm's vendor event `KEY_MGMT_ROAM_AUTH` (OUI 0x1374, 51) with whether it
@@ -50,15 +50,22 @@ Wi-Fi dropping out for a few seconds, at random. In the kernel log: "Roam with .
   also that without the fix it does disconnect after 10 s). The events themselves are written after qcacld's source, not
   recorded from the phone.
 
-To check on the phone:
+Measured on the phone (2026-12-22, image f1af2743d1fc0f60, a WPA3 network with a 2.4 and a 5 GHz access point in range, on
+the charger):
 
-1. `scripts/health.sh`: "firmware roams". Then Wi-Fi off and on, the hotspot on and off, and a reboot: it connects each time.
-2. Walk between two access points (or bands) of one network, 10 roams or more, with a ping running. For each: "roam:
-   authenticated by the firmware" in the log, and no `disconnect_sync` 10 s after it
-   (`dmesg | grep -E 'Roam with|disconnect_sync|locally-generated'`).
-3. Stay on after a roam for longer than the access point's group rekey interval (often an hour): still connected, ping still
-   answered. This also checks the byte order of the firmware's replay counter, which no PC test can.
-4. The same after a suspend and resume, and on WPA2 and WPA3 networks if both are at hand.
+- Boot: connected, and a roam the firmware did by itself 12 s later. No disconnect after it.
+- 12 firmware roams, all "authenticated by the firmware", none followed by a disconnect. Two were the firmware's own
+  decision; ten were asked of it with qcacld's FASTREASSOC (`scripts/phone-tools/wifi-roam-test.c`: the same firmware roam
+  and handshake, only the trigger differs), each 0.10-0.31 s and held 12 s or more. The vendor event came second in 2 of the
+  12. A ping each second over five of them: 70 of 70 answered.
+- Group rekey: 42 min after a roam of the firmware's own, with no handshake by the supplicant in between, the access point
+  sent a group key message with replay counter 3; it was accepted and answered, and the connection stayed (15 of 15 pings).
+  So the firmware's KCK and replay counter are usable as they come, byte order included.
+- Wi-Fi off and on in Control Center, three times: an address after about 2 s, "roam: on" each time (wpa_host is a new
+  process each time). No crash of a Wi-Fi process.
+
+Not checked on the phone: a WPA2 network, a roam during or after a real suspend (needs the cable out), walking between access
+points, a pairwise rekey, the hotspot with this image.
 
 To take it out: remove its line from the preloads in `build/asteroids/services.sh`.
 
@@ -90,4 +97,4 @@ connection ([modem.md](modem.md)) as the upstream. Checked with another device a
 
 - Sharing Wi-Fi (STA+AP at once).
 - Wi-Fi Direct and 5/6 GHz behaviour: untested.
-- Roaming: the fix above, on the phone.
+- Roaming: what "Not checked on the phone" lists above.
