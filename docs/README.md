@@ -46,6 +46,7 @@ On the phone these merge again: the asteroids partition's `boot/` is the three l
 | Battery, suspend, freezer, thermal | works; no thermal policy | [power.md](power.md) |
 | Lock screen | PIN works; no fingerprint | [lockscreen.md](lockscreen.md) |
 | Video decoding and encoding | H.264 and HEVC in hardware, both ways | [media.md](media.md) |
+| USB file transfer, sticks, headsets | built, tested on the PC only | [usb.md](usb.md) |
 | Hardware inventory | what exists and what's missing | [hardware.md](hardware.md) |
 | History, reference ports | | [history.md](history.md) |
 
@@ -59,7 +60,8 @@ Missing hardware, largest first:
 3. VoLTE/IMS: qcrild and Qualcomm's IMS daemons in /android ([modem.md](modem.md)).
 4. NFC (ST21NFC + ST54 secure element).
 5. Thermal policy: nothing above the kernel's trips ([power.md](power.md)).
-6. USB: MTP, host/OTG, USB-C audio.
+6. USB: file transfer, host mode and USB headsets are built but not run on the phone ([usb.md](usb.md)); analog USB-C
+   headsets not done.
 7. Essential key (code 250 in gpio-keys) mapping; FM radio (RTC6226); Glyph lights (left alone).
 
 Unfinished or unchecked:

@@ -26,6 +26,7 @@
 #     default theme activated, none of the region's nine apps installed from its packages (gaps A9, A11)
 #   - the build flavor of asteroids.img (dev or user) and M1's
 #   - trusted_ring_service out on purpose, dcm_service's expected timeout, huks_service never waiting it out (gaps H8)
+#   - USB: usbguard running and the debug functions bound, the file-transfer HDIs registered, dropped or failed gadget changes (gaps I7, I10-I12)
 # Each line starts with ok or a "!" for something to look at.
 cd "$(dirname "$0")/.."
 python3 scripts/m0net.py sh '
@@ -450,4 +451,20 @@ case "$s" in
     "") echo "!   Wi-Fi: no wpa-roam-auth.txt (wpa_host not started, or without its preload)";;
     *) echo "!   Wi-Fi: firmware roams not handled: ${s#* }";;
 esac
+' 30
+# USB (docs/usb.md): usbguard (alone changes the gadget this shell runs over), HarmonyOS's USB HDIs and their service.
+python3 scripts/m0net.py sh '
+T=/data/local/tmp; U=$T/asteroids-usb-hdi.txt
+if [ -e /data/asteroids/no-usbguard ]; then echo "!   USB: usbguard kept out by /data/asteroids/no-usbguard: no file transfer"
+else
+    s=$(/asteroids/bin/usbguard status 2>/dev/null)
+    case "$s" in *"bound=1"*) echo "ok  USB: usbguard $s";; "") echo "!   USB: usbguard not answering (debug gadget as M1 made it, no file transfer)";; *) echo "!   USB: $s";; esac
+fi
+[ -e /sys/kernel/config/usb_gadget/m1/configs/c.1/ncm.usb0 ] || echo "!   USB: debug network function dropped until the next reboot (gaps I12)"
+e=$(grep "usbguard: " $T/asteroids-boot.log | grep -E "DID NOT BIND|NOT BACK|STUCK|DEAD-MAN|WORKAROUND" | tail -3)
+[ -z "$e" ] && echo "ok  USB: no failed gadget change since boot" || echo "$e" | sed "s/^/!   USB: /"
+n=$(grep -c "registered usb.*: 0 " $U 2>/dev/null)
+[ "${n:-0}" -ge 3 ] && pidof native_usb_hdi_publisher >/dev/null && echo "ok  USB HDIs registered (device, port, MTP)" || echo "!   USB HDIs: ${n:-0} of 3 registered (see $U)"
+r=$(grep -E "REFUSED|NOT SUPPORTED|MISSING|UNKNOWN|GONE|NO USBGUARD" $U 2>/dev/null | tail -3)
+[ -z "$r" ] || echo "$r" | sed "s/^/    USB HDI: /"
 ' 30

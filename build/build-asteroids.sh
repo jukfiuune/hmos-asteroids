@@ -16,7 +16,7 @@
 # The partition's top level (the components that put files there):
 #   bin/       busybox and its applet links (busybox); our static tools: pd-mapper (audio), rmtfs, tqftpserv,
 #              asteroids_uim (modem), asteroids_gnss (gnss), wowlan (wifi), slot_success, tap (tools), ssc_probe
-#              (sensors), asteroids_vibrate (vibrator), camtool (camera)
+#              (sensors), asteroids_vibrate (vibrator), camtool (camera), usbguard (usb)
 #   boot/      boot/ from the repo's layers: lib.sh, device.conf, prep.sh and prep.d/ (M1 runs it before the handoff),
 #              svc/, wake.sh, blackbox.sh, shell.sh (boot)
 #   init/      the HarmonyOS service set from the donor's configs (services) and the layers' init/*.cfg (boot)
@@ -34,7 +34,7 @@ set -e
 . "$(dirname "$0")/env.sh"
 # The components, in build order (dependencies are also built first when one is asked for alone).
 ALL="tools-hdi busybox boot services etc device gpu display bootanim power kmod wifi tools audio modem anco-vril gnss bluetooth
-     sensors motion vibrator camera media framework useriam pinauth anco dhcp"
+     usb sensors motion vibrator camera media framework useriam pinauth anco dhcp"
 CD=$WORK/comp
 mkdir -p $CD
 export FLAVOR=${ASTEROIDS_FLAVOR:-dev}

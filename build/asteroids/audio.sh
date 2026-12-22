@@ -3,7 +3,7 @@
 # audio VDI (audio/build-audio.sh): the Bionic server for the Android root (android.img, mounted at /android) in
 # android/audio, the HarmonyOS side in system/; the speaker amplifiers' container (tfa98xx.cnt, from Android's vendor).
 DEPS="tools-hdi"
-SRC="platform/qcom/audio device/asteroids/audio device/asteroids/android/extract-firmware.sh device/asteroids/android/firmware.sha256"
+SRC="platform/qcom/audio common/usb/audio_usb_vdi.c common/usb/audio_usb_vdi.h device/asteroids/audio device/asteroids/android/extract-firmware.sh device/asteroids/android/firmware.sha256"
 EXT="$WORK/bionic-link"
 build() {
     mkdir -p out-services $R/android/audio $R/system/lib64 $R/system/bin $R/vendor/firmware

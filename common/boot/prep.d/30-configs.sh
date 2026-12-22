@@ -12,6 +12,9 @@ b bluetooth_service.json system/profile/bluetooth_service.json
 b audio_policy_config.xml vendor/etc/audio/audio_policy_config.xml
 b CameraProfiles.json sys_prod/etc/camera/CameraProfiles.json
 b ril-common.para chip_prod/etc/ril_param/common.para
+# USB sticks: this phone's USB controller added to the disks storage_daemon and disk_manager take (build-etc.sh).
+b storage_daemon-disk_config system/etc/storage_daemon/disk_config
+b disk_manager-disk_config system/etc/disk_manager/disk_config
 b security/trusted_root_ca.json system/etc/security/trusted_root_ca.json
 b security/trusted_apps_sources.json system/etc/security/trusted_apps_sources.json
 # Thermal (active, device/asteroids/thermal): ours over every path the thermal service and HDI may read (the

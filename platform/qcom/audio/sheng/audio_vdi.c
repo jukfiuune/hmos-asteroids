@@ -4,6 +4,7 @@
  */
 #include "iaudio_manager_vdi.h"
 #include "pal_client.h"
+#include "audio_usb_vdi.h"
 #include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -392,6 +393,7 @@ static int get_extra(struct IAudioAdapterVdi *self,enum AudioExtParamKeyVdi key,
     (void)self;
     fprintf(stderr,"SHENG_AUDIO_GET_EXTRA key=%u condition=%s\n",(unsigned)key,condition?condition:"(null)");
     if (value && len) value[0]=0;
+    if (key==AUDIO_VDI_EXT_PARAM_KEY_USB_DEVICE) return usb_audio_query(condition,value,len);
     return -ENOTSUP;
 }
 #include "audio_capture_vdi.inc"
@@ -399,7 +401,9 @@ static int load_adapter(struct IAudioManagerVdi *self,const struct AudioAdapterD
     struct IAudioAdapterVdi **out)
 {
     (void)self;
-    if (!desc || !desc->adapterName || !out || strcmp(desc->adapterName,"primary")) return -EINVAL;
+    if (!desc || !desc->adapterName || !out) return -EINVAL;
+    if (!strcmp(desc->adapterName,"usb")) return usb_audio_load(out);  /* asteroids: common/usb/audio_usb_vdi.c */
+    if (strcmp(desc->adapterName,"primary")) return -EINVAL;
     *out=0; int rc=backend_ready();
     fprintf(stderr,"SHENG_MIC_LOAD backend_status=%d\n",rc);
     if (rc) return rc;
@@ -421,6 +425,8 @@ static int unload_adapter(struct IAudioManagerVdi *self,struct IAudioAdapterVdi 
 {
     (void)self;
     if (!adapter) return -EINVAL;
+    int usb=usb_audio_unload(adapter);
+    if (usb!=-ENOENT) return usb;
     if (((struct adapter *)adapter)->renders ||
         __atomic_load_n(&((struct adapter *)adapter)->captures,__ATOMIC_ACQUIRE)) return -EBUSY;
     free(adapter);
@@ -430,6 +436,7 @@ static int get_adapters(struct IAudioManagerVdi *self,struct AudioAdapterDescrip
 {
     (void)self;
     if (!out || !count || !*count) return -EINVAL;
+    unsigned room=*count;
     int rc=backend_ready(); if (rc) { *count=0; return rc; }
     char *name=strdup("primary"), *port_name=strdup("speaker");
     struct AudioPortVdi *ports=calloc(1,sizeof(*ports));
@@ -447,7 +454,8 @@ static int get_adapters(struct IAudioManagerVdi *self,struct AudioAdapterDescrip
         ports=both; ports[1]=(struct AudioPortVdi){PORT_VDI_IN,1,mic}; port_count=2;
     }
     *out=(struct AudioAdapterDescriptorVdi){name,ports,port_count}; *count=1;
-    fprintf(stderr,"SHENG_MIC_ENUM adapters=1 ports=%u\n",port_count);
+    if (room>1 && !usb_audio_describe(&out[1])) *count=2;
+    fprintf(stderr,"SHENG_MIC_ENUM adapters=%u ports=%u\n",*count,port_count);
     return 0;
 }
 static int release_manager(struct IAudioManagerVdi *self){(void)self; return 0;}

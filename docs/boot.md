@@ -53,7 +53,7 @@ images are kept on the build PC in `~/harmony-build-ref/m1-backup/` (the read-on
   2. Mounts the modem partition's firmware at `/vendor/firmware_mnt` and requests the ADSP boot.
   3. USB gadget: ACM serial shell (ttyGS0) and CDC NCM network. The link is renamed `m1link` so HarmonyOS's Ethernet
      manager (which adopts every `(eth|usb)\d`) leaves it alone; the network shell (TCP 2323) binds to
-     `fe80::a5:7eff:fe00:1%m1link` only, not Wi-Fi.
+     `fe80::a5:7eff:fe00:1%m1link` only, not Wi-Fi. After M1, only usbguard changes this gadget ([usb.md](usb.md)).
   4. Maps super's partitions (lpmap) and mounts them read-only: the donor's under `/hmos`, asteroids (the M2 bundle)
      at `/asteroids` ([storage.md](storage.md)). udhcpd (Alpine's, in asteroids) serves 192.168.77.0/24 on the USB
      link so the laptop's NetworkManager keeps it.

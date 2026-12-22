@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds sheng's audio path (compat/audio, copied to audio/sheng with /compat paths moved to /system) on the build PC.
-#   HarmonyOS side (OHOS SDK, musl): libsheng_audio_vdi.so (the render VDI, a client of the PAL server's socket),
+#   HarmonyOS side (OHOS SDK, musl): libsheng_audio_vdi.so (the render VDI, a client of the PAL server's socket, and
+#     USB sound cards: common/usb/audio_usb_vdi.c),
 #     libsheng_audio_vdi_loader.so (LD_PRELOAD in audio_host/audio_server that swaps the donor's primary VDI and
 #     manager factory for ours), libsheng_audio_manager_service.so, native_audio_hdi_publisher (publishes
 #     audio_manager_service to the HDF service manager), native_audio_service_launcher (sets the preload and execs).
@@ -22,8 +23,8 @@ O=$WORK/out-audio
 mkdir -p $O
 CC="$N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld"
 HDF=$S/drivers_hdf_core/interfaces/inner_api
-$CC -D_GNU_SOURCE -shared -fPIC -Wl,-z,defs -Wl,-soname,libsheng_audio_vdi.so -I$A -I$A/include \
-    $A/audio_vdi.c $A/pal_client.c -pthread -o $O/libsheng_audio_vdi.so
+$CC -D_GNU_SOURCE -shared -fPIC -Wl,-z,defs -Wl,-soname,libsheng_audio_vdi.so -I$A -I$A/include -I$COMMON/usb \
+    $A/audio_vdi.c $A/pal_client.c $COMMON/usb/audio_usb_vdi.c -pthread -o $O/libsheng_audio_vdi.so
 $CC -shared -fPIC -Wl,-z,defs $A/audio_vdi_loader.c -ldl -o $O/libsheng_audio_vdi_loader.so
 $CC -shared -fPIC -Wl,-z,defs $A/audio_manager_service.c -ldl -pthread -o $O/libsheng_audio_manager_service.so
 $CC -I$HDF/ipc -I$HDF/core -I$HDF/utils -I$HDF/osal/shared -I$HDF/osal/uhdf -I$S/drivers_hdf_core/framework/include/utils \

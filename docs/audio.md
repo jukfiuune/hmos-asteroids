@@ -76,4 +76,5 @@ Per the user's rule, no audible test sounds without asking.
 
 - Microphone from an app (audio_server enumerates the mic port; recorded only through native checks and calls).
 - Echo cancellation in calls (PAL's VoIP TX with the playback reference).
-- USB-C audio (FSA4480), Bluetooth audio profiles.
+- USB-C headsets with a USB chip: the `usb` adapter (`common/usb/audio_usb_vdi.c`, [usb.md](usb.md)) is built, not run on the phone; analog
+  ones (FSA4480) not done. Bluetooth audio profiles.

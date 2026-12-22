@@ -43,6 +43,12 @@ done
 # sheng's bluetooth_service_v136.json.
 sed 's/"run-on-create" *: *false/"run-on-create": true/; s/"auto-restart" *: *true/"auto-restart": false/' \
     $X/system/system/profile/bluetooth_service.json > $O/bluetooth_service.json
+# USB sticks and card readers: storage_daemon and disk_manager take a disk only below the paths their disk_config names,
+# Kirin's USB controllers; this phone's (device.conf USB_CONTROLLER) added, with the donor's own flags.
+for s in storage_daemon disk_manager; do
+    { cat $X/system/system/etc/$s/disk_config; echo; echo "sysPattern $USB_CONTROLLER/* label disk flag 0"; } |
+        sed '/^$/d' > $O/$s-disk_config
+done
 # Audio policy: the speaker on the normal pipe only (sheng's VDI implements the plain render; the donor also offers
 # offload, which audio_server picks for music and the VDI refuses, fast and VoIP-direct).
 sed -e '/<pipe name="offload_output"/,/<\/pipe>/d' -e 's/,offload_output//g' \
