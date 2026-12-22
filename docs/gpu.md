@@ -59,7 +59,7 @@ libgallium-25.0.1). `native_gles_check` makes an ES 3 pbuffer context and reads 
   EGL_BAD_ALLOC, where it always said EGL_TRUE before; the next frame makes the swapchain again. Old swapchains are no
   longer leaked when a window has several or closes (the first of these is an upstream bug too).
 - Tests, on the PC under qemu with the built libraries, a fake `/dev/kgsl-3d0` and a fake swapchain layer (no GPU: they
-  count images and frames, not pixels): `platform/qcom/gpu/tests/run-turnip.sh` (budget) and `run-zink.sh` (400 new sizes,
+  count images and frames, not pixels): `platform/qcom/gpu/tests/run-turnip.sh` (budget, unfinished frames) and `run-zink.sh` (400 new sizes,
   400 new windows, refused images, refused memory, lost surface). The libraries before the fix crash in them at the
   addresses in the browser's reports.
 
@@ -72,6 +72,17 @@ libgallium-25.0.1). `native_gles_check` makes an ES 3 pbuffer context and reads 
   L18's page faults at their usual rate (42 lines in five passes; 17 in two with the image's libraries).
   Not covered on the phone: a really refused swapchain (PC only), other apps with their own GL or Vulkan window.
 - In the image 57f29e4f: 238 swapchains, no crash, but one burst of GPU page faults on a freed swapchain image (gaps L26).
+- Window images destroyed while the GPU draws into them (gaps L26). The swapchain layer destroys the presented images of the
+  old swapchain inside vkCreateSwapchainKHR. `IsFencePending` should spare the unfinished ones; it compares
+  `SyncFence::Wait(0)` with -1, but a timeout returns -ETIME (donor binaries: `cmn w0, #1` at 0xa72c of
+  libvulkan_swapchain.so; `neg w0, w8` with 62 in libsync_fence). A frame presented to a swapchain already replaced goes
+  through the same check. Turnip then unmapped the image at once. Now the buffer of a `VkNativeBufferOHOS` image
+  is marked (`free_when_idle`) and freed with IOCTL_KGSL_GPUOBJ_FREE on the last submitted timestamp; if the kernel
+  refuses, the driver waits for the GPU and says so. Memory an app frees itself with vkFreeMemory is freed at once, as before.
+- In a kgsl trace such an image ends with `kgsl_mem_timestamp_free`, not `kgsl_mem_free`: ledgers must count both.
+- `run-turnip.sh` covers it: the fake KGSL keeps submissions unfinished, looks for each buffer's address in the submitted
+  commands, and counts buffers unmapped while in use (3 of 3 before the fix, 0 after). Not covered: two busy queues in one
+  device (the fence variant of the call; our GPU offers one graphics queue).
 - faultlogger keeps the newest 10 crash reports per app: provoking crashes pushes older reports out.
 
 ## Memory
