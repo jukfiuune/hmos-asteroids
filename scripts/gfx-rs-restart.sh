@@ -6,6 +6,8 @@
 #   scripts/gfx-rs-restart.sh bind <local file> <path on HarmonyOS, e.g. /vendor/lib64/x.so>
 #   scripts/gfx-rs-restart.sh unbind <path on HarmonyOS>
 #   scripts/gfx-rs-restart.sh restart
+# bind and unbind restart render_service themselves. Unmounting is lazy: a library running processes have mapped is busy
+# and a plain umount left it bound without a word (2026-12-22), so check the hash printed after unbind.
 # Every restart resets foundation, which init treats as a crash of a critical service: 4 in 240 s and init panics the
 # kernel (foundation.cfg "critical": [1, 4, 240]; it happened 2026-12-18 with four restarts ~80 s apart). So this waits
 # until 130 s have passed since its previous restart (at most two in any 240 s), stamp in /data/asteroids.
@@ -15,8 +17,8 @@ S="python3 scripts/m0net.py"
 case $1 in
 bind)    n=/data/asteroids/bind-$(basename "$3")
          $S put "$2" $n >/dev/null
-         $S sh "chmod 755 $n; f=/hmos-root$3; for i in 1 2 3; do grep -q \" \$f \" /proc/mounts && umount \$f; done; mount --bind $n \$f; sha256sum \$f | cut -c1-16" 20 ;;
-unbind)  $S sh "f=/hmos-root$2; for i in 1 2 3; do grep -q \" \$f \" /proc/mounts && umount \$f; done; sha256sum \$f | cut -c1-16" 20 ;;
+         $S sh "chmod 755 $n; f=/hmos-root$3; for i in 1 2 3; do grep -q \" \$f \" /proc/mounts && umount -l \$f; done; mount --bind $n \$f; sha256sum \$f | cut -c1-16" 20 ;;
+unbind)  $S sh "f=/hmos-root$2; for i in 1 2 3; do grep -q \" \$f \" /proc/mounts && umount -l \$f; done; sha256sum \$f | cut -c1-16" 20 ;;
 restart) ;;
 *) echo "usage: $0 bind <file> <path> | unbind <path> | restart" >&2; exit 2 ;;
 esac

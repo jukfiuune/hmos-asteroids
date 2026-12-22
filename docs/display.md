@@ -211,3 +211,27 @@ LRZ buffer. The app's drivers (disassembled; libGLESv2_adreno.so is the phone's 
 per layer, its metadata at 0x2000, and GLES rounds the LRZ buffer itself up to 64 KiB. The faulting buffers are 8 KiB, 534 of
 567 lines in ones allocated during the trace with KGSL's usage "gl" (438) or "any" (96), and the app's RenderThread allocated no
 12 KiB buffer in any trace. What the 8 KiB buffer is, and which register still points at it, is open.
+
+**The clock's date line as coloured blocks (L24).** Found 2026-12-22. The line is an ArkTS card (com.ohos.formrenderservice) whose
+nodes render_service draws itself: the clock and text into a 1024x512 layer, the wallpaper effect over the text (UseEffect,
+SRC_IN), then a brightness blender that reads the layer back. For that read Skia copies the 934x154 row into a 1024x256
+texture and draws from the copy. The command stream of a bad frame has the copy at the top (rows 0-153) and a shader that
+samples v = 1 - (y - 282) / 256, the flip for a bottom-left target, so it reads rows 255-104, of which 255-154 were never
+written: old memory shows as 16x4 UBWC blocks, zeroed memory as no text. During the unlock animation the same program draws
+into a layer that really is bottom-left, with the copy at rows 110-255, and is right. Later top-left frames sample what that left
+behind, which is why unlocking seemed to repair the line and opening a folder and going Home broke it.
+
+One program serves both because `GrXferProcessor::addToKey` in the donor's libskia_canvaskit puts the copy's origin in the
+program key only if the xfer processor reads the destination; render_service's blender reads it in a fragment processor.
+`patch-insns.py` drops that condition (0x61e70c, `cbz w8` to `nop`). Affected programs get new keys, so old entries in
+render_service's shader_cache don't match them.
+
+| Skia | home frames after folder and Home, page swipe or unlock | row wrong |
+|---|---|---|
+| donor, folder and Home | 10 | 10 |
+| donor, same, Turnip `sysmem` / `gmem` / `flushall,syncdraw` | 10 / 4 / 5 | 10 / 4 / 5 |
+| patched (bind), shader_cache kept | 27 | 0 |
+| donor again | 7 | 7 |
+
+Ruled out: display planes (render_service's snapshot has it), GMEM and stale bin state, missing cache flushes, the copy itself
+(its flag buffer, read from memory, is right for the whole copied area), a stale 2D scissor (good frames have it too).

@@ -24,6 +24,11 @@ build() {
     python3 $DONORDIR/patches/patch-insns.py librender_service.z.so out-framework/librender_service.z.so.donor \
         out-framework/librender_service.z.so >/dev/null
     install -D -m 644 out-framework/librender_service.z.so $R/system/lib64/librender_service.z.so
+    # Skia's program key tells the two orientations of a destination copy apart (patch-insns.py, gaps.md L24).
+    cat $DONOR/lib64/libskia_canvaskit.z.so > out-framework/libskia_canvaskit.z.so.donor
+    python3 $DONORDIR/patches/patch-insns.py libskia_canvaskit.z.so out-framework/libskia_canvaskit.z.so.donor \
+        out-framework/libskia_canvaskit.z.so >/dev/null
+    install -m 644 out-framework/libskia_canvaskit.z.so $R/system/lib64/libskia_canvaskit.z.so
     cat $DONOR/../../sys_prod/etc/graphic/hgm_policy_config.xml > out-services/hgm_policy_config.xml.donor
     python3 $DEVICE/display/patch-hgm-policy.py out-services/hgm_policy_config.xml.donor out-services/hgm_policy_config.xml >/dev/null
     install -m 644 out-services/hgm_policy_config.xml $DEVICE/display/display_manager_config.xml -t $R/etc

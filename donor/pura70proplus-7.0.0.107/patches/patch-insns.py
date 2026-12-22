@@ -103,6 +103,15 @@ PATCHES = {
         (0x77fb9c, 0x910042a9, 0x14000004, "add x9, x21, #16 -> b 0x77fbac (skip the weak reference)"),
         (0x77fbb0, 0x912d2129, 0x912ba129, "closure vtable 0x7d0b48 (weak) -> 0x7d0ae8 (this)"),
     ],
+    # Ours (gaps.md L24): GrXferProcessor::addToKey(caps, builder, dst texture origin, input attachment) adds the origin
+    # of the destination copy to Skia's program key only when the xfer processor itself reads the destination.
+    # render_service's blenders read it in a fragment processor, whose shader flips y for a bottom-left copy all the same,
+    # so both orientations shared one program and one of them sampled the part of the copy nobody wrote (the home
+    # clock's date line as coloured blocks). Now the origin is in the key whenever a destination texture is bound; such
+    # programs' keys change, so entries of render_service's shader_cache made before this no longer match.
+    "libskia_canvaskit.z.so": [
+        (0x61e70c, 0x34000148, 0xd503201f, "addToKey: cbz w8 (xfer processor doesn't read dst) -> nop"),
+    ],
     # sheng's rs-commit-sync (librender_service_base.z.so.json there), not applied: apps' UI commits are one-way
     # binder calls, and render_service drops a non-system app's commits whose caller pid is 0, which is what Linux
     # binder gives one-way calls. Our kernel now reports one-way senders (common/kernel/binder-oneway-pid.py), so the
