@@ -85,7 +85,7 @@ Every S2 call below carries the same `IMG=`. The rollback is 57f29e4f in both ca
 
 | # | Who | Does | Must be seen |
 |---|---|---|---|
-| 1 | ME | `S2 pc` | hashes, sizes, same layout, test files made |
+| 1 | ME | `S2 pc` (one at a time: the calls share `out/super`) | hashes, sizes, same layout, test files made |
 | 2 | ME | `S2 before` | `asteroids_b` = 57f29e4f |
 | 3 | ME | `S2 stash` | 57f29e4f on the phone in place of 169cd247; the old copy goes only after the new one's hash is right |
 | 4 | ME | `S2 write yes` **the write; the phone reboots** | readback matches, `desktop up` |
