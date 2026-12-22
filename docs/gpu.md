@@ -41,7 +41,7 @@ libgallium-25.0.1). `native_gles_check` makes an ES 3 pbuffer context and reads 
   and lets the decoder's usage bit through. `native_eglimage_check` imports RGBA, NV12 and decoder NV12: all OK. Videos
   play in the browser.
 
-## Swapchains (gaps L25, 2026-12-22; tested on the PC, not on the phone yet)
+## Swapchains (gaps L25, 2026-12-22; tested on the PC and the phone, not in an image yet)
 
 - Turnip: `tu_ohos_import_image` marked its memory as a native-buffer import only after vkAllocateMemory had charged it
   to the heap budget; freeing skipped the refund for marked memory. 5 images of 10 MB per swapchain against a budget
@@ -56,6 +56,16 @@ libgallium-25.0.1). `native_gles_check` makes an ES 3 pbuffer context and reads 
   count images and frames, not pixels): `platform/qcom/gpu/tests/run-turnip.sh` (budget) and `run-zink.sh` (400 new sizes,
   400 new windows, refused images, refused memory, lost surface). The libraries before the fix crash in them at the
   addresses in the browser's reports.
+
+- Phone, 2026-12-22, a local page in the browser that goes in and out of full screen (3 swapchains per round trip), swapchains counted
+  from kgsl's trace (5 imports each). Image's libraries: crash at 186 and at 188 swapchains, 97-99 % of the budget charged
+  by the trace's count, 5 images live, the reports' stack. Fixed libraries, bound for one boot: 571 by full screen, 279 by 100 tabs opened and closed,
+  78 by a video going to landscape full screen and by Home and back; same process, 5-15 images live, no crash, picture right.
+  render_service's imports (L6) flat over five YouTube passes (31, 52.10 MiB each: 42.1 plus SceneBoard's small buffers
+  plus one 8.6 MiB frame of the browser in the background, which the image's libraries keep now and then as well).
+  L18's page faults at their usual rate (42 lines in five passes; 17 in two with the image's libraries).
+  Not covered on the phone: a really refused swapchain (PC only), other apps with their own GL or Vulkan window.
+- faultlogger keeps the newest 10 crash reports per app: provoking crashes pushes older reports out.
 
 ## Memory
 
