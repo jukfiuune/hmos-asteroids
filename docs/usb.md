@@ -1,7 +1,8 @@
 # USB: file transfer, sticks, keyboards, headsets, and the debug link
 
-State (2026-12-22): built and tested on the PC only, in QEMU on the phone's kernel source. **Nothing here has run on
-the phone.** `common/usb/`; gaps I7, I10-I17.
+State (2026-12-22): stages 0 and 1 below passed on the phone: usbguard alone, from RAM, with file transfer added and removed, its
+worker killed, and the dead-man reboot; the network shell was away 2.0 to 2.8 s per change, 25.5 s for the reboot. The HDIs, HarmonyOS's own
+file transfer, the lock-screen gate, host mode and audio have only been tested on the PC. `common/usb/`; gaps I7, I10-I17.
 
 ## Who owns the port
 
