@@ -200,6 +200,14 @@ msm_kgsl with a runtime switch, one boot, five cycles per arm, the video on its 
 
 No hangs, but no fewer faults, so the module was taken off again. Also against a late cache write-back: 96 of the 310 distinct
 faults (reports of one address within 3 ms counted once) repeat the previous address in a later render_service batch with no
-other context's batch in between, and data is written back once. A GPU register or pointer left over from the app that
-render_service's driver (Turnip) never resets would fit; that is a guess, not tested. Typically the fault comes about 0.25 ms into
-a render_service batch.
+other context's batch in between, and data is written back once. Typically the fault comes about 0.25 ms into a
+render_service batch.
+
+Ruled out without a phone test, 2026-12-22: an LRZ buffer address the app leaves in the GPU and Turnip never clears. There is
+such a gap in Turnip: `tu_init_hw` sends LRZ_CACHE_INVALIDATE on both pipes (BR and BV) before any LRZ base is written, and
+with concurrent binning off (the default) only BR's base registers (GRAS_LRZ_BUFFER_BASE 0x8104, FAST_CLEAR_BUFFER_BASE 0x8106)
+are ever zeroed; KGSL's source resets neither at a context switch (the GMU firmware is closed). But the faulting buffer is no
+LRZ buffer. The app's drivers (disassembled; libGLESv2_adreno.so is the phone's by hash) make the fast-clear buffer 0x3000 bytes
+per layer, its metadata at 0x2000, and GLES rounds the LRZ buffer itself up to 64 KiB. The faulting buffers are 8 KiB, 534 of
+567 lines in ones allocated during the trace with KGSL's usage "gl" (438) or "any" (96), and the app's RenderThread allocated no
+12 KiB buffer in any trace. What the 8 KiB buffer is, and which register still points at it, is open.
