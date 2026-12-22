@@ -112,6 +112,33 @@ credential: the attestation wall), so it fails; the region params don't gate the
 - The proper alternative: our own keyboard (above) with the LatinIME engine ported (Apache-2.0, as Huawei did), which
   needs no patching of a closed app.
 
+## Email and Gmail (2026-12-22)
+
+The stock Email app (com.huawei.hmos.email 17.0.8.333, /system/app/AppEmail: AppEmail.hap and ExchangeService.hap)
+refuses Gmail itself, before any connection: "Unable to log in with this account type."
+
+- The check: `AccountCheckSettingsViewModel.executeAccountChecking` calls `checkUnsupportedAccount`, which compares the
+  address's "@domain" with `getUnsupportedSuffixArray`: outlook.com, yahoo.com, gmail.com, hotmail.com, live.cn and
+  live.com, from the HAP's rawfile/MailSuffix.json. It runs before the app's own network check. Both ways to add an
+  account go through it (login page: `LoginFormViewModel.clickToLogin`; manual settings:
+  `ManualSettingViewModel.manualLogin`), so manual server settings don't help. It tests the address only, never the
+  server names. Signing in again (`reLoginCheck`) and syncing don't test it. The one other list with the same domains
+  is phone clone's recovery (`HmosCloneRecover.handleHostAuth`, also in ExchangeService.hap), which skips such accounts.
+- The list ships in the HAP; no server or cloud config feeds it.
+- After the check Gmail is an ordinary IMAP/SMTP account with a password: the app's own provider table
+  (providers_product.json) has imap.gmail.com and smtp.gmail.com over SSL, checked against the system's CAs (GTS Root
+  R1 and GlobalSign Root CA are there). OAuth is used for petalmail.com and aliyun.com only. Google wants an app
+  password; the manual settings page keeps its button off while the password has spaces.
+- The patch (`common/apps/email/patch-email.py`): one byte of MailSuffix.json in each HAP, "@gmail.com" -> "#gmail.com",
+  which no address can match. Both readers of `gmailSuffix` are these lists. No bytecode changes, and the app has no
+  AOT code (none in the HAPs, none compiled on the phone). The other five domains stay refused.
+- Install: as Celia Keyboard above (the app is pinned to Huawei's signature in install_list_capability.json, so no
+  re-signed update). `sign-email.sh` patches and signs both HAPs, `stage-email.sh` copies them to /data/asteroids/email,
+  prep.d/26-email.sh binds them over /system/app/AppEmail each boot, only over the donor HAPs they were made from.
+  `stage-email.sh --bind` binds at once. A wipe loses the staged copy; run it again.
+- Rollback: `stage-email.sh --remove`, or `touch /data/asteroids/no-email` and a reboot; `--unbind` at once.
+- State: built and checked offline; not on the phone yet.
+
 ## Walls
 
 - Huawei device attestation: OUCS/TSMS app credentials need a key attestation from the device certificate in
