@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Packs a directory tree into a tar for mkfs.erofs --tar=f, so the image doesn't depend on the build machine:
 
-    tree-tar.py <tree> <out.tar> [<labels.txt> <prefix>]
+    tree-tar.py [--mtime=<s>] <tree> <out.tar> [<labels.txt> <prefix>]
 
 Entries are sorted by path (mkfs.erofs lays out a directory tree in readdir order, which differs between file
-systems), owners are root and times 0. labels.txt ("<label> <path>" lines, paths relative to <prefix> in the tree) is
+systems), owners are root and times 0, or --mtime. labels.txt ("<label> <path>" lines, paths relative to <prefix> in the tree) is
 stored as each file's security.selinux xattr (PAX SCHILY.xattr), which needs no root, unlike setfattr.
 """
 import os
 import sys
 import tarfile
 
+mtime = 0
+if sys.argv[1].startswith("--mtime="):
+    mtime = int(sys.argv.pop(1)[8:])
 root, out = sys.argv[1], sys.argv[2]
 labels = {}
 if len(sys.argv) > 3:
@@ -26,7 +29,7 @@ with tarfile.open(out, "w", format=tarfile.PAX_FORMAT) as tar:
         info = tar.gettarinfo(os.path.join(root, p), p)
         info.uid = info.gid = 0
         info.uname = info.gname = ""
-        info.mtime = 0
+        info.mtime = mtime
         if p in labels:
             info.pax_headers = {"SCHILY.xattr.security.selinux": labels[p]}
         if info.isreg():

@@ -7,7 +7,7 @@
 #      refused with where it comes from; nothing is built or downloaded here (the build scripts that make them name
 #      their own sources, README.md lists them)
 #   2. common/apps/stage-anco.sh        preset package, anco_hmos.part, rvt.img on /data/asteroids/anco
-#   3. common/apps/stage-anco-gapps.sh  Google Play's trees on /data/asteroids/anco/gapps, labelled
+#   3. common/apps/stage-anco-gapps.sh  Google Play's trees as /data/asteroids/anco/gapps.img
 #   4. common/apps/stage-droitong.sh    DroiTong installed (asteroids_bundle)
 #   5. the build identity (gaps Q8): nothing to stage, it is in asteroids.img (device/<dev>/boot/anco-identity); only
 #      looked at, and the off-switch /data/asteroids/no-anco-identity reported if set

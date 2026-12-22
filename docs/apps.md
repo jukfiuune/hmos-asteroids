@@ -149,7 +149,8 @@ credential: the attestation wall), so it fails; the region params don't gate the
   - Touch works (the user, 2026-11-16).
   - Google Play (2026-11-16): Play services, the Services Framework and the Play Store from MindTheGapps 16.0.0 arm64
     (20261023, sha256 6929...5810), built into bind trees by `common/apps/build-anco-gapps.sh` and staged on /data
-    by `common/apps/stage-anco-gapps.sh` (277 MB; too big for asteroids_b). 65-anco.sh binds them over the guest's
+    as one read-only EROFS image by `common/apps/stage-anco-gapps.sh` (277 MB; too big for asteroids_b; why an image:
+    gaps.md Q14). 65-anco.sh mounts it and binds the trees over the guest's
     priv-app and configuration directories. They install as privileged system apps; Huawei's signature allowlist for
     those names (emui/china/xml/hwDiffSignature.xml, microG's) didn't get in the way. Sign-in works (the user).
     Not yet checked: Play Protect certification (the guest reports a Huawei fingerprint).

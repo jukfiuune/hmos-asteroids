@@ -8,8 +8,8 @@
 # 2. Copies each image into its extent (the rest of the extent is zeroed), then the metadata over the first MiB.
 # 3. Checks the metadata now on disk against layout.txt (lpmap -l), and each written partition against its image
 #    (SHA-256, read from super at its extent).
-# M1 maps super read-only at boot; writing it under a running system is safe, and the system sees the new contents
-# after a reboot.
+# M1 maps super read-only at boot. Reboot right after writing: the running system still has the old partition mounted, and
+# what it reads from it again meanwhile comes from the new image (2026-12-22: capture_scanout, 4 SIGBUS in a library).
 set -e
 D=${1:?usage: write-super.sh <dir> [partition...]}
 shift

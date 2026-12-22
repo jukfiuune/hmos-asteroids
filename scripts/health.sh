@@ -199,10 +199,10 @@ c=$(ls /hmos-root/data/log/faultlog/faultlogger/ 2>/dev/null | grep -c inputmeth
 [ "$c" = 0 ] && ok "no IME crash logs" || bad "IME crash logs: $c in /data/log/faultlog/faultlogger"
 grep -q " /camroot " /proc/mounts && bad "the camera test root is up (sh /data/local/tmp/camtest/camx-test.sh stop)" || ok "no test roots left up"
 # The Android container staged on /data (gaps Q1; a wipe loses it, ./port anco-stage puts it back): the preset image,
-# its partition and rvt files, the gapps trees, DroiTong installed, and the container prepared this boot. Presence
+# its partition and rvt files, the gapps image, DroiTong installed, and the container prepared this boot. Presence
 # only; anco-stage compares hashes.
 AD=/data/asteroids/anco; m=
-for f in preset/opt/virt_service/rgm_hmos/anco_hmos.img anco_hmos.part rvt.img gapps; do [ -e $AD/$f ] || m="$m $f"; done
+for f in preset/opt/virt_service/rgm_hmos/anco_hmos.img anco_hmos.part rvt.img gapps.img; do [ -e $AD/$f ] || m="$m $f"; done
 [ -f /data/app/el1/bundle/public/com.droi.tong/entry.hap ] || m="$m DroiTong"
 grep -q "anco: container prepared" $T/asteroids-boot.log || m="$m (container not prepared this boot)"
 if [ -z "$m" ]; then ok "anco staged: preset, anco_hmos.part, rvt, gapps, DroiTong; container prepared"

@@ -169,20 +169,29 @@ grep -q '"/dev/binderfs/hwbinder"' $OV || sed -i 's|"Mounts": \[|"Mounts": [\
     {"Type": "bind", "Source": "/dev/binderfs/hwbinder", "Target": "/dev/hwbinder", "SourceMustExist": true},|' $OV
 # Google Play, when staged (common/apps/stage-anco-gapps.sh): its trees over the guest's directories (each replaces a
 # whole directory; the guest's /product and /system_ext live in /system), and /product's build.prop with the Play
-# icons let onto the home screen.
-GA=$ANCO/gapps
-if [ -d $GA ] && ! grep -q "\"$GA/" $OV; then
-    for d in product/priv-app product/etc/permissions product/etc/sysconfig product/overlay system_ext/priv-app system_ext/etc \
-            product/etc/build.prop; do
-        [ -e $GA/$d ] && sed -i "s|\"Mounts\": \[|\"Mounts\": [\\
+# icons let onto the home screen. They come from a read-only EROFS image, not from a directory on /data: with /data's
+# st_dev the guest's package manager binds our Play services APK into its install sessions and changes it (gaps.md Q14).
+GI=$ANCO/gapps.img
+GA=/anco_gapps
+if [ -f $GI ] && ! grep -q "\"$GA/" $OV; then
+    mkdir -p $R$GA
+    if L=$(losetup -f) && losetup -r "$L" $GI && mount -t erofs -o ro "$L" "$R$GA"; then
+        for d in product/priv-app product/etc/permissions product/etc/sysconfig product/overlay system_ext/priv-app \
+                system_ext/etc product/etc/build.prop; do
+            [ -e $R$GA/$d ] && sed -i "s|\"Mounts\": \[|\"Mounts\": [\\
     {\"Type\": \"bind\", \"Source\": \"$GA/$d\", \"Target\": \"/system/$d\", \"SourceMustExist\": true},|" $OV
-    done
-    log "anco: Google Play bound into the guest"
+        done
+        log "anco: Google Play bound into the guest"
+    else
+        log "anco: Google Play not bound: $GI not mounted"
+    fi
+elif [ -d $ANCO/gapps ] && [ ! -f $GI ]; then
+    log "anco: Google Play not bound: only the old writable tree $ANCO/gapps is staged (./port anco-stage makes gapps.img)"
 fi
 # HarmonyOS's BMS broker hid the Play Store's icon for the user when it first mirrored the app (the guest had asked
 # it to) and keeps that in its database, though it checks again only on an install: cleared here, before it starts.
 DB=/data/service/el1/public/bundle_framework_broker/bundle_framework_broker.db
-if [ -d $GA ] && [ -f $R$DB ]; then
+if [ -f $GI ] && [ -f $R$DB ]; then
     chroot $R /system/bin/sqlite3 $DB "update installed_bundle set VALUE = replace(VALUE,
         '\"hideDesktopIconUserIds\":[100]', '\"hideDesktopIconUserIds\":[]') where KEY = 'com.android.vending'" ||
         log "anco: Play Store icon state not cleared"

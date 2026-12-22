@@ -1,14 +1,14 @@
 #!/bin/bash
 # Google Play for the Android container (build PC): Google Play services, the Services Framework and the Play Store
-# from MindTheGapps (Android 16, arm64), as trees the boot step binds over the guest's (prep.d/65-anco.sh, when
-# /data/asteroids/anco/gapps exists; staged by stage-anco.sh). The rest of the package (setup wizard, keyboard,
+# from MindTheGapps (Android 16, arm64), as trees the boot step binds over the guest's (prep.d/65-anco.sh, from
+# the image stage-anco-gapps.sh makes of them). The rest of the package (setup wizard, keyboard,
 # assistant, ...) stays out.
 # The guest's /product and /system_ext are /system/product and /system/system_ext in its read-only image, and a bind
 # needs an existing target, so each tree replaces a whole guest directory: the empty priv-app directories take the
 # apps, and the few configuration directories are merged copies (the guest's files plus Google's privileged
 # permissions, sysconfig, default permissions and GmsOverlay).
 #   build-anco-gapps.sh [MindTheGapps zip]
-# Output: $HARMONY_BUILD/fw/anco-gapps/{gapps/, anco-gapps.tar}. stage-anco.sh labels them on the phone: each copied
+# Output: $HARMONY_BUILD/fw/anco-gapps/{gapps/, anco-gapps.tar}. stage-anco-gapps.sh labels them: each copied
 # guest file as the guest image has it (SELinux contexts, passwd, aconfig storage, ...), new ones as aoco_system_file.
 set -e
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
