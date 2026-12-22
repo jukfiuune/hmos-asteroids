@@ -159,8 +159,9 @@ The port is rebuilt from these steps, but not every step has run on a clean mach
   depends on your own kernel signing key, and asteroids.img on your root certificate: they never match the listed ones.
 - Step 5.2 (writing all of super from M1 on a phone that still has Android in super) is the documented path but
   hasn't run from scratch.
-- DroiTong (Huawei's Android app front end) has to be supplied as a decrypted HAP (`common/apps/sign-droitong.sh`). It
-  can't be redistributed, and nothing here makes one; without it there are no Android apps.
+- DroiTong (Huawei's Android app front end) isn't in this repository: you supply your own copy, as a decrypted HAP
+  (`common/apps/sign-droitong.sh`), and nothing here makes one. Every image builds without it, and HarmonyOS runs without
+  it. Android apps don't: `./port anco-stage` stops when it is missing, `./port health` reports it, and the container never starts.
 - `./port sync` copies the working tree, uncommitted files included (it lists them).
 
 ## Layout

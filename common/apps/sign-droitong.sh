@@ -6,6 +6,9 @@
 # supported. sign-hap.sh puts every requested permission in the profile's allowed ACLs, so the added one is granted.
 #
 #   sign-droitong.sh <droitong.hap>   (a decrypted DroiTong HAP, e.g. 1.0.10.93; output $HARMONY_BUILD/apps/droitong-signed.hap)
+#
+# DroiTong itself is Huawei's and not in this repository: supply your own copy. No image build reads it, so everything else
+# builds and runs without it; only the Android container (scripts/anco-stage.sh) needs it.
 set -e
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
 B=$HB
