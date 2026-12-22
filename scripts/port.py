@@ -140,6 +140,11 @@ def sync():
     guard_root()
     files = subprocess.run(["git", "-C", R, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                            capture_output=True, check=True).stdout
+    # The copy is the working tree, not HEAD: say so when they differ, as the images then don't match any commit.
+    local = subprocess.run(["git", "-C", R, "status", "--porcelain"], capture_output=True, text=True).stdout.splitlines()
+    if local:
+        print(f"note: {len(local)} uncommitted or untracked file(s) go into this build:", *local[:10],
+              *(["..."] if len(local) > 10 else []), sep="\n  ", file=sys.stderr)
     names = [f for f in files.decode().split("\0") if f and os.path.isfile(os.path.join(R, f))]
     import tempfile
     # The list goes to tar as a file: written to its stdin while its output isn't read yet, both can block (pipes

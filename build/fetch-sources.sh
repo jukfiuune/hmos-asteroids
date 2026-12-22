@@ -15,7 +15,11 @@ mkdir -p $HB && cd $HB
 
 pin() {  # pin <dir> <git url> <commit> [sparse paths...]: a checkout of exactly that commit
     local d=$1 url=$2 c=$3; shift 3
-    if [ -d $d/.git ]; then echo "have $d"; return; fi
+    if [ -d $d/.git ]; then   # at the pin, or on top of it (src/kernel's "harmony" branch)
+        git -C $d merge-base --is-ancestor $c HEAD 2>/dev/null ||
+            { echo "$d is not at its pinned commit $c (an unfinished or older fetch?): move it away and run this again" >&2; return 1; }
+        echo "have $d"; return
+    fi
     mkdir -p $d && git -C $d init -q && git -C $d remote add origin $url
     [ $# -gt 0 ] && git -C $d sparse-checkout set "$@"
     git -C $d fetch -q --depth 1 origin $c 2>/dev/null || git -C $d fetch -q origin
@@ -182,7 +186,7 @@ tools() {
     fi
     # Alpine's static busybox (M1's shell and tools) and, for M1's DHCP server, busybox-extras and musl's loader.
     # Alpine's mirrors keep only each branch's newest build, so these URLs go stale: the sha256 is what counts
-    # (busybox-static r31 as v3.24 built it is no longer on any mirror; see BUILD-REPRO.md).
+    # (busybox-static r31 as v3.24 built it is no longer on any mirror; see build/fetch-cache.txt).
     local A=https://dl-cdn.alpinelinux.org/alpine t
     if [ ! -f tools/busybox/x/bin/busybox.static ]; then
         fetch tools/busybox/busybox-static-1.37.0-r31.apk 965777e06b94bf11981d5f4ecdfcd577879f4b0dda544294d1dd3f72b217bc75 \
