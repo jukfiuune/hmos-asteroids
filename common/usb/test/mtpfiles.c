@@ -38,8 +38,14 @@ static int errors(int show)
     LIBMTP_Clear_Errorstack(dev);
     return denied;
 }
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
+static double slow_t0;
 static int progress(uint64_t sent, uint64_t total, void const *data)
 {
+    /* MTP_SLOW=<bytes per second>, until the file MTP_GO exists: a copy that lasts until somebody has locked the phone. */
+    const char *slow = getenv("MTP_SLOW"), *go = getenv("MTP_GO");
+    if (slow && go && total > 50000000)
+        while (now() - slow_t0 < (double)sent / atof(slow) && access(go, F_OK)) usleep(20000);
     static int last = -1;
     (void)data;
     int p = total ? (int)(sent * 10 / total) : 10;
@@ -48,7 +54,6 @@ static int progress(uint64_t sent, uint64_t total, void const *data)
     last = p;
     return 0;
 }
-static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 
 static int open_storage(void)
 {
@@ -84,7 +89,7 @@ static uint32_t send_file(const char *path, const char *name, int must)
     f->filetype = LIBMTP_FILETYPE_UNKNOWN;
     f->parent_id = folder;
     f->storage_id = storage;
-    double t = now();
+    double t = slow_t0 = now();
     int r = LIBMTP_Send_File_From_File(dev, path, f, progress, NULL);
     t = now() - t;
     uint32_t id = r ? 0 : f->item_id;

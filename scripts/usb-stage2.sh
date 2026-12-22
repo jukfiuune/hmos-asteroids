@@ -11,7 +11,8 @@
 #   usb-stage2.sh files              copies both ways, checksums on both sides, deletes them (file transfer on, unlocked)
 #   usb-stage2.sh kill               the HDI killed in the middle of a copy; the debug link must stay
 #   usb-stage2.sh locked             nothing may be readable while locked
-#   usb-stage2.sh midlock            a big copy; the USER locks the phone when told; the next file must be refused
+#   usb-stage2.sh midlock            a slow big copy (11 min at most) until the USER locks the phone; the next file must be refused
+#   usb-stage2.sh auto               arm to clean in one go: waits for the USER's file transfer, lock and unlock by itself
 #   usb-stage2.sh clean              removes this test's folders and helpers from the phone; what is left is listed
 #   usb-stage2.sh rollback yes       the old image back with ./port deploy
 #   usb-stage2.sh rollback-phone yes the old image back from the stash, over whichever shell answers
@@ -53,6 +54,23 @@ mtp_ready() {   # file transfer is on, and nothing on this PC has the phone open
     return 0
 }
 mtp() { "$S2/mtpfiles" $(usbdev) "$@"; }
+# The phone's screenLocked, awaited in one hidumper loop on the phone (each ./port hsh starts a service once).
+wait_lock() {   # <true|false> <seconds>
+    [ -n "$PHSH" ] && { eval "${LOCKTEST:-:}"; return; }
+    BUILD_HOST=local ./port hsh "i=0; while [ \$i -lt $(($2 / 3)) ]; do hidumper -s 3704 -a -all | grep -qE ' screenLocked[[:space:]]+$1' && { echo LOCKED=$1; break; }; sleep 3; i=\$((i+1)); done" $(($2 + 60)) 2>&1 | grep -q "LOCKED=$1"
+}
+mtp_on() { lsusb -v -d 1d6b:0104 2>/dev/null | grep -q 'iInterface.*MTP'; }
+wait_mtp() {    # <seconds>: until the USER has chosen file transfer; the dead-man timer is renewed meanwhile, so it can't run out
+    local e=$((SECONDS + $1)) n=0
+    while [ $SECONDS -lt $e ]; do
+        mtp_on && return 0
+        [ $SECONDS -ge $n ] && { ph '/asteroids/bin/usbguard arm 300' >/dev/null && n=$((SECONDS + 60)); }
+        sleep 2
+    done; return 1
+}
+confirmed() { link && ph '/asteroids/bin/usbguard confirm' | grep -q ok && ok "a shell answers with file transfer on; timer off" || no "NOT CONFIRMED: the phone goes back to the debug gadget and reboots by itself within 6 minutes"; }
+say() { echo "$(date +%T) >>> $*"; }
+faults() { long 'dmesg | grep "GPU PAGE FAULT" | grep -o "^\[ *[0-9]*.*name=[^ ]*browser" | wc -l'; }
 image() { stat -c %s "$HOME/$DEPLOY/$1/m2/asteroids.img"; }
 hash_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 
@@ -117,9 +135,10 @@ browser)
     long 'sh /run/l25/swapchains.sh start' 40 | tee "$S2/browser.txt"; grep -q "page in front" "$S2/browser.txt" || { long 'sh /run/l25/swapchains.sh stop'; no "page not seen"; end; }
     long 'sh /run/l25/swapchains.sh libs' | tee -a "$S2/browser.txt"
     for l in $FILES; do case $l in vendor*) grep -q "^[0-9]* $(echo "${l##*:}" | cut -c1-16)" "$S2/browser.txt" && ok "in use: ${l%%:*}" || no "not in use: ${l%%:*}";; esac; done
-    long '/run/l25/swapchains.sh run 230' >/dev/null
+    g=$(faults); long '/run/l25/swapchains.sh run 230' >/dev/null
     for i in $(seq 40); do sleep 10; o=$(long '/run/l25/swapchains.sh result' 15); echo "  $o"; case $o in done*|*DIED*|stopped*) break;; esac; done
     case $o in "done"*"new crash reports 0") ok "past 200 swapchains in one browser process, no crash";; *) no "$o";; esac
+    is "GPU page faults of the browser during it" "$(faults)" "$g"
     long 'sh /run/l25/swapchains.sh stop'; end ;;
 arm) ph '/asteroids/bin/usbguard arm 600' || bad=1; end ;;
 confirm) link && ph '/asteroids/bin/usbguard confirm; /asteroids/bin/usbguard status' || no "no shell: the timer will restore the debug gadget"; end ;;
@@ -164,9 +183,34 @@ locked)
     fi; end ;;
 midlock)
     mtp_ready || end
-    mtp midlock "$S2/big.bin" "$S2/files/send/small.txt" > "$S2/midlock.log" 2>&1 & p=$!
-    for i in $(seq 600); do grep -q '^progress 10%' "$S2/midlock.log" && break; kill -0 $p 2>/dev/null || break; sleep 0.1; done
-    echo ">>> USER: LOCK THE PHONE NOW <<<"; wait $p; is "running file finished, the next refused" $? 0; grep -v '^progress' "$S2/midlock.log"; end ;;
+    rm -f "${S2:?}/go"
+    MTP_SLOW=${MTP_SLOW:-1500000} MTP_GO=$S2/go mtp midlock "$S2/big.bin" "$S2/files/send/small.txt" > "$S2/midlock.log" 2>&1 & p=$!
+    for i in $(seq 600); do grep -q '^progress 0%' "$S2/midlock.log" && break; kill -0 $p 2>/dev/null || break; sleep 0.1; done
+    say "USER: lock the phone now (any time in the next 10 minutes)"
+    wait_lock true 600 && kill -0 $p 2>/dev/null && ok "locked while the copy was running" || no "not locked during the copy"
+    touch "$S2/go"; for i in $(seq 180); do kill -0 $p 2>/dev/null || break; sleep 1; done
+    kill -0 $p 2>/dev/null && { kill $p; no "the copy hangs, 3 min after the lock"; }
+    wait $p; is "running file finished, the next refused" $? 0; grep -v '^progress' "$S2/midlock.log"; end ;;
+auto)
+    link || exit 1
+    say "waiting for the phone to be unlocked"; wait_lock false 900 || { no "not unlocked"; end; }
+    say "USER: choose file transfer"; wait_mtp 900 || { ph '/asteroids/bin/usbguard confirm'; no "file transfer was not chosen (timer off)"; end; }
+    confirmed; [ $bad = 0 ] || end
+    say "files"; "$0" files || { no "files"; end; }
+    ph '/asteroids/bin/usbguard arm 300' >/dev/null; say "kill"; "$0" kill || { no "kill"; end; }
+    confirmed; [ $bad = 0 ] || end
+    for i in $(seq 15); do mtp_on && break; sleep 2; done
+    if mtp_on; then say "file transfer came back by itself"; else
+        say "USER: choose file transfer again"; wait_mtp 900 || { ph '/asteroids/bin/usbguard confirm'; no "file transfer was not chosen again (timer off)"; end; }
+        confirmed; [ $bad = 0 ] || end
+    fi
+    say "files after the kill"; "$0" files || { no "files after the kill"; end; }
+    say "midlock"; "$0" midlock || no "midlock"
+    say "locked"; "$0" locked || no "locked"
+    say "USER: unlock, choose charging only"; wait_lock false 900 || no "not unlocked"
+    for i in $(seq 300); do mtp_on || break; sleep 2; done; mtp_on && echo "note: file transfer is still on" || ok "file transfer off again"
+    say "clean"; "$0" clean || no "clean"
+    link || no "a shell is missing"; scripts/health.sh > "$S2/health-end.txt"; echo "health: $(grep -c '^ok' "$S2/health-end.txt") ok"; grep '^!' "$S2/health-end.txt"; end ;;
 clean)
     ph "$FOLDERS | grep '/asteroids-usb-test-[0-9]*-[0-9]*\$' | while read -r d; do rm -rf \"\${d:?}\" && echo \"removed \${d##*/}\"; done"
     ph "[ -d /run/l25 ] && sh /run/l25/swapchains.sh stop"

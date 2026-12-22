@@ -47,7 +47,7 @@ libgallium-25.0.1). `native_gles_check` makes an ES 3 pbuffer context and reads 
 `build/sync-patched-tree.sh` first, which moves an existing tree from any committed version of the patch to the current one (before
 2026-12-22 the build succeeded and shipped the old driver). A tree with other edits stops the build and is left alone.
 
-## Swapchains (gaps L25, 2026-12-22; tested on the PC and the phone, not in an image yet)
+## Swapchains (gaps L25, 2026-12-22; tested on the PC and the phone; in asteroids.img 57f29e4f)
 
 - Turnip: `tu_ohos_import_image` marked its memory as a native-buffer import only after vkAllocateMemory had charged it
   to the heap budget; freeing skipped the refund for marked memory. 5 images of 10 MB per swapchain against a budget
@@ -71,6 +71,7 @@ libgallium-25.0.1). `native_gles_check` makes an ES 3 pbuffer context and reads 
   plus one 8.6 MiB frame of the browser in the background, which the image's libraries keep now and then as well).
   L18's page faults at their usual rate (42 lines in five passes; 17 in two with the image's libraries).
   Not covered on the phone: a really refused swapchain (PC only), other apps with their own GL or Vulkan window.
+- In the image 57f29e4f: 238 swapchains, no crash, but one burst of GPU page faults on a freed swapchain image (gaps L26).
 - faultlogger keeps the newest 10 crash reports per app: provoking crashes pushes older reports out.
 
 ## Memory

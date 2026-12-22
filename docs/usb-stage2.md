@@ -1,6 +1,8 @@
 # Stage 2 run sheet: asteroids.img with file transfer
 
-Nothing here has run on the phone yet. It starts only after the user's yes to the partition write. Commands are
+State 2026-12-22: steps 0 to 7 ran on the phone and passed, with one finding in step 7 (GPU page faults, gaps L26); 8 to 14 have not
+run. `S2 auto` runs 8 to 14 in one go: it sees the user's file transfer, lock and unlock by itself and renews the timer while it waits.
+The write needed the user's yes. Commands are
 `scripts/usb-stage2.sh <step>` (S2 below), run from the USB branch's worktree on the PC the phone is plugged into. Each ends
 with `STEP PASSED` or `STEP FAILED`; on a failure stop there and report, unless this sheet says otherwise.
 **USER** = the person at the phone; **ME** = the agent running the steps.
@@ -68,6 +70,5 @@ Not in this stage: PTP, sticks, keyboards, headsets (stage 3), sound, and Window
 ## How it was tested without the phone
 
 `mtpfiles` and the steps `files`, `kill`, `midlock`, `locked` and `clean` ran in a VM (the PC's kernel, `dummy_hcd` as the cable, uMTP-Responder as the
-phone). Our own HDI runs in the QEMU suite of [usb.md](usb.md). The donor's MTP server, the phone's notification, and the steps `before`, `stash`, `write`, `after`,
-`browser` and both rollbacks have not run as scripts; the write itself is the usual `./port deploy`, and the browser taps are those of
-the 2026-12-22 L25 test.
+phone). Our own HDI runs in the QEMU suite of [usb.md](usb.md). The donor's MTP server, the phone's notification, `auto` and both rollbacks have not run.
+The stand-in itself hangs when it is locked in the middle of a copy, so `midlock` was only seen up to there; without the lock it completes.
