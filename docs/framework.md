@@ -80,6 +80,7 @@ sheng's client patches found again in our donor, and ours. Each is a byte patch 
 | SceneBoard's clients | don't block the UI thread on services that can't come up (sheng) |
 | libpowermgrservice | input-activity interval 0 (with 1000 ms nothing arrived and the screen dimmed under the finger) |
 | libdisplay_composer_service_1.5 | present-fence Move NOPs ([display.md](display.md)) |
+| librender_service | the composer thread frees the Skia surfaces and images it drew with; Huawei's callback held an empty weak pointer ([display.md](display.md), gaps L6) |
 | libtime_system_ability | clock-12 timerfd failure no longer abandons the 7-timer setup (sheng) |
 | libsensor_utils | Sensor::ReadFromParcel order (sheng) |
 | ~~memmgr~~ | ~~ignore ReclaimStrategyManager::Init's failure~~: retired 2026-12-21, the kernel has the memcg files now (gaps.md D1, common/kernel/hyperhold) |

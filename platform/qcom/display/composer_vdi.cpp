@@ -1,4 +1,5 @@
 // Sheng 显示后端：保留客户端合成，按原生同步协议直扫不透明单层
+#include "buffer_meta.h"
 #include "composer_exports.h"
 #include "log.h"
 #include <algorithm>
@@ -411,6 +412,15 @@ bool Linear(const BufferHandle &b)
         b.width <= 16384 && b.height <= 16384 && int64_t(b.stride) >= int64_t(b.width) * bpp &&
         b.size > 0 && int64_t(b.stride) * b.height <= b.size;
 }
+// Linear 8-bit NV12 as our allocator and the container's converter lay it out (buffer_vdi.cpp, gralloc_priv.cpp): Y,
+// then interleaved CbCr from stride * height, one pitch for both.
+bool Nv12(const BufferHandle &b)
+{
+    return b.format == V::PIXEL_FMT_YCBCR_420_SP && b.fd >= 0 && !b.reserveFds && !b.reserveInts &&
+        !(b.usage & (1ULL << 11)) && b.width > 0 && b.height > 0 && !((b.width | b.height) & 1) &&
+        b.width <= 4096 && b.height <= 4096 && b.stride >= b.width && b.size > 0 &&
+        int64_t(b.stride) * b.height * 3 / 2 <= b.size;
+}
 // A handle as it arrives (reserve ints readable): linear, or our allocator's UBWC (same fixed fields, its pitch).
 bool Scannable(const BufferHandle &b)
 {
@@ -436,6 +446,10 @@ int AddFb(const Buffer &buffer, uint32_t handle, uint32_t *fb)
     const auto &b = buffer.value;
     if (buffer.modifier == DRM_FORMAT_MOD_INVALID) { errno = EINVAL; return -1; }  // reserve ints that aren't ours
     uint32_t handles[4]{handle}, pitches[4]{uint32_t(b.stride)}, offsets[4]{};
+    if (Nv12(b)) {
+        handles[1] = handle; pitches[1] = pitches[0]; offsets[1] = uint32_t(b.stride) * uint32_t(b.height);
+        return drmModeAddFB2(drm, b.width, b.height, DRM_FORMAT_NV12, handles, pitches, offsets, fb, 0);
+    }
     if (buffer.modifier == DRM_FORMAT_MOD_LINEAR)
         return drmModeAddFB2(drm, b.width, b.height, Format(b.format), handles, pitches, offsets, fb, 0);
     uint64_t modifiers[4]{buffer.modifier};
@@ -991,6 +1005,7 @@ bool pairBottomClient = false;  // switch file holds 7: the bottom layer counts 
 bool pairFlip = false;  // switch file holds 8: every other two-layer frame stays CLIENT (DEVICE/CLIENT flip test)
 uint64_t pairFlipCount = 0;
 bool mixedEnabled = true;  // CLIENT layers under DEVICE ones (client target on a plane); off with ov-nomixed
+bool videoEnabled = true;  // NV12 layers on the VIG plane; off with ov-novideo
 bool PairEnabled()
 {
     static uint64_t checked = 0; static bool enabled = true;
@@ -999,6 +1014,7 @@ bool PairEnabled()
         checked = now; struct stat st;
         enabled = stat("/data/asteroids/ubwc/ov-off", &st) != 0;
         mixedEnabled = stat("/data/asteroids/ubwc/ov-nomixed", &st) != 0;
+        videoEnabled = stat("/data/asteroids/ubwc/ov-novideo", &st) != 0;
         pairBlend = 2; pairForceReject = pairFlip = pairBottomClient = false;
         if (FILE *f = fopen("/data/asteroids/ubwc/ov-pair", "re")) {
             unsigned v = 0;
@@ -1019,18 +1035,60 @@ bool Inside(const IRect &r)
         int64_t(r.y) + r.h <= mode.vdisplay;
 }
 bool SameRect(const IRect &a, const IRect &b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
-// Whether a layer may go on a plane, and whether it needs the VIG pipe's scaler (crop size ≠ destination size).
-const char *StackLayerReason(const Layer &layer, bool &scaled)
+// OVERLAY_STAGE3 (gaps L6, L22): video. An NV12 layer goes on the VIG pipe, which converts and scales it. Left to the
+// GPU, it made render_service open a client-composition session per app opening, and render_service never frees the
+// three client targets it allocates for each session, nor the app buffer it draws in it (40 MiB an opening).
+// struct sde_drm_csc_v1 (display-drivers include/uapi/display/drm/sde_drm.h), the VIG pipe's "csc_v1" property.
+struct SdeCsc { int64_t matrix[9]; uint32_t preBias[3], postBias[3], preClamp[6], postClamp[6]; };
+static_assert(sizeof(SdeCsc) == 144);
+constexpr int64_t Csc(double v) { return int64_t(v * 4294967296.0); }  // S31.32
+// 10-bit biases and clamps (the pipe's converter is 10 bit), as the kernel's own BT.601 default. Rows R, G, B; columns
+// Y, Cb, Cr.
+constexpr SdeCsc CSC_709L{{Csc(1.16438), 0, Csc(1.79274), Csc(1.16438), Csc(-0.21325), Csc(-0.53291), Csc(1.16438), Csc(2.11240), 0},
+    {0xffc0, 0xfe00, 0xfe00}, {}, {0x40, 0x3ac, 0x40, 0x3c0, 0x40, 0x3c0}, {0, 0x3ff, 0, 0x3ff, 0, 0x3ff}};
+constexpr SdeCsc CSC_601L{{Csc(1.16438), 0, Csc(1.59603), Csc(1.16438), Csc(-0.39176), Csc(-0.81297), Csc(1.16438), Csc(2.01723), 0},
+    {0xffc0, 0xfe00, 0xfe00}, {}, {0x40, 0x3ac, 0x40, 0x3c0, 0x40, 0x3c0}, {0, 0x3ff, 0, 0x3ff, 0, 0x3ff}};
+constexpr SdeCsc CSC_709F{{Csc(1.0), 0, Csc(1.57480), Csc(1.0), Csc(-0.18732), Csc(-0.46812), Csc(1.0), Csc(1.85560), 0},
+    {0, 0xfe00, 0xfe00}, {}, {0, 0x3ff, 0, 0x3ff, 0, 0x3ff}, {0, 0x3ff, 0, 0x3ff, 0, 0x3ff}};
+constexpr SdeCsc CSC_601F{{Csc(1.0), 0, Csc(1.40200), Csc(1.0), Csc(-0.34414), Csc(-0.71414), Csc(1.0), Csc(1.77200), 0},
+    {0, 0xfe00, 0xfe00}, {}, {0, 0x3ff, 0, 0x3ff, 0, 0x3ff}, {0, 0x3ff, 0, 0x3ff, 0, 0x3ff}};
+// The matrix for a video buffer, from the colour description in its metadata page (buffer_meta.h); null when there is
+// none or the plane cannot show it (HDR transfer, BT.2020): the GPU converts those.
+const SdeCsc *VideoCsc(const BufferHandle &b)
+{
+    if (b.size < 8192 || b.size % 4096 || int64_t(b.stride) * b.height * 3 / 2 > b.size - 4096) return nullptr;
+    void *p = mmap(nullptr, 4096, PROT_READ, MAP_SHARED, b.fd, b.size - 4096);
+    if (p == MAP_FAILED) return nullptr;
+    auto *meta = static_cast<CropStore *>(p);
+    CmColorSpaceInfo c{};
+    bool known = meta->magic == CROP_MAGIC && meta->version == CROP_VERSION && (meta->present & 1) &&
+        meta->Length(ATTRKEY_COLORSPACE_INFO) == sizeof(c);
+    if (known) memcpy(&c, meta->Value(ATTRKEY_COLORSPACE_INFO), sizeof(c));
+    munmap(p, 4096);
+    if (!known || (c.transfunc != CM_TRANSFUNC_BT709 && c.transfunc != CM_TRANSFUNC_SRGB) ||
+        c.primaries < CM_PRIMARIES_BT709 || c.primaries > CM_PRIMARIES_BT601_N ||
+        (c.range != CM_RANGE_FULL && c.range != CM_RANGE_LIMITED)) return nullptr;
+    const bool full = c.range == CM_RANGE_FULL;
+    if (c.matrix == CM_MATRIX_BT709) return full ? &CSC_709F : &CSC_709L;
+    if (c.matrix == CM_MATRIX_BT601_P || c.matrix == CM_MATRIX_BT601_N) return full ? &CSC_601F : &CSC_601L;
+    return nullptr;
+}
+// Whether a layer may go on a plane, and whether it needs the VIG pipe (`vig`): its scaler (crop size ≠ destination
+// size) or its colour converter (NV12).
+const char *StackLayerReason(const Layer &layer, bool &vig)
 {
     const auto &b = layer.buffer.value;
-    scaled = false;
+    const bool video = Nv12(b);
+    vig = false;
     if (layer.buffer.value.fd < 0) return "buffer";
     if (layer.composition != V::COMPOSITION_DEVICE) return "composition";
-    if (!Linear(b) || layer.buffer.modifier == DRM_FORMAT_MOD_INVALID) return "layout";
+    if ((!Linear(b) && !video) || layer.buffer.modifier == DRM_FORMAT_MOD_INVALID) return "layout";
     if (layer.crop.w <= 0 || layer.crop.h <= 0 || layer.crop.x < 0 || layer.crop.y < 0 ||
         b.width < layer.crop.x + layer.crop.w || b.height < layer.crop.y + layer.crop.h) return "crop";
+    if (video && !videoEnabled) return "video_off";
+    if (video && ((layer.crop.x | layer.crop.y | layer.crop.w | layer.crop.h) & 1)) return "video_crop";
     if (!Inside(layer.region)) return "rect";
-    scaled = layer.crop.w != layer.region.w || layer.crop.h != layer.region.h;
+    vig = video || layer.crop.w != layer.region.w || layer.crop.h != layer.region.h;
     if (layer.region.w > layer.crop.w * 20 || layer.region.h > layer.crop.h * 20 ||
         layer.region.w * 4 < layer.crop.w || layer.region.h * 4 < layer.crop.h) return "scale";
     if (layer.visible.size() != 1 || !SameRect(layer.visible[0], layer.region)) return "visible";
@@ -1038,6 +1096,7 @@ const char *StackLayerReason(const Layer &layer, bool &scaled)
     if (layer.mask != V::LAYER_NORAML) return "mask";
     if (layer.alpha.enPixelAlpha) return "pixel_alpha";
     if (layer.blend != V::BLEND_NONE && layer.blend != V::BLEND_SRC && layer.blend != V::BLEND_SRCOVER) return "blend";
+    if (video && !VideoCsc(b)) return "video_colour";
     return nullptr;
 }
 // The layer's global alpha as the plane's (0..255 on SDE): premultiplied blending with a plane alpha scales the whole
@@ -1076,16 +1135,16 @@ void FindExtraPlanes()
     Ace5Log("OVERLAY_STAGE2 extra planes %u %u", extraPlanes[0], extraPlanes[1]);
 }
 // One frame's plan: entries bottom to top; `layer` null for the client target. Each entry's plane is chosen so the
-// one scaled layer (if any) gets VIG (`plane`).
+// one scaled or video layer (if any) gets VIG (`plane`).
 struct StackEntry { uint32_t id = 0; const Layer *layer = nullptr; uint32_t planeId = 0; uint32_t fb = 0; };
 bool AssignPlanes(std::vector<StackEntry> &stack)
 {
     uint32_t dma[3] = {secondPlane, extraPlanes[0], extraPlanes[1]};
     unsigned nextDma = 0; bool vigUsed = false;
     for (auto &e : stack) {
-        bool scaled = false;
-        if (e.layer) StackLayerReason(*e.layer, scaled);
-        if (scaled) { if (vigUsed) return false; e.planeId = plane; vigUsed = true; }
+        bool vig = false;
+        if (e.layer) StackLayerReason(*e.layer, vig);
+        if (vig) { if (vigUsed) return false; e.planeId = plane; vigUsed = true; }
     }
     for (auto &e : stack) {
         if (e.planeId) continue;
@@ -1095,12 +1154,11 @@ bool AssignPlanes(std::vector<StackEntry> &stack)
     }
     return true;
 }
-const BufferHandle &EntryBuffer(const StackEntry &e) { return e.layer ? e.layer->buffer.value : client.value; }
-bool StackFramebuffers(std::vector<StackEntry> &stack)
+bool StackFramebuffers(std::vector<StackEntry> &stack, const Buffer &target)
 {
     bool ok = true;
     for (auto &e : stack) {
-        const Buffer &buffer = e.layer ? e.layer->buffer : client;
+        const Buffer &buffer = e.layer ? e.layer->buffer : target;
         uint32_t handle = 0;
         if (buffer.value.fd < 0 || drmPrimeFDToHandle(drm, buffer.value.fd, &handle)) { ok = false; break; }
         int rc = AddFb(buffer, handle, &e.fb);
@@ -1146,6 +1204,12 @@ bool StackProperties(drmModeAtomicReqPtr request, const std::vector<StackEntry> 
         PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "zpos", pairForceReject && i ? 7 : i);
         PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "blend_op", i ? pairBlend : 2);
         PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "alpha", e.layer ? PairAlpha(*e.layer) : 255);
+        // Read by the kernel inside the commit's ioctl; it applies to YUV framebuffers only, so RGB frames leave it.
+        if (e.layer && Nv12(e.layer->buffer.value)) {
+            const SdeCsc *csc = VideoCsc(e.layer->buffer.value);
+            if (csc) PROP(e.planeId, DRM_MODE_OBJECT_PLANE, "csc_v1", reinterpret_cast<uintptr_t>(csc));
+            else valid = false;
+        }
         if (fences) {
             int fence = e.layer ? e.layer->buffer.fence : client.fence;
             if (fence >= 0 && Property(request, e.planeId, DRM_MODE_OBJECT_PLANE, "input_fence", fence) < 0 &&
@@ -1169,8 +1233,11 @@ bool StackCandidate(std::vector<StackEntry> &stack, bool &withClient, const char
         if (order[i].second->zorder == order[i - 1].second->zorder) { *why = "zorder"; return false; }
     size_t firstDevice = order.size();
     const char *reason = nullptr;
+    bool vigTaken = false;  // one VIG pipe: of two videos (a swipe between two of them) the upper one gets it
     for (size_t i = order.size(); i-- > 0;) {
-        bool scaled; const char *r = StackLayerReason(*order[i].second, scaled);
+        bool vig; const char *r = StackLayerReason(*order[i].second, vig);
+        if (!r && vig && vigTaken) r = "scalers";
+        vigTaken |= vig;
         if (!r && pairBottomClient && i == 0) r = "test_bottom_client";
         if (r) { reason = r; break; }
         firstDevice = i;
@@ -1192,9 +1259,20 @@ bool StackCandidate(std::vector<StackEntry> &stack, bool &withClient, const char
     if (!AssignPlanes(stack)) { *why = "scalers"; return false; }
     return true;
 }
-int TestStack(std::vector<StackEntry> stack)
+// A buffer the client target can be tested with before render_service has drawn one: the previous client target, else
+// a full-screen render_service buffer of this frame (the allocator gives both the same size, format and layout).
+const Buffer *ClientStandIn(const std::vector<StackEntry> &stack)
 {
-    if (!StackFramebuffers(stack)) return FAIL;
+    if (client.value.fd >= 0) return &client;
+    for (const auto &e : stack)
+        if (e.layer && e.layer->buffer.modifier == DRM_FORMAT_MOD_QCOM_COMPRESSED &&
+            e.layer->buffer.value.width == mode.hdisplay && e.layer->buffer.value.height == mode.vdisplay)
+            return &e.layer->buffer;
+    return nullptr;
+}
+int TestStack(std::vector<StackEntry> stack, const Buffer &target)
+{
+    if (!StackFramebuffers(stack, target)) return FAIL;
     auto *request = drmModeAtomicAlloc();
     int rc = FAIL;
     if (request) {
@@ -1209,7 +1287,7 @@ int TestStack(std::vector<StackEntry> stack)
 int SubmitStack(std::vector<StackEntry> stack, int32_t &presentFence)
 {
     presentFence = -1;
-    if (!StackFramebuffers(stack)) return FAIL;
+    if (!StackFramebuffers(stack, client)) return FAIL;
     auto *request = drmModeAtomicAlloc();
     if (!request) { StackDropFramebuffers(stack); return FAIL; }
     uint64_t presentSlot = UINT64_MAX, releaseSlot = UINT64_MAX;
@@ -1352,7 +1430,7 @@ void Fill(DumbImage &d, int what)
         }
     }
 }
-bool TestFrame(uint32_t fbBottom, uint32_t onPlane, uint32_t fbTop)
+bool TestFrame(uint32_t fbBottom, uint32_t onPlane, uint32_t fbTop, const SdeCsc *csc = nullptr)
 {
     auto *r = drmModeAtomicAlloc();
     if (!r) return false;
@@ -1378,6 +1456,7 @@ bool TestFrame(uint32_t fbBottom, uint32_t onPlane, uint32_t fbTop)
         bool top = fbTop && target == secondPlane;
         PROP(target, DRM_MODE_OBJECT_PLANE, "zpos", top ? 1 : 0);
         PROP(target, DRM_MODE_OBJECT_PLANE, "blend_op", top ? 2 : 1);
+        if (csc && target == onPlane) PROP(target, DRM_MODE_OBJECT_PLANE, "csc_v1", reinterpret_cast<uintptr_t>(csc));
         PROP(target, DRM_MODE_OBJECT_PLANE, "alpha", 255);
     }
 #undef PROP
@@ -1440,8 +1519,73 @@ void RunProbes()
     std::lock_guard<std::mutex> lock(mutex);
     DumbFree(b8); DumbFree(t8); DumbFree(c10[0]); DumbFree(c10[1]);
 }
+// NV12 probes (OVERLAY_STAGE3): for each line "matrix range Y Cb Cr" in /data/asteroids/ubwc/ov-misr-yuv (matrix 709 or
+// 601, range 1 full or 2 limited) a solid NV12 image on the VIG pipe, then the 27 solid 10-bit RGB images around the
+// H.273 result on a DMA pipe. The candidate with the NV12 image's MISR is what the converter gave.
+void RunYuvProbes()
+{
+    FILE *f = fopen("/data/asteroids/ubwc/ov-misr-yuv", "re");
+    if (!f) return;
+    DumbImage yuv, rgb[2];
+    bool ok;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        ok = DumbCreate(yuv) && DumbCreate(rgb[0], DRM_FORMAT_ABGR2101010) && DumbCreate(rgb[1], DRM_FORMAT_ABGR2101010);
+        if (ok) {
+            drmModeRmFB(drm, yuv.fb); yuv.fb = 0;
+            uint32_t handles[4]{yuv.handle, yuv.handle}, pitches[4]{};
+            uint32_t offsets[4]{};
+            pitches[0] = pitches[1] = (mode.hdisplay + 127) & ~127U;  // a third of the 32 bpp image's bytes
+            offsets[1] = pitches[0] * mode.vdisplay;
+            ok = !drmModeAddFB2(drm, mode.hdisplay, mode.vdisplay, DRM_FORMAT_NV12, handles, pitches, offsets, &yuv.fb, 0);
+        }
+    }
+    unsigned matrix, range, yy, cb, cr; int n = 0, k = 0; char name[96];
+    while (ok && fscanf(f, "%u %u %u %u %u", &matrix, &range, &yy, &cb, &cr) == 5) {
+        const bool full = range == 1, hd = matrix == 709;
+        const size_t luma = size_t((mode.hdisplay + 127) & ~127U) * mode.vdisplay;
+        memset(yuv.map, int(yy), luma);
+        for (size_t i = 0; i < luma / 2; i += 2) { yuv.map[luma + i] = uint8_t(cb); yuv.map[luma + i + 1] = uint8_t(cr); }
+        const SdeCsc *csc = hd ? (full ? &CSC_709F : &CSC_709L) : (full ? &CSC_601F : &CSC_601L);
+        { std::lock_guard<std::mutex> lock(mutex); ok = TestFrame(yuv.fb, plane, 0, csc); }
+        snprintf(name, sizeof(name), "yuv %d %u/%u %u,%u,%u nv12%s", n, matrix, range, yy, cb, cr, ok ? "" : " FAILED");
+        Phase(name); usleep(400000);
+        const double kr = hd ? 0.2126 : 0.299, kb = hd ? 0.0722 : 0.114, kg = 1 - kr - kb;
+        const double y = full ? yy / 255.0 : (yy - 16.0) / 219, u = (cb - 128.0) / (full ? 255 : 224),
+            v = (cr - 128.0) / (full ? 255 : 224);
+        const double ideal[3] = {y + 2 * (1 - kr) * v, y - 2 * kb * (1 - kb) / kg * u - 2 * kr * (1 - kr) / kg * v,
+            y + 2 * (1 - kb) * u};
+        int c[3];
+        for (int i = 0; i < 3; ++i) c[i] = std::max(1, std::min(1022, int(ideal[i] * 1023 + 0.5)));
+        for (int i = 0; ok && i < 27; ++i, ++k) {
+            // The mixer's signature moves in 8-bit steps: the middle of each neighbouring one.
+            auto step = [](int v, int d) { return std::max(0, std::min(255, (v >> 2) + d)) * 4 + 2; };
+            const int px[3] = {step(c[0], i % 3 - 1), step(c[1], i / 3 % 3 - 1), step(c[2], i / 9 - 1)};
+            DumbImage &d = rgb[k & 1];
+            for (int row = 0; row < mode.vdisplay; ++row) {
+                auto *q = reinterpret_cast<uint32_t *>(d.map + size_t(row) * d.pitch);
+                for (int x = 0; x < mode.hdisplay; ++x)
+                    q[x] = (3u << 30) | (uint32_t(px[2]) << 20) | (uint32_t(px[1]) << 10) | uint32_t(px[0]);
+            }
+            { std::lock_guard<std::mutex> lock(mutex); TestFrame(d.fb, secondPlane, 0); }
+            snprintf(name, sizeof(name), "yuv %d %d,%d,%d ideal=%.2f,%.2f,%.2f", n, px[0], px[1], px[2],
+                ideal[0] * 1023, ideal[1] * 1023, ideal[2] * 1023);
+            Phase(name); usleep(200000);
+        }
+        ++n;
+    }
+    fclose(f);
+    std::lock_guard<std::mutex> lock(mutex);
+    DumbFree(yuv); DumbFree(rgb[0]); DumbFree(rgb[1]);
+}
 void *MisrTestThread(void *)
 {
+    if (!access("/data/asteroids/ubwc/ov-misr-yuv", R_OK)) {
+        RunYuvProbes();
+        Phase("end yuv");
+        { std::lock_guard<std::mutex> lock(mutex); misrTest = false; requireClientFrame = true; }
+        return nullptr;
+    }
     if (!access("/data/asteroids/ubwc/ov-misr-probes", R_OK)) {
         RunProbes();
         Phase("end probes");
@@ -1540,9 +1684,10 @@ void PrepareSingleLayer(bool &needFlushFb)
         std::vector<StackEntry> stack; bool withClient = false; const char *why = nullptr;
         if (!StackCandidate(stack, withClient, &why)) { ++pairRejects; LogPair("reject", why); return; }
         if (pairFlip && (pairFlipCount++ & 1)) return;
-        // The client target is not drawn yet: test with the previous one standing in for it (same size and format).
-        if (withClient && client.value.fd < 0) { ++pairRejects; LogPair("reject", "no_client_target"); return; }
-        if (TestStack(stack)) { ++pairRejects; LogPair("test_only refused", nullptr); return; }
+        // The client target is not drawn yet: test with a buffer like it. render_service clears it after all-plane frames.
+        const Buffer *target = withClient ? ClientStandIn(stack) : &client;
+        if (!target) { ++pairRejects; LogPair("reject", "no_client_target"); return; }
+        if (TestStack(stack, *target)) { ++pairRejects; LogPair("test_only refused", nullptr); return; }
         for (auto &e : stack) if (e.layer) preparedStack.push_back(e.id);
         preparedStackClient = withClient; needFlushFb = withClient;
         if (withClient) ++mixedFrames;

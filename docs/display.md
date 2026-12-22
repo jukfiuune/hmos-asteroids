@@ -87,7 +87,7 @@ Every plane has `zpos` 0..6, `alpha` 0..255, `blend_op` (opaque 1, premultiplied
 UBWC is offered on the 8888, 565 and 1010102 RGB formats (and NV12 on VIG). The full dump is in the graphics notes
 (composer-overlay-stage0-1.md).
 
-Overlay composition (default on, gaps L6): frames of up to four full-screen-or-smaller RGB layers go on planes (one scaled layer on VIG, the rest on DMA0-2, premultiplied over black), and when the lowest layers cannot, the top ones still go on planes over the client target (mixed composition). Layers with a transform, a mask, per-pixel alpha, a scale beyond the VIG limits or a layout the planes cannot read stay CLIENT. render_service then never redraws an Android container app on the GPU, so its image cache stops growing. Switches in `/data/asteroids/ubwc`: `ov-off` turns it all off within a second (kill switch), `ov-nomixed` turns mixed composition off, `ov-pair` holds test values (0 off, 7/8/9 test modes), `ov-log` writes the frames' layers to `ov-layers.txt`. The Turnip orphan release (L6) is off unless `l6-release` exists. Health shows both.
+Overlay composition (default on, gaps L6): frames of up to four full-screen-or-smaller layers go on planes (one scaled or NV12 video layer on VIG, the rest, RGB, on DMA0-2, premultiplied over black), and when the lowest layers cannot, the top ones still go on planes over the client target (mixed composition). Layers with a transform, a mask, per-pixel alpha, a scale beyond the VIG limits or a layout the planes cannot read stay CLIENT. render_service then rarely redraws an Android container app on the GPU; what it does redraw it frees since 2026-12-22 (below). Switches in `/data/asteroids/ubwc`: `ov-off` turns it all off within a second (kill switch), `ov-nomixed` turns mixed composition off, `ov-novideo` keeps video off the planes, `ov-pair` holds test values (0 off, 7/8/9 test modes), `ov-log` writes the frames' layers to `ov-layers.txt`. The Turnip orphan release (L6) is off unless `l6-release` exists. Health shows both.
 
 ### Android container video (L22)
 
@@ -142,13 +142,47 @@ run above counted totals only.
 Measured 2026-12-22 on 76af8c66 with the codec lists bound (five passes of three YouTube videos, Home, 30 s): no
 plateau. 195.9, 236.0, 276.1, 316.2, 356.2 MiB: four full-screen RGBA buffers (40.1 MiB) more each pass, held by
 render_service only. The converter's pool stayed at 21 slots, 23.2 MiB, and none of its buffers was among the retained.
-CompThread_0 (the GPU Redraw) imports the four within 30 ms, once per opening of the app. A separate logged opening shows the likely
-frame: the NV12 layer arrives under two RGBA layers, mixed composition is refused with `no_client_target` (the frames
-before it were all on planes, so there is no client target to test with), and the whole frame goes CLIENT. Next: give that
-test a stand-in client framebuffer, and measure again; some of the four may be the Redraw's own targets and stay.
+CompThread_0 (the GPU Redraw) imports the four within 30 ms, once per opening of the app: three are the Redraw's own
+targets (10,526,720 B each), one an app window buffer.
+
+**Client composition leaked every buffer (found and fixed 2026-12-22, L6).** Drawing never drops a Skia surface or image
+itself: `~SkiaSurface` / `~SkiaImage` take the raw pointer out and hand its release to a function registered for that GPU
+context, so that it runs on the context's thread. For the composer thread, Huawei's `RSRenderComposer::
+ContextRegisterPostTask` registers two. The protected context's closure holds `this`. The ordinary context's holds
+`weak_from_this()`, but the registration runs from RSRenderComposer's constructor, before any `shared_ptr` exists, so the
+weak pointer is empty for good: `lock()` fails, the task is thrown away, and the surface or image stays referenced by
+nobody. Uprobes: every call had `ptr=0 ctl=0`, and after Home the three SkSurfaces were still in memory with reference
+count 1 while everything around them was freed. `patch-insns.py` makes the second closure the first one's kind (four
+instructions; OpenHarmony's RSHardwareThread also captures `this` for both). Skia's own counting still decides when a
+buffer goes, on the thread that owns the context: this is not the L6 orphan release.
+
+**Video on a plane (2026-12-22).** `composer_vdi.cpp` puts a linear NV12 layer on VIG with the converter (`csc_v1`) set from
+the buffer's metadata page: BT.709 or BT.601, limited or full range. No description, HDR transfer, BT.2020, odd crops and
+transforms go to the GPU (a landscape YouTube video is one: rotate 90). Of two videos in a frame the upper gets VIG.
+Mixed composition no longer needs an earlier client frame: the test commit uses the last client target or, without one, a
+full-screen layer of the same frame as a stand-in (was the `no_client_target` refusal). Colour check: the mixer's
+signature (MISR) is a CRC, linear in the pixel bits, so the 10-bit value on screen was solved from flat frames of known
+colour (101 values, 83 redundant equations, 0 violated). Six colours over the four matrices came out within 2/1023 of the
+ideal in green and blue; the signature does not cover red. Rerun: `ov-misr-yuv` (lines `matrix range Y Cb Cr`, range 1
+full 2 limited) with `ov-misr-test`, once per composer_host. A screenshot is composed by the GPU and proves nothing here.
+
+Measured 2026-12-22 (three YouTube videos, Home, 30 s; render_service's imports at Home):
+
+| Build | Passes | Imports |
+|---|---|---|
+| before (76af8c66) | 5 | 195.9 to 356.2 MiB, +40.1 a pass |
+| patch, video kept on the GPU (`ov-novideo`, bind) | 3 | 42.1 MiB each |
+| patch and video plane (bind) | 5 | 42.1 MiB each, 82.6 while playing |
+| **installed, asteroids a577f476, from a fresh boot** | 5 | 42.1 MiB each, 81.9-82.6 while playing; RSS 144 to 165-170 MiB |
+
+A landscape session goes from 4 full-screen buffers to 7 and back to 4 (it kept the 3 before); Reels swipes and screen
+off/on also end at 4. Recents over a playing video was not reached by the injected swipe and is untested.
 
 **GPU faults (L18).** Arm `scripts/kgsl-fault.sh on` after a boot, before the first Android app. `dump` saves the trace,
 and `scripts/kgsl-fault-owner.py` names the buffer at the faulting address and when it was freed. Measured 2026-12-22 (l6-release
 off, no trace events lost): 32 fault lines at four addresses over five YouTube passes, at app-open and Home times. None of the addresses lay in a
 buffer allocated, imported or freed since arming, so they are not late writes to a buffer freed in that time. Where the
-addresses come from is open. No faults in the first 140 s of 01188e2f (YouTube and Instagram opened once each).
+addresses come from is open. No faults in the first 140 s of 01188e2f (YouTube and Instagram opened once each). Not changed by the L6 fix: on a577f476,
+36 lines in five passes (32 before it), at Home, in RSUniRenderThread's context, never the composer thread's. A/B on fresh render_service
+instances, five short cycles each: 12 lines with the donor's librender_service, 0 with the patch, too few runs to call a difference.
+Tracing from boot still finds no buffer at those addresses.

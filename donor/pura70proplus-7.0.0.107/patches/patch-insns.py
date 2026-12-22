@@ -90,6 +90,19 @@ PATCHES = {
     "libpowermgrservice.z.so": [
         (0xdb204, 0x9a9f0102, 0xaa1f03e2, "csel x2, x8, xzr, eq -> mov x2, xzr"),
     ],
+    # Ours. A graphics-memory leak in Huawei's library (docs/display.md, "Client composition leaked every buffer"):
+    # RSRenderComposer::ContextRegisterPostTask gives the composer thread's two GPU contexts the function through which
+    # Drawing drops its Skia surfaces and images on that thread. It runs from the constructor, before a shared_ptr to
+    # the composer exists, so the weak_from_this() captured for the second (unprotected) context is empty for good:
+    # lock() fails and every surface and image that thread releases is thrown away still referenced: 3 client targets
+    # (30 MiB) per GPU-composed session, plus layer images. The first (protected) context's closure holds a plain
+    # `this`, as OpenHarmony's RSHardwareThread does for both; the second now builds that same closure.
+    "librender_service.z.so": [
+        (0x77fb94, 0xa9405668, 0xaa1303e8, "ldp x8, x21, [x19] (weak_this) -> mov x8, x19 (this)"),
+        (0x77fb98, 0xb40000b5, 0xaa1f03f5, "cbz x21 -> mov x21, xzr (no control block to release)"),
+        (0x77fb9c, 0x910042a9, 0x14000004, "add x9, x21, #16 -> b 0x77fbac (skip the weak reference)"),
+        (0x77fbb0, 0x912d2129, 0x912ba129, "closure vtable 0x7d0b48 (weak) -> 0x7d0ae8 (this)"),
+    ],
     # sheng's rs-commit-sync (librender_service_base.z.so.json there), not applied: apps' UI commits are one-way
     # binder calls, and render_service drops a non-system app's commits whose caller pid is 0, which is what Linux
     # binder gives one-way calls. Our kernel now reports one-way senders (common/kernel/binder-oneway-pid.py), so the
