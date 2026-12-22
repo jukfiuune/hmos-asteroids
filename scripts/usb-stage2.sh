@@ -13,19 +13,29 @@
 #   usb-stage2.sh locked             nothing may be readable while locked
 #   usb-stage2.sh midlock            a slow big copy (11 min at most) until the USER locks the phone; the next file must be refused
 #   usb-stage2.sh auto               arm to clean in one go: waits for the USER's file transfer, lock and unlock by itself
+#   usb-stage2.sh short              after a later image: one choice of file transfer, small copies both ways, locked: refused,
+#                                    unlocked: copied again without choosing again; waits for the USER by itself
 #   usb-stage2.sh clean              removes this test's folders and helpers from the phone; what is left is listed
 #   usb-stage2.sh rollback yes       the old image back with ./port deploy
 #   usb-stage2.sh rollback-phone yes the old image back from the stash, over whichever shell answers
 # Only folders named asteroids-usb-test-* are ever listed, read or removed; the user's files are not touched or named.
 cd "$(dirname "$0")/.." || exit 1
 S2=${S2:-$HOME/harmony-scratch/usb/s2}
-DEPLOY=${DEPLOY:-harmony-scratch/usb/deploy}        # <DEPLOY>/new and old: a BUILD_ROOT each, relative to the home
-NEW=${NEW:-57f29e4ff4c3caf9332b2e27ce0fafc0b791ad77940303d119148282c6d8adb2}
-OLD=${OLD:-169cd2478992be0b17723820232131c9e2c1e1a985dca79197786d0b9b88500b}
+# IMG: which image is written; both have the fixed USB service, only the candidate has the L26 Turnip fix.
+IMG=${IMG:-candidate}
+DEPLOY=${DEPLOY:-harmony-scratch/usb/deploy-$IMG}   # <DEPLOY>/new and old: a BUILD_ROOT each, relative to the home
+case $IMG in
+candidate) N=b1754840942e0aac92984066cfbc73485634bab3a61b51a342113eb08ca5a459; TU=009b7be9b925463998bbbfd67330a6fe449459f95bb807b961932db3ea9baad0 ;;
+fallback) N=9c143627239d865a903017753cb47361933cb11d8aa40666c657e3727e196e8f; TU=4063b185772333fb756c58f1506ad698a93f920eb3732179fa2b9a486381b246 ;;
+*) echo "IMG=candidate or fallback"; exit 1 ;;
+esac
+NEW=${NEW:-$N}
+OLD=${OLD:-57f29e4ff4c3caf9332b2e27ce0fafc0b791ad77940303d119148282c6d8adb2}     # installed since 2026-12-22, the way back
 DOCS=${DOCS:-/data/service/el2/100/hmdfs/account/files/Docs}
 HDI=${HDI:-native_usb_hdi_publisher}
-FILES="bin/usbguard:cd2708dcb0e9e8c555794c0f5aff2c25fb5d6c8dd25933b67904a49c478ae1b7
-vendor/lib64/passthrough/vulkan.hvgr_v200.so:4063b185772333fb756c58f1506ad698a93f920eb3732179fa2b9a486381b246
+FILES="system/bin/native_usb_hdi_publisher:066b1855da0e4156f3fb85be8a437822f18e0ab5ab28bcbe7f01ac36c15009cd
+bin/usbguard:cd2708dcb0e9e8c555794c0f5aff2c25fb5d6c8dd25933b67904a49c478ae1b7
+vendor/lib64/passthrough/vulkan.hvgr_v200.so:$TU
 vendor/lib64/passthrough/libgallium-25.0.1.so:f085ad799fecf0faf35db4e5395b33a4b3b24fc791c72aed79378d41ff2f5079
 vendor/lib64/passthrough/libEGL_impl.so:64db30f86f70880cc9050c3a0aa8b873916d47b2ea8d22a8213fd6fac364df8b"
 STASH=/data/asteroids-rollback
@@ -70,7 +80,19 @@ wait_mtp() {    # <seconds>: until the USER has chosen file transfer; the dead-m
 }
 confirmed() { link && ph '/asteroids/bin/usbguard confirm' | grep -q ok && ok "a shell answers with file transfer on; timer off" || no "NOT CONFIRMED: the phone goes back to the debug gadget and reboots by itself within 6 minutes"; }
 say() { echo "$(date +%T) >>> $*"; }
-faults() { long 'dmesg | grep "GPU PAGE FAULT" | grep -o "^\[ *[0-9]*.*name=[^ ]*browser" | wc -l'; }
+copytest() {    # <directory below $S2>: there and back, checksums on both sides, deleted again
+    local d=$1 p f r a b c
+    rm -rf "${S2:?}/${d:?}/back"; rm -f "${S2:?}/${d:?}/delete"; (cd "$S2/$d/send" && sha256sum -- *) > "$S2/$d/sums"
+    mtp copy "$S2/$d" > "$S2/$d.log" 2>&1 & p=$!
+    for i in $(seq 1200); do grep -q '^WAITING' "$S2/$d.log" && break; kill -0 $p 2>/dev/null || break; sleep 0.1; done
+    f=$(sed -n 's/^folder //p' "$S2/$d.log"); : > "$S2/$d.phone"
+    [ -n "$f" ] && slow "cd \"\$($FOLDERS | grep '/$f\$')\" && sha256sum -- *" > "$S2/$d.phone"
+    touch "$S2/$d/delete"; wait $p; r=$?; grep -v '^progress\|PANIC' "$S2/$d.log"
+    (cd "$S2/$d/back" 2>/dev/null && sha256sum -c --quiet "$S2/$d/sums") && [ $r = 0 ] && a=ok || a=no
+    diff <(sort "$S2/$d/sums") <(sort "$S2/$d.phone") >/dev/null && b=ok || b=no
+    [ -n "$f" ] && [ -z "$(ph "$FOLDERS | grep '/$f\$'")" ] && c=ok || c=no
+    $a "$d: copied to the phone and back, same checksums on the PC"; $b "$d: same checksums on the phone"; $c "$d: test folder deleted over MTP"
+}
 image() { stat -c %s "$HOME/$DEPLOY/$1/m2/asteroids.img"; }
 hash_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 
@@ -86,6 +108,10 @@ pc)
     cmp ~/"$DEPLOY"/{new,old}/super/super-head.img && cmp ~/"$DEPLOY"/{new,old}/super/layout.txt && ok "both images use the same layout" || no "layouts differ"
     [ -f port.conf ] && ok "port.conf is there" || no "no port.conf (./port needs one; the environment overrides it)"
     cc -D_GNU_SOURCE -O1 -Wall -Wno-format-truncation common/usb/test/mtpfiles.c -lmtp -o "$S2/mtpfiles" && ok "mtpfiles built" || no "mtpfiles"
+    if [ ! -d "$S2/quick/send" ]; then
+        mkdir -p "$S2/quick/send"; echo "hello from the PC" > "$S2/quick/send/small.txt"; echo names > "$S2/quick/send/тест ß 日本 é.txt"
+        head -c 5000003 /dev/urandom > "$S2/quick/send/5 MB.bin"
+    fi
     [ -x "$S2/tok" ] && ok "tok is there" || no "no $S2/tok (scripts/phone-tools/build.sh)"
     if [ ! -f "$S2/files/send/large.bin" ]; then
         mkdir -p "$S2/files/send"; echo "hello from the PC" > "$S2/files/send/small.txt"; : > "$S2/files/send/empty.txt"
@@ -103,11 +129,13 @@ before)
     [ -z "$(long '[ -e /data/asteroids/no-usbguard ] && echo x; [ -e /data/asteroids/hold ] && echo y')" ] && ok "neither hold nor no-usbguard is set" || no "hold or no-usbguard is set"
     [ -z "$(long "$FOLDERS")" ] && ok "no folders of an earlier test" || no "folders of an earlier test (clean)"
     scripts/health.sh > "$S2/health-before.txt"; echo "health: $(grep -c '^ok' "$S2/health-before.txt") ok, $(grep -c '^!' "$S2/health-before.txt") to look at"; end ;;
-stash)
-    long "mkdir -p $STASH && chmod 700 $STASH" >/dev/null
-    for f in m2/asteroids.img super/super-head.img super/layout.txt; do python3 scripts/m0net.py put ~/"$DEPLOY"/old/$f $STASH/${f##*/} || exit 1; done
-    python3 scripts/m0net.py put common/m1/super/write-super.sh $STASH/write-super.sh || exit 1
-    is "stashed image" "$(long "sha256sum < $STASH/asteroids.img" | cut -d' ' -f1)" $OLD; end ;;
+stash)  # the copy that is there stays until the new one is whole
+    long "rm -rf /data/asteroids-rollback.new && mkdir -m 700 /data/asteroids-rollback.new" >/dev/null
+    for f in ~/"$DEPLOY"/old/m2/asteroids.img ~/"$DEPLOY"/old/super/super-head.img ~/"$DEPLOY"/old/super/layout.txt common/m1/super/write-super.sh; do
+        python3 scripts/m0net.py put "$f" $STASH.new/"${f##*/}" || exit 1; done
+    is "new rollback copy" "$(long "sha256sum < $STASH.new/asteroids.img" | cut -d' ' -f1)" $OLD; [ $bad = 0 ] || end
+    long "rm -rf /data/asteroids-rollback && mv /data/asteroids-rollback.new /data/asteroids-rollback && sync" >/dev/null
+    is "rollback copy in place" "$(long "sha256sum < $STASH/asteroids.img" | cut -d' ' -f1)" $OLD; end ;;
 write|rollback)
     [ "$2" = yes ] || { echo "this writes a partition: '$1 yes', after the user agreed"; exit 1; }
     [ "$1" = write ] && { i=new; h=$NEW; } || { i=old; h=$OLD; }
@@ -135,30 +163,14 @@ browser)
     long 'sh /run/l25/swapchains.sh start' 40 | tee "$S2/browser.txt"; grep -q "page in front" "$S2/browser.txt" || { long 'sh /run/l25/swapchains.sh stop'; no "page not seen"; end; }
     long 'sh /run/l25/swapchains.sh libs' | tee -a "$S2/browser.txt"
     for l in $FILES; do case $l in vendor*) grep -q "^[0-9]* $(echo "${l##*:}" | cut -c1-16)" "$S2/browser.txt" && ok "in use: ${l%%:*}" || no "not in use: ${l%%:*}";; esac; done
-    g=$(faults); long '/run/l25/swapchains.sh run 230' >/dev/null
+    long '/run/l25/swapchains.sh run 230' >/dev/null
     for i in $(seq 40); do sleep 10; o=$(long '/run/l25/swapchains.sh result' 15); echo "  $o"; case $o in done*|*DIED*|stopped*) break;; esac; done
     case $o in "done"*"new crash reports 0") ok "past 200 swapchains in one browser process, no crash";; *) no "$o";; esac
-    is "GPU page faults of the browser during it" "$(faults)" "$g"
+    case $o in *"browser page faults 0,"*) ok "no GPU page faults of the browser";; *) no "GPU page faults";; esac
     long 'sh /run/l25/swapchains.sh stop'; end ;;
 arm) ph '/asteroids/bin/usbguard arm 600' || bad=1; end ;;
 confirm) link && ph '/asteroids/bin/usbguard confirm; /asteroids/bin/usbguard status' || no "no shell: the timer will restore the debug gadget"; end ;;
-files)
-    mtp_ready || end
-    for d in files emoji; do
-        rm -rf "${S2:?}/${d:?}/back"; rm -f "${S2:?}/${d:?}/delete"; (cd "$S2/$d/send" && sha256sum -- *) > "$S2/$d/sums"
-        mtp copy "$S2/$d" > "$S2/$d.log" 2>&1 & p=$!
-        for i in $(seq 1200); do grep -q '^WAITING' "$S2/$d.log" && break; kill -0 $p 2>/dev/null || break; sleep 0.1; done
-        f=$(sed -n 's/^folder //p' "$S2/$d.log"); : > "$S2/$d.phone"
-        [ -n "$f" ] && slow "cd \"\$($FOLDERS | grep '/$f\$')\" && sha256sum -- *" > "$S2/$d.phone"
-        touch "$S2/$d/delete"; wait $p; r=$?; grep -v '^progress' "$S2/$d.log"
-        (cd "$S2/$d/back" 2>/dev/null && sha256sum -c --quiet "$S2/$d/sums") && [ $r = 0 ] && a=ok || a=no
-        diff <(sort "$S2/$d/sums") <(sort "$S2/$d.phone") >/dev/null && b=ok || b=no
-        [ -n "$f" ] && [ -z "$(ph "$FOLDERS | grep '/$f\$'")" ] && c=ok || c=no
-        if [ $d = files ]; then
-            $a "copied to the phone and back, same checksums on the PC"; $b "same checksums on the phone"; $c "test folder deleted over MTP"
-        else [ $a$b$c = okokok ] && ok "emoji file name works too" || echo "note: a name with an emoji doesn't work ($a $b $c); not a stop"; fi
-    done
-    link; end ;;
+files) mtp_ready || end; copytest files; copytest emoji; link; end ;;
 kill)
     mtp_ready || end
     mtp interrupted "$S2/big.bin" > "$S2/kill.log" 2>&1 & p=$!
@@ -211,6 +223,20 @@ auto)
     for i in $(seq 300); do mtp_on || break; sleep 2; done; mtp_on && echo "note: file transfer is still on" || ok "file transfer off again"
     say "clean"; "$0" clean || no "clean"
     link || no "a shell is missing"; scripts/health.sh > "$S2/health-end.txt"; echo "health: $(grep -c '^ok' "$S2/health-end.txt") ok"; grep '^!' "$S2/health-end.txt"; end ;;
+short)
+    link || exit 1
+    say "waiting for the phone to be unlocked"; wait_lock false 900 || { no "not unlocked"; end; }
+    say "USER: choose file transfer"; wait_mtp 1800 || { ph '/asteroids/bin/usbguard confirm'; no "file transfer was not chosen (timer off)"; end; }
+    confirmed; [ $bad = 0 ] || end
+    mtp_ready && copytest quick; [ $bad = 0 ] || end
+    say "USER: lock the phone"; wait_lock true 900 || { no "not locked"; end; }
+    "$0" locked || no "locked"
+    say "USER: unlock the phone, nothing else"; wait_lock false 900 || { no "not unlocked again"; end; }
+    link; for i in $(seq 10); do mtp_on && break; sleep 1; done
+    mtp_on && ok "file transfer still on after lock and unlock" || no "file transfer went off with the lock"
+    [ -n "$PHSH" ] || mtp_on && copytest quick
+    say "USER: done, choose charge only or leave it"; "$0" clean || no clean
+    scripts/health.sh > "$S2/health-short.txt"; echo "health: $(grep -c '^ok' "$S2/health-short.txt") ok"; grep '^!' "$S2/health-short.txt"; end ;;
 clean)
     ph "$FOLDERS | grep '/asteroids-usb-test-[0-9]*-[0-9]*\$' | while read -r d; do rm -rf \"\${d:?}\" && echo \"removed \${d##*/}\"; done"
     ph "[ -d /run/l25 ] && sh /run/l25/swapchains.sh stop"

@@ -71,8 +71,42 @@ Steps 4, 8, 10 and 13 make the phone leave the USB bus for a few seconds. `scrip
 the network shell; if `harmony_net.sh` keeps the interface, the serial shell carries the rest. Steps 6, 7 and parts of 2, 3, 4 need the network shell.
 Not in this stage: PTP, sticks, keyboards, headsets (stage 3), sound, and Windows or macOS as the PC.
 
+## The next image: the candidate
+
+Not to be written before all three are true: the graphics test of its Turnip (gaps L26) passed, the user said yes to this write, and the
+coordinator said go. If the graphics test fails, the fallback carries the USB fix alone.
+
+| `IMG=` | sha256 | bytes | differs from the installed 57f29e4f in |
+|---|---|---|---|
+| `candidate` | `b1754840942e0aac92984066cfbc73485634bab3a61b51a342113eb08ca5a459` | 230,187,008 | `system/bin/native_usb_hdi_publisher` (066b1855), `vendor/lib64/passthrough/vulkan.hvgr_v200.so` (009b7be9) |
+| `fallback` | `9c143627239d865a903017753cb47361933cb11d8aa40666c657e3727e196e8f` | 230,182,912 | `system/bin/native_usb_hdi_publisher` (066b1855) |
+
+Every S2 call below carries the same `IMG=`. The rollback is 57f29e4f in both cases.
+
+| # | Who | Does | Must be seen |
+|---|---|---|---|
+| 1 | ME | `S2 pc` | hashes, sizes, same layout, test files made |
+| 2 | ME | `S2 before` | `asteroids_b` = 57f29e4f |
+| 3 | ME | `S2 stash` | 57f29e4f on the phone in place of 169cd247; the old copy goes only after the new one's hash is right |
+| 4 | ME | `S2 write yes` **the write; the phone reboots** | readback matches, `desktop up` |
+| 5 | USER | unlocks once | |
+| 6 | ME | `S2 after`; `S2 browser` unless the graphics test already ran on these very files | hashes, both shells, no new health lines; no browser page faults |
+| 7 | ME | starts `S2 short`; it says each USER line when it is due | |
+| | USER | picks **Transfer files** in the USB notification, once | small copies both ways, same checksums, folder deleted |
+| | USER | locks the phone | nothing readable |
+| | USER | unlocks it and touches nothing else | file transfer still on, small copies both ways again |
+| 8 | USER | picks **Charge only**, or leaves it | |
+
+For the user, before step 4: "The phone restarts once. Afterwards: unlock it, choose Transfer files once, lock it when I say so, unlock it
+again. Please don't click the phone in the PC's file manager meanwhile."
+
+If only the copy after the unlock fails: the PC's MTP library resets the USB device when a session is refused, so the refused attempt
+while locked can be the reason as well as the lock. Choose file transfer again, lock and unlock without an attempt in between, and `S2 files`.
+Way back: `S2 rollback yes`, or `S2 rollback-phone yes` from the copy of step 3.
+
 ## How it was tested without the phone
 
 `mtpfiles` and the steps `files`, `kill`, `midlock`, `locked` and `clean` ran in a VM (the PC's kernel, `dummy_hcd` as the cable, uMTP-Responder as the
 phone). Our own HDI runs in the QEMU suite of [usb.md](usb.md). The donor's MTP server, the phone's notification, `auto` and both rollbacks have not run.
-The stand-in itself hangs when it is locked in the middle of a copy, so `midlock` was only seen up to there; without the lock it completes.
+The stand-in hangs when it is locked in the middle of a copy; with that patched, `midlock` reproduces the phone's false alarm with the old tool,
+passes with the corrected one and still fails when nobody locks. `short` passes there from start to end.
