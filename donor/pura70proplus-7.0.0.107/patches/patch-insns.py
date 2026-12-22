@@ -119,6 +119,10 @@ PATCHES = {
     # itself is ours (add-vp9-capability.py); the donor's list has no role 3.
     "libhcodec.z.so": [
         (0x29dc6, 0x6376762f, 0x3970762f, '"video/vvc" -> "video/vp9"'),
+        # The table's constructor copies eight of its nine characters and stores the last as an immediate, the 'c' it
+        # also used for "video/avc": the string's address in one instruction instead of two makes room for a '9'.
+        (0x3a78c, 0xf0ffff69, 0x30f7b1a9, "role to MIME table: adrp x9 -> adr x9, the string"),
+        (0x3a790, 0x91370529, 0x5280072a, "role to MIME table: add x9 -> mov w10, '9' (the last character)"),
         (0x6e4a0, 0x54000740, 0x54000742, "GetCodecProfileLevels: b.eq (role 2) -> b.hs (role 2 and 3): HEVC's tables"),
         (0x6e680, 0x54000781, 0x1400003c, "GetCodecProfileLevels: b.ne -> b: past VVC's tables"),
     ],
