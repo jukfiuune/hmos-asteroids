@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the video pieces on the build PC (OHOS SDK, musl):
 #   libOMX_Core.z.so (omx_core.c, v4l2dec.c, v4l2enc.c): the OpenMAX IL core the codec HDI loads, with Qualcomm's
-#     msm_video decoder and encoder behind OMX.hisi.video.decoder.avc/.hevc and OMX.hisi.video.encoder.avc/.hevc.
+#     msm_video decoder and encoder behind OMX.hisi.video.decoder.avc/.hevc/.vp9 and OMX.hisi.video.encoder.avc/.hevc.
 #     Goes over the donor's in /vendor/lib64/passthrough/indirect.
 #   native_video_decode_check: decodes a file through the public AVCodec API, as an app would.
 #   native_video_encode_check: encodes synthetic frames through the public AVCodec API, as an app would.
@@ -19,6 +19,9 @@ mkdir -p $O
 CC="$N/llvm/bin/clang --target=aarch64-linux-ohos --sysroot=$N/sysroot -O2 -Wall -Wextra -fuse-ld=lld"
 $CC -Wno-unused-parameter -shared -fPIC -Wl,-z,defs -Wl,-soname,libOMX_Core.z.so -I$OMX \
     $QCOM/media/omx_core.c $QCOM/media/v4l2dec.c $QCOM/media/v4l2enc.c -pthread -o $O/libOMX_Core.z.so
+# the decoder against a model of the driver, on this PC
+cc -D_GNU_SOURCE -O1 -Wall -Wextra $QCOM/media/v4l2dec_host_test.c -o $O/v4l2dec_host_test
+$O/v4l2dec_host_test
 $CC $QCOM/media/native_video_decode_check.c -lnative_media_vdec -lnative_media_codecbase -lnative_media_core \
     -lnative_media_avdemuxer -lnative_media_avsource -pthread -o $O/native_video_decode_check
 $CC -static $QCOM/media/v4l2_probe.c -o $O/v4l2_probe

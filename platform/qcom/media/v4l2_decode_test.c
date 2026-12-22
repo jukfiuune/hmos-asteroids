@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
- * asteroids: decodes an H.264 or HEVC Annex-B elementary stream on Qualcomm's msm_video decoder (/dev/video32,
+ * asteroids: decodes an H.264 or HEVC Annex-B elementary stream, or a VP9 one in IVF, on Qualcomm's msm_video decoder (/dev/video32,
  * V4L2 stateful memory-to-memory, DMABUF buffers from /dev/dma_heap/system (the driver has no MMAP), linear NV12 out) and reports frames and speed; writes frame N as
- * a PGM of its luma plane: "v4l2_decode_test <stream.h264|.hevc> [out.pgm] [frame]". */
+ * a PGM of its luma plane: "v4l2_decode_test <stream.h264|.hevc|.ivf> [out.pgm] [frame]". */
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/dma-heap.h>
@@ -40,7 +40,7 @@ static size_t outlen[NOUT];
 static void *capmap[MAXCAP][2];
 static size_t caplen[MAXCAP][2];
 static unsigned ncap, nout, width, height, stride, scanlines;
-static int hevc;
+static int hevc, ivf;
 
 static int xioctl(unsigned long req, void *arg, const char *name)
 {
@@ -69,6 +69,15 @@ static int starts_frame(size_t p)
 }
 static size_t access_unit(size_t *start)
 {
+    if (ivf) {  /* a 12-byte header (size, 64-bit timestamp) in front of each frame, 32 bytes in front of the first */
+        if (!pos) pos = 32;
+        if (pos + 12 > size) return 0;
+        size_t n = data[pos] | data[pos + 1] << 8 | data[pos + 2] << 16 | (size_t)data[pos + 3] << 24;
+        *start = pos + 12;
+        if (n > size - *start) n = size - *start;
+        pos = *start + n;
+        return n;
+    }
     size_t p = next_start(pos), seen_vcl = 0;
     if (p >= size) return 0;
     *start = p;
@@ -133,6 +142,7 @@ int main(int argc, char **argv)
     if (in < 0 || fstat(in, &st)) { perror(argv[1]); return 1; }
     size = st.st_size;
     data = mmap(0, size, PROT_READ, MAP_PRIVATE, in, 0);
+    ivf = size > 32 && !memcmp(data, "DKIF", 4);
     hevc = strstr(argv[1], "hevc") || strstr(argv[1], "265");
     long dump = argc > 3 ? atol(argv[3]) : 30;
     heap = open("/dev/dma_heap/system", O_RDWR | O_CLOEXEC);
@@ -144,7 +154,7 @@ int main(int argc, char **argv)
     sub.type = V4L2_EVENT_EOS;
     xioctl(VIDIOC_SUBSCRIBE_EVENT, &sub, "SUBSCRIBE eos");
     struct v4l2_format f = {.type = OUT};
-    f.fmt.pix_mp.pixelformat = hevc ? V4L2_PIX_FMT_HEVC : V4L2_PIX_FMT_H264;
+    f.fmt.pix_mp.pixelformat = ivf ? V4L2_PIX_FMT_VP9 : hevc ? V4L2_PIX_FMT_HEVC : V4L2_PIX_FMT_H264;
     f.fmt.pix_mp.width = 1920; f.fmt.pix_mp.height = 1080; f.fmt.pix_mp.num_planes = 1;
     f.fmt.pix_mp.plane_fmt[0].sizeimage = 2 << 20;
     if (xioctl(VIDIOC_S_FMT, &f, "S_FMT out")) return 3;

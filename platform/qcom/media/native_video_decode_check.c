@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * asteroids: video decoding through HarmonyOS's public AVCodec API, as an app would: lists the decoders
- * av_codec_service offers for H.264 and HEVC (hardware and software), then demuxes <file> and decodes its video
- * track in buffer mode, counting output frames: "native_video_decode_check <log> <file.mp4> [decoder name|-] [frame.nv12]"
+ * av_codec_service offers for H.264, HEVC and VP9 (hardware and software), then demuxes <file> and decodes its video
+ * track in buffer mode, counting output frames and size changes: "native_video_decode_check <log> <file.mp4> [decoder name|-] [frame.nv12]"
  * (the last writes frame 30). Run as an init service (asteroids_video_check) or from a root shell. */
 #include <multimedia/player_framework/native_avcapability.h>
 #include <multimedia/player_framework/native_avcodec_videodecoder.h>
@@ -86,6 +86,7 @@ int main(int argc, char **argv)
     setbuf(stdout, 0);
     list(OH_AVCODEC_MIMETYPE_VIDEO_AVC);
     list(OH_AVCODEC_MIMETYPE_VIDEO_HEVC);
+    list("video/vp9");
     int fd = open(argv[2], O_RDONLY);
     struct stat st;
     if (fd < 0 || fstat(fd, &st)) { printf("VDEC_OPEN_FAILED %s\n", argv[2]); return 3; }

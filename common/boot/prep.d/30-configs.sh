@@ -12,6 +12,8 @@ b bluetooth_service.json system/profile/bluetooth_service.json
 b audio_policy_config.xml vendor/etc/audio/audio_policy_config.xml
 b CameraProfiles.json sys_prod/etc/camera/CameraProfiles.json
 b ril-common.para chip_prod/etc/ril_param/common.para
+# The codec capability list with our VP9 decoder (gaps.md O9); av_codec_service reads it when it starts.
+[ -f $A/etc/hdf_default.hcb ] && b hdf_default.hcb chip_prod/etc/hdfconfig/hdf_default.hcb
 b security/trusted_root_ca.json system/etc/security/trusted_root_ca.json
 b security/trusted_apps_sources.json system/etc/security/trusted_apps_sources.json
 # Thermal (active, device/asteroids/thermal): ours over every path the thermal service and HDI may read (the

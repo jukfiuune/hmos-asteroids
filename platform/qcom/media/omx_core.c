@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT
  * asteroids: libOMX_Core.z.so, the OpenMAX IL core the codec HDI loads (component_mgr.cpp, passthrough inside
  * av_codec_service), standing in for Huawei's. Its components are Qualcomm's msm_video decoder through v4l2dec.c,
- * under the names the donor's capability list (hdf_default.hcb) already offers: OMX.hisi.video.decoder.avc and .hevc;
+ * under the names the donor's capability list (hdf_default.hcb) already offers, OMX.hisi.video.decoder.avc and .hevc,
+ * and .vp9, which add-vp9-capability.py adds to the list (role 3 and coding VVC there, gaps.md O9);
  * and its encoder through v4l2enc.c as OMX.hisi.video.encoder.avc and .hevc (the list keeps those only while their
  * device, /dev/vcodec_venc, exists: the cfg links it to /dev/video33). Everything else the list names fails in
  * OMX_GetHandle, as Huawei's did here, and av_codec falls back to software.
@@ -85,6 +86,10 @@ static const struct kind kinds[] = {
     {"OMX.hisi.video.decoder.avc", "video_decoder.avc", "video/avc", V4L2DEC_H264, OMX_VIDEO_CodingAVC, 0},
     {"OMX.hisi.video.decoder.hevc", "video_decoder.hevc", "video/hevc", V4L2DEC_HEVC,
         (OMX_VIDEO_CODINGTYPE)CODEC_OMX_VIDEO_CodingHEVC, 0},
+    /* the codec HDI has no VP9 role or coding: VVC's stand for it (this chip has no VVC decoder), and libhcodec, patched,
+     * calls that role video/vp9 (gaps.md O9) */
+    {"OMX.hisi.video.decoder.vp9", "video_decoder.vp9", "video/vp9", V4L2DEC_VP9,
+        (OMX_VIDEO_CODINGTYPE)CODEC_OMX_VIDEO_CodingVVC, 0},
     {"OMX.hisi.video.encoder.avc", "video_encoder.avc", "video/avc", V4L2DEC_H264, OMX_VIDEO_CodingAVC, 1},
     {"OMX.hisi.video.encoder.hevc", "video_encoder.hevc", "video/hevc", V4L2DEC_HEVC,
         (OMX_VIDEO_CODINGTYPE)CODEC_OMX_VIDEO_CodingHEVC, 1},
@@ -119,7 +124,7 @@ struct port {
 /* what we keep per header in pPlatformPrivate */
 struct bufpriv { int own, port; void *map; size_t maplen; int mapfd; };
 
-struct frame { unsigned index; const uint8_t *data; unsigned stride, scanlines; int64_t ts; };
+struct frame { unsigned index; const uint8_t *data; int p010; unsigned stride, scanlines; int64_t ts; };
 /* an encoded packet the driver gave us; off: how much of it has gone out (the parameter sets on their own first) */
 struct packet { unsigned index; const uint8_t *data; size_t len, off; int64_t ts; int key, config; };
 #define MAXPACKETS 16
@@ -152,6 +157,7 @@ struct comp {
     unsigned nframes;
     unsigned vis_w, vis_h;               /* the decoder's visible size */
     int draining, eos_out;               /* input EOS seen; the EOS output buffer is owed */
+    int resizing;                        /* PortSettingsChanged sent: no frames until the client disables the port */
     OMX_U32 eos_flags;
     int error, nv21;
     unsigned rgb;                        /* encoder: the RGB GraphicPixelFormat the client gives (0: YUV), made NV12 */
@@ -289,7 +295,10 @@ static void on_frame(void *u, const struct v4l2dec_frame *f)
     struct comp *c = u;
     if (c->nframes == MAXFRAMES) { v4l2dec_release_frame(c->dec, f->index); return; }
     c->stat_ready[c->nframes] = now_us();
-    c->frames[c->nframes++] = (struct frame){f->index, f->data, f->stride, f->scanlines, f->timestamp};
+    /* gaps.md O10: 10-bit streams (HEVC Main10, VP9 profile 2) play, but lose their low two bits */
+    if (f->p010 && !c->stat_frames && !c->nframes)
+        LOGW("%s: WORKAROUND: 10-bit stream, output cut to 8-bit NV12", c->kind->name);
+    c->frames[c->nframes++] = (struct frame){f->index, f->data, f->p010, f->stride, f->scanlines, f->timestamp};
 }
 
 static void on_eos(void *u) { struct comp *c = u; c->eos_out = 1; }
@@ -310,16 +319,31 @@ static uint8_t *map_handle(struct bufpriv *p, BufferHandle *h)
     return p->map;
 }
 
+/* A row of P010 samples to 8 bits: the high byte of each (gaps.md O10). */
+static void row_p010(uint8_t *d, const uint8_t *s, unsigned w)
+{
+    for (unsigned x = 0; x < w; x++) d[x] = s[2 * x + 1];
+}
+
 static void copy_nv12(uint8_t *dst, unsigned dstride, unsigned dslice, size_t cap, const struct frame *f,
     unsigned w, unsigned h, int nv21)
 {
     if ((size_t)dstride * dslice * 3 / 2 > cap || dstride < w || dslice < h) return;
-    for (unsigned y = 0; y < h; y++) memcpy(dst + (size_t)y * dstride, f->data + (size_t)y * f->stride, w);
+    for (unsigned y = 0; y < h; y++) {
+        const uint8_t *s = f->data + (size_t)y * f->stride;
+        if (f->p010) row_p010(dst + (size_t)y * dstride, s, w);
+        else memcpy(dst + (size_t)y * dstride, s, w);
+    }
     const uint8_t *suv = f->data + (size_t)f->stride * f->scanlines;
     uint8_t *duv = dst + (size_t)dstride * dslice;
     for (unsigned y = 0; y < h / 2; y++) {
         const uint8_t *s = suv + (size_t)y * f->stride;
         uint8_t *d = duv + (size_t)y * dstride;
+        if (f->p010) {
+            row_p010(d, s, w);
+            if (nv21) for (unsigned x = 0; x + 1 < w; x += 2) { uint8_t u = d[x]; d[x] = d[x + 1]; d[x + 1] = u; }
+            continue;
+        }
         if (!nv21) { memcpy(d, s, w); continue; }
         for (unsigned x = 0; x + 1 < w; x += 2) { d[x] = s[x + 1]; d[x + 1] = s[x]; }
     }
@@ -364,7 +388,7 @@ static void stop_decoder(struct comp *c)
     c->nframes = 0;
     v4l2dec_close(c->dec);
     c->dec = 0;
-    c->draining = c->eos_out = 0;
+    c->draining = c->eos_out = c->resizing = 0;
 }
 
 static void stop_encoder(struct comp *c);
@@ -452,7 +476,7 @@ static void run_cmd(struct comp *c, struct cmd k)
         /* decoded frames wait in c->frames (and the driver) for the new buffers */
         for (int i = 0; i < 2; i++)
             if (k.param == (OMX_U32)i || k.param == OMX_ALL) {
-                if (i == IN) flush_port(c, i); else return_all(c, i);
+                if (i == IN) flush_port(c, i); else { return_all(c, i); c->resizing = 0; }
                 c->port[i].def.bEnabled = OMX_FALSE;
                 c->port[i].disabling = 1;
             }
@@ -470,9 +494,11 @@ static void run_cmd(struct comp *c, struct cmd k)
 }
 
 /* Whether Annex-B data holds a picture (a VCL NAL unit), not only parameter sets: av_codec's HEVC demuxer flags the
- * first sample CODECCONFIG with the IDR picture after its VPS/SPS/PPS. */
+ * first sample CODECCONFIG with the IDR picture after its VPS/SPS/PPS. A VP9 frame starts with frame marker 2 (the top
+ * two bits); its codec config (vpcC or WebM's CodecPrivate) with a small number. */
 static int has_picture(const struct comp *c, const uint8_t *p, size_t n)
 {
+    if (c->kind->codec == V4L2DEC_VP9) return n && p[0] >> 6 == 2;
     for (size_t i = 0; i + 3 < n; i++) {
         if (p[i] || p[i + 1] || p[i + 2] != 1) continue;
         uint8_t h = p[i + 3];
@@ -491,10 +517,14 @@ static void feed(struct comp *c)
         OMX_BUFFERHEADERTYPE *b = in->q.b[in->q.head];
         const uint8_t *data = b->pBuffer + b->nOffset;
         int r = 0;
-        if (b->nFilledLen && (b->nFlags & OMX_BUFFERFLAG_CODECCONFIG) && !has_picture(c, data, b->nFilledLen))
-            r = v4l2dec_queue_config(c->dec, data, b->nFilledLen);
-        else if (b->nFilledLen)
+        if (b->nFilledLen && (b->nFlags & OMX_BUFFERFLAG_CODECCONFIG) && !has_picture(c, data, b->nFilledLen)) {
+            /* VP9's config only describes the stream (profile, level, colour); the decoder takes frames alone */
+            if (c->kind->codec == V4L2DEC_VP9)
+                LOGI("%s: %u bytes of codec config not passed on", c->kind->name, b->nFilledLen);
+            else r = v4l2dec_queue_config(c->dec, data, b->nFilledLen);
+        } else if (b->nFilledLen) {
             r = v4l2dec_queue(c->dec, data, b->nFilledLen, b->nTimeStamp, 0);
+        }
         if (!r && !c->stat_start) c->stat_start = now_us();
         if (r == -EAGAIN) break;
         if (r) LOGW("%s: queue %u bytes flags 0x%x: %d", c->kind->name, b->nFilledLen, b->nFlags, r);
@@ -512,12 +542,13 @@ static void feed(struct comp *c)
 static void deliver(struct comp *c)
 {
     struct port *out = &c->port[OUTP];
-    if (!running(c, OUTP)) return;
+    if (!running(c, OUTP) || c->resizing) return;
     /* a new size: the client reconfigures the output port (disable, new buffers, enable) before more frames */
     OMX_VIDEO_PORTDEFINITIONTYPE *v = &out->def.format.video;
     if (c->vis_w && (c->vis_w != v->nFrameWidth || c->vis_h != v->nFrameHeight)) {
         LOGI("%s: output port %ux%u -> %ux%u", c->kind->name, v->nFrameWidth, v->nFrameHeight, c->vis_w, c->vis_h);
         set_output_geometry(c, c->vis_w, c->vis_h);
+        c->resizing = 1;
         emit_event(c, OMX_EventPortSettingsChanged, OUTP, OMX_IndexParamPortDefinition);
         return;
     }
@@ -1013,6 +1044,7 @@ static OMX_ERRORTYPE GetParameter(OMX_HANDLETYPE h, OMX_INDEXTYPE index, OMX_PTR
             p->eProfile = CODEC_HEVC_PROFILE_MAIN; p->eLevel = CODEC_HEVC_MAIN_TIER_LEVEL51;
             break;
         }
+        if (c->kind->codec == V4L2DEC_VP9) { e = OMX_ErrorNoMore; break; }  /* IL 1.1.2 has no VP9 profiles */
         if (c->kind->codec == V4L2DEC_H264) { p->eProfile = OMX_VIDEO_AVCProfileHigh; p->eLevel = OMX_VIDEO_AVCLevel51; }
         else { p->eProfile = CODEC_HEVC_PROFILE_MAIN10; p->eLevel = CODEC_HEVC_MAIN_TIER_LEVEL51; }
         break;
