@@ -14,6 +14,12 @@ NullDebris LineageOS for this phone, built from source with every Qualcomm modul
 
 ## Our changes
 
+**Before the next boot.img build** (2026-12-22): the shared kernel tree (`~/harmony-build/src/kernel`) and its Image.gz don't
+have `freezer-killed-tasks.patch` (gaps.md Q16) yet, the phone does. `./port build boot` only packs the Image.gz that is
+there, so it would drop the fix without a word. First `build/fetch-sources.sh` (applies the patch), then
+`build/build-kernel.sh`, then `./port build boot`; check: `grep wake_frozen_dying ~/harmony-build/src/out/kernel/System.map`,
+and on the phone anco-check's "dead guest's frozen apps" line. Delete this note once that is done.
+
 | Change | Where | Why |
 |---|---|---|
 | OHOS IPC (access token, binder changes) | `common/kernel/apply-ohos-ipc.sh` | samgr and every service check callers' tokens |
