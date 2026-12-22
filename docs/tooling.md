@@ -88,7 +88,6 @@ through; type with the soft keyboard. powermgr refuses screen-timeout changes fr
 - Never flash xbl, abl, tz or modem; never write firmware partitions.
 - No audible test sounds on the phone without asking; verify audio silently (PCM summaries).
 - Don't reinstall apps the user removed (the bundle installer only takes listed directories).
-- Commit locally; nothing is pushed.
 - Every step that changes the phone lives in the repo as a script or patch, so the port can be rebuilt from scratch.
 
 ## Other scripts

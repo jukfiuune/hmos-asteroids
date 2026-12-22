@@ -22,7 +22,7 @@ The images are in `images/`. Check them with `sha256sum -c images/SHA256SUMS`. T
 
 ```bash
 adb reboot bootloader
-cd ~/Documents/harmony/m0/images
+cd history/m0/images
 fastboot flash boot_a boot.img
 fastboot flash init_boot_a init_boot.img
 fastboot flash vendor_boot_a vendor_boot.img

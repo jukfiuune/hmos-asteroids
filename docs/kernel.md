@@ -9,7 +9,7 @@ NullDebris LineageOS for this phone, built from source with every Qualcomm modul
   `android_device_nothing_asteroids` `6.6/lineage-24.0` (module load order, fstab, init rc, firmware paths, cmdline).
 - Blobs: gitlab `nulldebris/proprietary_vendor_nothing_asteroids`, branch `lineage-24.0` (GPU firmware gen80300
   SQE/GMU/zap, Wi-Fi and ADSP firmware). The LFS radio images are never flashed.
-- Laptop copies: `~/Documents/iosasteroids/refs/nulldebris-*`. Build scripts: `build/build-kernel.sh`,
+- Build scripts: `build/build-kernel.sh`,
   `build/build-ext-modules.sh`.
 
 ## Our changes
@@ -51,7 +51,7 @@ icnss2 (patched; only while WPSS is off), hapticdrv (patched; after M1's module 
 loads kstate while the WLAN driver is out, so kstate gets netlink unit 30 first. (M1 loads vendor_boot's kstate before the WLAN driver; prep.d/15-kstate.sh then swaps
 in `/asteroids/modules/kstate.ko` from the partition when its MODULE_VERSION differs, so kstate changes ship with asteroids.img.)
 
-## Facts (carried over from the iOS port, `~/Documents/iosasteroids`)
+## Facts (carried over from the iOS port)
 
 - ramoops: a fixed 4 MiB carve-out at 0x81f20000 (console and pmsg), survives a warm reset; the ABL/UEFI log is at
   0x81ce4000.

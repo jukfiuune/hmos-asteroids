@@ -18,7 +18,7 @@ since 2026-11-14, super; the donor is the Pura 70 Pro+ 7.0.0.107; Turnip is Mesa
 built separately from OpenHarmony's 25.0.1 fork; no llvmpipe. Milestones M3-M5 (touch, GPU tuning, Wi-Fi/audio/battery)
 were all reached inside M2.
 
-From the iOS port's GPU work (`~/Documents/iosasteroids`, `iosonandng/docs/asteroids-gpu-gen8.md`): unmodified Turnip
+From the iOS port's GPU work (a separate project): unmodified Turnip
 ran on this A810 through a different KMD; `turnip-a810-sysmem-ccu.patch` came from there; linear textures with a
 foreign 64-byte row pitch scrambled small textures, so the allocator hands Turnip its own layouts.
 
@@ -28,7 +28,7 @@ foreign 64-byte row pitch scrambled small textures, so the allocator hands Turni
   2026-11-06): Huawei system/vendor/sys_prod unmodified, GKI with IPC exports, shims for display, touch, audio (PAL),
   Wi-Fi, BT, battery, sensors, UserIAM, Turnip + Zink. Most of our Android-bridge designs are his. His feature table
   (README.en.md) has no modem, HDR or camera either. What we use, what we don't: [framework.md](framework.md).
-- **Redmi K90 Pro Max** HarmonyOS 7 port (notes the user shared; CLAUDE.zip, HEAT_CGROUP.md): same RIL design with an
+- **Redmi K90 Pro Max** HarmonyOS 7 port (notes shared with the maintainer): same RIL design with an
   AT proxy ("hmatd") that got SMS and VoLTE; found the cgroup gap; stopped at "executor is unregistered" for the PIN.
 - **UBports ofono-binder-plugin-ext-qti**: a reference for qcrild's IMS interface (VoLTE), PC `~/harmony-build/ref`.
 

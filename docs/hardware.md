@@ -55,4 +55,3 @@ Measured on the phone with stock Android on 2026-11-11; the inventory below was 
 - Panel camera hole: a 43 px square at (519, 47) from the device tree's cutout path.
 - The bootloader picks NullDebris's asteroids-base or asteroids-pro overlay (same board ID, OEM ID 1 or 2).
 
-Hardware notes from the iOS port: `~/Documents/iosasteroids/iosonandng/docs/asteroids-*.md`.
