@@ -2,17 +2,42 @@
 
 A port of HarmonyOS 7 (Huawei's HarmonyOS NEXT line; donor build: Pura 70 Pro+, 7.0.0.107) to the Nothing Phone (3a)
 "asteroids" (A059, Snapdragon 7s Gen 3), on a LineageOS 6.6 kernel. It boots by itself to the HarmonyOS desktop with
-Wi-Fi, Bluetooth, audio, calls, SMS, mobile data, sensors, vibration, the camera and the lock-screen PIN, and runs
-Huawei's Android container with Google Play. What works and what doesn't: [docs/README.md](docs/README.md).
+Wi-Fi, audio, calls, SMS, mobile data, sensors, vibration, the camera and the lock-screen PIN, and runs Huawei's
+Android container.
+
+This is an unofficial hobby port. It is not affiliated with, endorsed by or supported by Huawei, Nothing, Qualcomm or
+Google; their names and trademarks are theirs. It comes without any warranty.
 
 This repository holds scripts and patches only. Huawei's firmware, Nothing's firmware and Google's apps are not in
 it: you download them yourself, and the scripts check each file against the SHA-256 below and extract what they
-need. Two other repositories go with this one:
+need. There are no ready-made images. Two other repositories go with this one:
 
-- **hmos-asteroids-kernel**: the kernel changes (OpenHarmony's binder and access-token driver, the one-way binder
-  sender pid, the haptic and Wi-Fi module fixes) and the kernel build. `build/fetch-sources.sh` here applies the same
-  changes; that repository has them on their own.
 - **hmos-asteroids-apps**: the on-screen keyboard and the Petrelgram/Harlgram (Telegram) builds.
+- **hmos-asteroids-petrelgram**: Petrelgram with this port's changes, which the apps repository builds.
+
+The kernel changes are here (`common/kernel/`, `build/build-kernel.sh`); hmos-asteroids-kernel is an old copy of them.
+
+## What works
+
+| | |
+|---|---|
+| Works | the desktop at 120 Hz, touch, GPU (Vulkan, GLES), Wi-Fi, speakers and microphone, calls (over 2G/3G), SMS, mobile data, auto-rotate, vibration, photos and 1080p video, hardware H.264/HEVC both ways and VP9 decoding, battery, suspend, thermal limits, the PIN, Android apps in Huawei's container, USB file transfer |
+| Partly | Bluetooth (switches on; pairing and audio not tested), location (the engine runs; no fix seen yet), Camera's Pro/Night/Portrait modes |
+| **Untested** | **USB sticks, USB keyboards and mice, USB-C headsets** (written, tested on a PC only), a second SIM, MMS, SIM PIN, **emergency calls** |
+| Doesn't work | fingerprint, NFC, VoLTE, FM radio, analog USB-C headsets, and what needs Huawei's own device credentials: AppGallery's encrypted apps, Weather, Petal Maps, Celia's language packs |
+
+Don't make this your only phone: calls need a 2G/3G network, and emergency calls have never been tested.
+More detail: [docs/README.md](docs/README.md).
+
+## Security
+
+The port is less secure than the Android or HarmonyOS it is made from, and not fit for data you must protect:
+
+- SELinux is permissive, app code signatures are not enforced, and `/data` is not encrypted.
+- The default (`dev`) build has a root shell on USB without a password. `ASTEROIDS_FLAVOR=user` leaves it out
+  ([docs/tooling.md](docs/tooling.md)), but that build has not run on a phone yet.
+- Keys and the PIN are kept in software, not in the secure hardware.
+- The phone trusts apps signed under the root certificate the image is built with. Use your own (step 3).
 
 > **Warning.** This replaces Android on your phone and needs an unlocked bootloader. It writes slot b's boot partitions
 > (boot, vendor_boot, init_boot, dtbo), super (shared by both slots: Android on slot a stops booting too) and erases
@@ -26,8 +51,7 @@ need. Two other repositories go with this one:
 - A Nothing Phone (3a) (A059) with the bootloader unlocked, on Nothing OS `Asteroids_C5.0-261023-2146`.
 - A **build machine**: x86-64 Linux, about 250 GB free, 16 GB RAM or more. It needs git, curl, unzip, python3,
   clang/lld/llvm, make, bc, flex, bison, cpio, lz4, meson, ninja, pkg-config, Java 17 (for hap-sign-tool),
-  e2fsprogs (debugfs), and `sudo` that works without a password prompt (`sudo -n`) for loop mounts and for
-  copying root-owned donor files.
+  and e2fsprogs (debugfs). No root is needed (only `build/unpack-donor.sh --mount`, a convenience, uses sudo).
 - A **laptop** on USB to the phone, with python3, `fastboot` and ssh access to the build machine. One machine can be
   both: set `BUILD_HOST=local`.
 
@@ -68,6 +92,12 @@ The builds read the donor's files from the extracted trees (`donor/.../x/`); not
 sudo. Every download is checked against its sha256; `FETCH_CACHE=<dir>` makes `fetch-sources.sh` look there first
 (by file name), for files their servers no longer have.
 
+**One file can't be downloaded any more**: `busybox-static-1.37.0-r31.apk`, as Alpine v3.24 built it (sha256
+`965777e0...17bc75`, [build/fetch-cache.txt](build/fetch-cache.txt)). `fetch-sources.sh tools` stops there unless you have
+a copy. Any static arm64 BusyBox 1.37 with Alpine's applets should do: put it at
+`$HARMONY_BUILD/tools/busybox/x/bin/busybox.static` before running it, and the check is skipped. That is untested, and
+your images' hashes will differ from [build/expected-hashes.txt](build/expected-hashes.txt).
+
 ## 3. Make your signing keys
 
 Apps outside Huawei's store are signed with your own root certificate, which the build adds to the phone's trust
@@ -78,7 +108,15 @@ mkdir -p $HARMONY_BUILD/tools/asteroids-signing && cd $HARMONY_BUILD/tools/aster
 bash $HARMONY_BUILD/repo/common/signing/gen-pki.sh
 ```
 
-The keys stay in that directory. Never publish them. Once the phone runs (step 5), put its UDID in `udid` there:
+Then make the build trust *your* root. The repository holds the maintainer's public certificate, and an image built with
+it trusts apps the maintainer signs and refuses yours:
+
+```bash
+cp $HARMONY_BUILD/tools/asteroids-signing/rootCA.cer common/signing/asteroids-root.cer   # in your clone, before ./port sync
+```
+
+The keys stay in that directory, in a keystore with a fixed, public password (`gen-pki.sh`), so the file itself is the
+secret. Never publish it. Once the phone runs (step 5), put its UDID in `udid` there:
 `./port sh 'chroot /hmos-root /system/bin/bm get --udid'`.
 
 ## 4. Build
@@ -116,11 +154,14 @@ The port is rebuilt from these steps, but not every step has run on a clean mach
 
 - `build/build-asteroids.sh` makes everything it reads from the repo, the fetched sources and the donor and Android
   images; two clean builds give the same `asteroids.img`. Run
-  `platform/qcom/android/build-android-helpers.sh` after it. The dtbo image (`src/out/images/dtbo.img`) and the merged
-  dtb still come from a devicetree build no script records.
+  `platform/qcom/android/build-android-helpers.sh` after it.
+- `build/expected-hashes.txt` is behind the sources (last updated 2026-12-20), so `./port check` reports differing images. boot.img also
+  depends on your own kernel signing key, and asteroids.img on your root certificate: they never match the listed ones.
 - Step 5.2 (writing all of super from M1 on a phone that still has Android in super) is the documented path but
   hasn't run from scratch.
-- DroiTong (Huawei's Android app front end) has to be supplied as a decrypted HAP (`common/apps/sign-droitong.sh`).
+- DroiTong (Huawei's Android app front end) has to be supplied as a decrypted HAP (`common/apps/sign-droitong.sh`). It
+  can't be redistributed, and nothing here makes one; without it there are no Android apps.
+- `./port sync` copies the working tree, uncommitted files included (it lists them).
 
 ## Layout
 
