@@ -71,7 +71,7 @@ libgallium-25.0.1). `native_gles_check` makes an ES 3 pbuffer context and reads 
   plus one 8.6 MiB frame of the browser in the background, which the image's libraries keep now and then as well).
   L18's page faults at their usual rate (42 lines in five passes; 17 in two with the image's libraries).
   Not covered on the phone: a really refused swapchain (PC only), other apps with their own GL or Vulkan window.
-- In the image 57f29e4f: 238 swapchains, no crash, but one burst of GPU page faults on a freed swapchain image (gaps L26).
+- In the image 57f29e4f: 238 swapchains, no crash, but one burst of GPU page faults on a freed swapchain image (gaps L26). b1754840 (installed 2026-12-22) has the fix: 301 with the heavy page, 0 browser faults.
 - Window images destroyed while the GPU draws into them (gaps L26). The swapchain layer destroys the presented images of the
   old swapchain inside vkCreateSwapchainKHR (all five if none is acquired). `IsFencePending` should spare the unfinished ones; it compares
   `SyncFence::Wait(0)` with -1, but a timeout returns -ETIME (donor binaries: `cmn w0, #1` at 0xa72c of

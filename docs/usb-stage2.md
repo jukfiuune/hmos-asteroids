@@ -1,10 +1,12 @@
 # Stage 2 run sheet: asteroids.img with file transfer
 
-State 2026-12-22: all steps ran on the phone. The image installed is 57f29e4f; its USB service refused every copy (it took the lock service's
+Installed since 2026-12-22, 20:38: the candidate b1754840 (last section but one). What follows up to there is 57f29e4f's round.
+
+State of that round: all steps ran on the phone. The USB service of 57f29e4f refused every copy (it took the lock service's
 success code for an error), so 8 to 14 passed with the fixed service (from image 9c143627, sha256 066b1855) laid over it
 for one boot: copies both ways with equal checksums on both sides, also after the HDI was killed; file transfer came back by itself
 12 s after the kill; locked: nothing readable; locked in the middle of 1 GB: that file arrived whole, the next was refused. Step 7 had one finding
-(GPU page faults, gaps L26). A reboot brings the refusing service back until 9c143627 or later is written.
+(GPU page faults, gaps L26).
 Not checked: copying again after an unlock without choosing file transfer anew.
 The write needed the user's yes. Commands are
 `scripts/usb-stage2.sh <step>` (S2 below), run from the USB branch's worktree on the PC the phone is plugged into. Each ends
@@ -103,6 +105,22 @@ again. Please don't click the phone in the PC's file manager meanwhile."
 If only the copy after the unlock fails: the PC's MTP library resets the USB device when a session is refused, so the refused attempt
 while locked can be the reason as well as the lock. Choose file transfer again, lock and unlock without an attempt in between, and `S2 files`.
 Way back: `S2 rollback yes`, or `S2 rollback-phone yes` from the copy of step 3.
+
+## Installed: the candidate, 2026-12-22
+
+Written with nobody at the phone (the lock screen has no password; it was opened with a swipe). File transfer was not switched on.
+
+- Write: both shells up before it, rollback copy 57f29e4f hashed on the phone, readback equal, desktop up at 35 s.
+- `after`: partition, five files, the running USB service (066b1855) and render_service's mapped Turnip (009b7be9) are the new ones; debug gadget only.
+  Health: 124 ok, the same three cellular lines as before the write (no SIM answer in any boot of that day).
+- `swapchains.sh` with `fullscreen-heavy.html`: 301 swapchains in one browser process, 0 browser page faults, 741 images freed late, no crash report.
+- Play Store, YouTube, Instagram with Reels, Email, Petrelgram, Gallery: open, draw, scroll, same process after Home and back; no crash report. 40 page
+  faults of render_service, all at an address ending in 0x1080, at the first container app and at Home after a playing video: gaps L18, there before.
+  render_service's imports 49 MB at the end (gaps L6).
+- **The serial shell was gone after the boot**, the network shell worked: gaps I13. Started again by hand; no fault of this image.
+- "failed to update frequency from PM QoS (-71)", twice at 13.7 s: also in the last boot of 57f29e4f (13.74 s, from pstore). Not the driver's.
+
+Open: `S2 short` (steps 7 and 8 above), with the user.
 
 ## How it was tested without the phone
 
