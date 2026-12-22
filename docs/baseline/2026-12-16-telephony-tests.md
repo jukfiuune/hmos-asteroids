@@ -6,7 +6,7 @@ that window are read, the result is recorded below, then the next. A step that f
 Background and the call chain: [2026-12-16-telephony.md](2026-12-16-telephony.md), [../modem.md](../modem.md).
 
 Setup: a SIM in slot 1, Wi-Fi off for the data steps, a second phone for calls and SMS. Port build with
-commit c55a570 (asteroids.img `991d75b5...`). Identifiers (numbers, IMSI, IMEI, cells, addresses, message text) are
+commit 82ac3ae (asteroids.img `991d75b5...`). Identifiers (numbers, IMSI, IMEI, cells, addresses, message text) are
 never recorded; log lines below are masked.
 
 ## Clocks and logs
@@ -42,7 +42,7 @@ All times are the phone's CLOCK_MONOTONIC in seconds (= `/proc/uptime`, = the at
 
 | Run | SIM ready | Registered (LTE) | Data up | Result |
 |---|---|---|---|---|
-| 1 (deploy of c55a570) | 16.6 s | 35.8 s | 49.4 s | pass |
+| 1 (deploy of 82ac3ae) | 16.6 s | 35.8 s | 49.4 s | pass |
 
 ### C1-C4 (calls), L (back on LTE after the call)
 
@@ -110,8 +110,8 @@ idle poll), call screen +2.35 s later; decline refused by the modem (`+CME ERROR
 ## 2026-12-17: QMI events, pieces 1 and 2 (deployed, not yet tested)
 
 Plan: [../modem-qmi-plan.md](../modem-qmi-plan.md). On the phone since 2026-12-17 (asteroids.img `9c97ccaa...`):
-c8114b8 (SMS in from WMS event reports; the `+CPMS?`/`+CMGL` poll stays as a fallback and the log names the path of
-each message) and 9cdb552 (NAS indications start the watch round within 100 ms; signal thresholds on core_service's
+1cd1fff (SMS in from WMS event reports; the `+CPMS?`/`+CMGL` poll stays as a fallback and the log names the path of
+each message) and ad5d9c0 (NAS indications start the watch round within 100 ms; signal thresholds on core_service's
 bar edges). The user deferred the tests: S1 x3 on the WMS path, the network steps (L, B) and a waiting call's reject
 are still to run. The poll fallback stays until S1 passes 3/3 on the WMS path.
 
@@ -159,7 +159,7 @@ domain every 5 s (qprobe), freezer sampler, full hilog.
 **SIM in.** Boot to registered 15.7 s; SIM ready 12.3 s; WMS reports on, stored-message LIST after SIM ready (0
 stored); LTE service domain CS+PS; mobile data up 3-4 s after registration.
 
-**S1 SMS in, found and fixed: the RIL library dropped about one SMS in two (5a11e47).** atd handed every WMS event to
+**S1 SMS in, found and fixed: the RIL library dropped about one SMS in two (b94fb44).** atd handed every WMS event to
 the library within 1 ms, but the library's ReaderLoop keeps the +CMT line as a pointer into its line buffer and reads
 the PDU with a second ReadResponse; when the PDU was not yet in that buffer it reset the buffer and read the PDU over
 the +CMT line (hilog: `g_bufferCur endLine is null`, `processLine line = <PDU>`, `unrecognized command`). Telephony
@@ -170,12 +170,12 @@ Second, separate fault before the fix's reboot: from 22:07 the long-running Mess
 storing messages handed to it by the static subscriber (which then died after 15 s: no row in sms_mms_info,
 `createStaticSubscriberCallBack` with no `handleNotification`). Not the freezer (sampled: nothing frozen). Cleared by
 the reboot; not seen again in the round. Watch for it; root cause open (Huawei app).
-**Poll fallback removed (7a2ed08):** WMS reported every one of ~15 messages in the round, the +CPMS poll delivered none.
+**Poll fallback removed (e2e6d63):** WMS reported every one of ~15 messages in the round, the +CPMS poll delivered none.
 
 **Calls (45903117).** Incoming answered: ATA to connected 0.38 s, hang-up 0.23 s, audio both ways. Decline: reject
 on the network 3 ms after the button (+CHUP mapping), caller stopped at once. Call screen 2.2-2.4 s after the
 modem's event: the time is spent waiting for the spam filter (com.huawei.hmos.spamshield) cold-started per call; atd
-to library 8 ms. Found and fixed (7a2ed08):
+to library 8 ms. Found and fixed (e2e6d63):
 - Cancelling an outgoing call before answer sent `AT+CHLD=1x`, refused by the modem (CME 257); the far phone kept
   ringing. Now +CHUP when it is the only call; after: stopped at once, 3 ms.
 - Conference (A answered, B waiting, swap, merge, A hangs up): the modem's +CLCC fails (`+CME ERROR: 100`) while one

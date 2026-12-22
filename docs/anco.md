@@ -4,8 +4,8 @@ Huawei runs Android apps in a container: the `anco_hmos` image (Android 16, Huaw
 104.5.5.111DH(SP3)) started by iSulad's lxc, managed by `hmos_fusion_manager` (SA 66854), with DroiTong (`com.droi.tong`,
 卓易通) as the front end. On this port the image can't be downloaded (that needs Huawei device attestation), so it is
 installed from a preset package staged on /data, and a set of patches makes Huawei's Kirin-shaped pieces work on this
-Snapdragon phone. Everything below was measured on 2026-12-17 on asteroids.img `99612dab` (HEAD b8dfd59: includes the
-cgroups.sh chown/chmod fix f21987b and 65-anco.sh's skip line); `scripts/anco-check.sh` repeats the applied/effective
+Snapdragon phone. Everything below was measured on 2026-12-17 on asteroids.img `99612dab` (HEAD ea621d9: includes the
+cgroups.sh chown/chmod fix c52538c and 65-anco.sh's skip line); `scripts/anco-check.sh` repeats the applied/effective
 checks. History of how each piece was found: [apps.md](apps.md), "DroiTong / Android apps".
 
 ## What runs
@@ -64,7 +64,7 @@ checks. History of how each piece was found: [apps.md](apps.md), "DroiTong / And
   `chmod 644` on the file fixed it. Tested with F-Droid 2.0.3 (signing certificate SHA-256 43:23:8D:51...:CC:AB).
 
 ### App placement (CPU groups)
-The guest has the host's own `/dev/cpuset` and `/dev/cpuctl` hierarchies mounted, and since f21987b their `tasks` files
+The guest has the host's own `/dev/cpuset` and `/dev/cpuctl` hierarchies mounted, and since c52538c their `tasks` files
 are `1000:1000 0664`, so the guest's system_server (uid 1000) places Android apps directly in the host's groups:
 F-Droid in front had 72 of 74 threads in host cpuset/cpu `top-app` (CPUs 0-7) and 2 in `vip`; 6 s after Home all 51
 threads were in host `background` (CPUs 2-3); reopened, back in vip/top-app. The guest's log has no cpuset or cpuctl

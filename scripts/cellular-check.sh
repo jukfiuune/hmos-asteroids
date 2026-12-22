@@ -30,7 +30,7 @@ reg "SIM (UIM)" "uim: card events"
 # Two lists per round (unread, read); the read one answers an error when there are none: one good answer is enough.
 l=$(echo "$B" | grep "sms: WMS lists" | grep -v failed | tail -1 | cut -d" " -f2-)
 case "$l" in "") bad "SMS (WMS): no successful stored-message list on this boot";; *) ok "$l";; esac
-# Incoming SMS handed to the library but not acknowledged by telephony: until 5a11e47 the library dropped about one in
+# Incoming SMS handed to the library but not acknowledged by telephony: until b94fb44 the library dropped about one in
 # two (it read the PDU over the +CMT line); any now means a message waits for the 60 s retry in atd or is lost.
 h=$(echo "$B" | grep -c "sms: message .* to the library"); u=$(echo "$B" | grep -c "sms: message .* not acknowledged")
 [ "$u" = 0 ] && ok "SMS in: $h handed over on this boot, all acknowledged" || bad "SMS in: $u of $h hand-overs not acknowledged by telephony"

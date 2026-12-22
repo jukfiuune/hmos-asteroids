@@ -361,7 +361,7 @@ self-binds made shared, `appdata/el1/base`). The fix keeps HarmonyOS's own order
   app's dir shows its own uid; it survives a reboot (unmount, load, mount again). Sharing a file between two apps by
   URI grant through `el2/share` needs a sender that uses the share route. The Files-to-DroiTong route doesn't
   (section 4).
-- **Result (2026-12-17, asteroids.img dba1b915: faf9e69 + 2f9116b): rolled back.** prep logged "storage: sharefs
+- **Result (2026-12-17, asteroids.img dba1b915: 2fdd294 + 87af45d): rolled back.** prep logged "storage: sharefs
   loaded" at 8.64 s. storage_daemon mounted `/mnt/share/100` as sharefs (`rw`), and the Docs sharefs at
   `currentUser/other` mounted too (booted.sh bound Docs over it, "over storage_daemon's mount of /"). But
   **`/config/sharefs` stayed empty** (owned foundation:system by storage_daemon.cfg, 0 bundle entries), so every bundle

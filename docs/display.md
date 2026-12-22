@@ -107,7 +107,7 @@ not panel presentations. Check for persistent unsupported-* files in /data/aster
 and inspect guest log timestamps before attributing errors to a sample. Other guest YUV layouts,
 protected content and HDR playback have not been validated.
 
-**2026-12-21, asteroids 76af8c66 (6cbe6d1 including e252c2e).** On-device readback matched the
+**2026-12-21, asteroids 76af8c66 (a78873a including d9bb772).** On-device readback matched the
 image. No temporary bindings. Instagram Reels visibly moved and the broker refreshed 29 frames/s in
 10-second samples before and after 32 upward swipes spaced four seconds apart. During transitions
 the probe saw six new YV12 conversions (720×1280 and 1280×718), all successful, and 25 refreshes/s.
@@ -124,7 +124,7 @@ about 15 seconds idle they held at 91 (300.2 MiB), with 207468 KiB RSS and 72586
 MemAvailable. The broker cache does not resolve L6 retention. A longer run is needed to tell
 whether these imports plateau.
 
-**YouTube, 2026-12-22 (fixed in 996a219, asteroids 01188e2f).** Black on 76af8c66 while the player's clock ran: the
+**YouTube, 2026-12-22 (fixed in 1eafd39, asteroids 01188e2f).** Black on 76af8c66 while the player's clock ran: the
 guest's codec list put Kirin's `OMX.hisi.*` decoders (rank 256) above `c2.android.*` (512). YouTube opened a hardware
 codec three times, each closed at once, and no video buffer reached the broker. `build-anco-adreno.sh` now takes the 13
 entries out of the two codec lists. MPEG-2 had no other decoder and has none now. Installed image, public video

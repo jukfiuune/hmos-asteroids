@@ -1,14 +1,14 @@
 # Moving the radio layer to QMI: findings and plan (2026-12-16)
 
 Investigation only: nothing on the phone or in the images was changed. Evidence comes from the running phone (port build
-c55a570, a SIM on LTE), with read-only QMI requests and per-client indication registrations made by
+82ac3ae, a SIM on LTE), with read-only QMI requests and per-client indication registrations made by
 `platform/qcom/modem/asteroids_qprobe.c` (a diagnostic, not installed: `./port put` it to `/data/local/tmp`).
 Message and TLV numbers are libqmi's (`~/harmony-build-ref/tmp-libqmi/data/qmi-service-*.json`). Times are the
 phone's monotonic seconds. Identifiers (SMSC, numbers, cells, IMSI) are left out.
 
 Today's design and why it polls: [modem.md](modem.md). The modem sends no unsolicited result codes on any AT channel
 (at_mdm0, smd7, smd11 were silent through incoming calls), so the proxy's watch asks 10 AT commands every 5 s.
-c55a570 moved calls to QMI VOICE's ALL_CALL_STATUS_IND; this plan covers the rest.
+82ac3ae moved calls to QMI VOICE's ALL_CALL_STATUS_IND; this plan covers the rest.
 
 ## 1. SMS in through WMS (service 5)
 
@@ -62,7 +62,7 @@ The watch's 10 commands and their QMI events:
 | `$QCRSRP?` | ^HCSQ | `SIG_INFO_IND` (0x51) with `CONFIG_SIG_INFO` thresholds | |
 | `$QCRSRQ?` | ^HCSQ | same | |
 | `+CSQ` | ^HCSQ (GSM/UMTS) | same (GSM RSSI, WCDMA RSSI/ECIO/RSCP) | |
-| `+CLCC` | ^CCALLSTATE | VOICE `ALL_CALL_STATUS_IND` | done (c55a570); the +CLCC read itself stays |
+| `+CLCC` | ^CCALLSTATE | VOICE `ALL_CALL_STATUS_IND` | done (82ac3ae); the +CLCC read itself stays |
 | `+CPMS?` | +CMT | WMS `EVENT_REPORT_IND` | part 1 |
 
 All ten have an indication. The AT queries can stay as the way to read the state once an event says it changed (the
@@ -97,7 +97,7 @@ testable change with the AT path as fallback:
 
 | Piece | Where | Rough size | Gain |
 |---|---|---|---|
-| Calls: VOICE call status (done) | atd | 90 lines (c55a570) | incoming call 5 ms instead of 0-5 s |
+| Calls: VOICE call status (done) | atd | 90 lines (82ac3ae) | incoming call 5 ms instead of 0-5 s |
 | SMS in: WMS event, raw read, delete | atd | ~200 lines | 0-5 s per SMS; drops +CPMS? |
 | Registration/RAT/operator: NAS SYS_INFO / SERVING_SYSTEM / PLMN name | atd | ~250 lines | instant RAT changes (LTE return after calls) |
 | Signal: NAS SIG_INFO with thresholds | atd | ~120 lines | bars on change |
