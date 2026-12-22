@@ -7,3 +7,6 @@
 #             (harmony-build-ref, the 11-19 tree, kept read-only), the home directory or /.
 BUILD_HOST=local
 BUILD_ROOT=harmony-build
+# Optional: ASTEROIDS_ROOT_CA, the root certificate (.cer, absolute path on the build machine) whose apps the phone trusts.
+# Default: BUILD_ROOT/tools/asteroids-signing/rootCA.cer, the one common/signing/gen-pki.sh makes for you.
+#ASTEROIDS_ROOT_CA=/path/to/rootCA.cer

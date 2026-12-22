@@ -16,11 +16,13 @@
 #    (preloaded, services). The SceneBoard ones (optional SAs listed in /system/etc/sceneboard-optional-sa.list, and
 #    Wi-Fi) are built but not preloaded anywhere yet; they filter on SceneBoard's process name.
 #  - Our developer signing identity added to the donor's HAP trust config (prep.sh binds these over
-#    /system/etc/security/), so apps signed with tools/asteroids-signing/ install. The trusted root: the public root
-#    certificate in the repo (gen-pki.sh's, whose keys sign our apps), or another given as ASTEROIDS_ROOT_CA.
-SRC="common/framework common/include common/signing/merge-trust.py common/signing/asteroids-root.cer
+#    /system/etc/security/), so apps signed with tools/asteroids-signing/ install. The trusted root is the builder's
+#    own: gen-pki.sh's rootCA.cer, or another certificate given as ASTEROIDS_ROOT_CA (port.conf).
+SRC="common/framework common/include common/signing/merge-trust.py
      donor/pura70proplus-7.0.0.107/patches"
-EXT="$HB/tools/openssl-headers ${ASTEROIDS_ROOT_CA:-}"
+ROOTCA=${ASTEROIDS_ROOT_CA:-$HB/tools/asteroids-signing/rootCA.cer}
+[ -f "$ROOTCA" ] || { echo "no signing root $ROOTCA: make your own with common/signing/gen-pki.sh (README.md, step 3)" >&2; exit 1; }
+EXT="$HB/tools/openssl-headers $ROOTCA"
 build() {
     local L=$WORK/ohos-link f lib prefix names
     mkdir -p $L out-framework $R/system/lib64 $R/vendor/lib64/passthrough/indirect $R/etc/security
@@ -65,7 +67,5 @@ LIBS
              libsheng_wifi_ui_unavailable.so libsheng_sceneboard_optional_sa.so; do
         install -m 644 out-framework/$f $R/system/lib64/
     done
-    local ROOTCA=${ASTEROIDS_ROOT_CA:-$COMMON/signing/asteroids-root.cer}
-    [ -f $ROOTCA ] || { echo "no signing root $ROOTCA" >&2; exit 1; }
     python3 $COMMON/signing/merge-trust.py $DONOR/etc/security $R/etc/security $ROOTCA
 }

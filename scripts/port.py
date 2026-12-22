@@ -37,6 +37,7 @@ The build machine is BUILD_HOST in port.conf (port.conf.example): user@host over
                                       real flash (--confirm-flash-the-phone); see docs/flashing.md
 """
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -53,14 +54,14 @@ def conf():
     p = os.path.join(R, "port.conf")
     if not os.path.exists(p):
         sys.exit(f"no {p}: copy port.conf.example to port.conf and set BUILD_HOST and BUILD_ROOT")
-    c = {"BUILD_HOST": "", "BUILD_ROOT": ""}
+    c = {"BUILD_HOST": "", "BUILD_ROOT": "", "ASTEROIDS_ROOT_CA": ""}
     for line in open(p):
         k, _, v = line.strip().partition("=")
         if k in c and v:
             c[k] = v.strip().strip('"')
     c = {k: os.environ.get(k) or v for k, v in c.items()}
     for k, v in c.items():
-        if not v:
+        if not v and k != "ASTEROIDS_ROOT_CA":
             sys.exit(f"{k} is not set in {p}")
     return c
 
@@ -106,7 +107,8 @@ def run(*cmd, **kw):
 def on_pc(cmd, check=True, **kw):
     """Runs a shell command on the build machine in BUILD_ROOT, with HARMONY_BUILD set to it."""
     guard_root()
-    cmd = f'cd {B} && export HARMONY_BUILD="$PWD" && {cmd}'
+    ca = CONF["ASTEROIDS_ROOT_CA"]
+    cmd = f'cd {B} && export HARMONY_BUILD="$PWD" && ' + (f"export ASTEROIDS_ROOT_CA={shlex.quote(ca)} && " if ca else "") + cmd
     if LOCAL:
         return subprocess.run(["bash", "-c", cmd], cwd=os.path.expanduser("~"), check=check, **kw)
     return subprocess.run(["ssh", PC, cmd], check=check, **kw)

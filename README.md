@@ -43,7 +43,7 @@ The port is less secure than the Android or HarmonyOS it is made from, and not f
 - The default (`dev`) build has a root shell on USB without a password. `ASTEROIDS_FLAVOR=user` leaves it out
   ([docs/tooling.md](docs/tooling.md)), but that build has not run on a phone yet.
 - Keys and the PIN are kept in software, not in the secure hardware.
-- The phone trusts apps signed under the root certificate the image is built with. Use your own (step 3).
+- The phone trusts apps signed under the root certificate the image is built with: yours (step 3).
 - What each patch to a security check, a signed app or the Android container's identity does and costs:
   [docs/patches.md](docs/patches.md).
 
@@ -119,12 +119,9 @@ mkdir -p $HARMONY_BUILD/tools/asteroids-signing && cd $HARMONY_BUILD/tools/aster
 bash $HARMONY_BUILD/repo/common/signing/gen-pki.sh
 ```
 
-Then make the build trust *your* root. The repository holds the maintainer's public certificate, and an image built with
-it trusts apps the maintainer signs and refuses yours:
-
-```bash
-cp $HARMONY_BUILD/tools/asteroids-signing/rootCA.cer common/signing/asteroids-root.cer   # in your clone, before ./port sync
-```
+The build puts the `rootCA.cer` this makes into the image and stops if there is none; no certificate comes with the
+repository. To use another one, set `ASTEROIDS_ROOT_CA` in `port.conf`. Running `gen-pki.sh` again there replaces the keys:
+apps signed with the old ones then need signing again, and the image building again.
 
 The keys stay in that directory, in a keystore with a fixed, public password (`gen-pki.sh`), so the file itself is the
 secret. Never publish it. Once the phone runs (step 5), put its UDID in `udid` there:

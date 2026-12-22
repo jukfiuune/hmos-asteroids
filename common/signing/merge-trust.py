@@ -2,7 +2,7 @@
 """Adds our developer signing identity to the donor's HAP trust config, so apps we sign with the private key in
 tools/asteroids-signing/ install on this port. HarmonyOS's app verifier (base/security/appverify) reads its trusted
 roots from /system/etc/security/trusted_root_ca.json and its trusted signing sources from trusted_apps_sources.json;
-this port builds both. We add our self-signed root CA (asteroids-root.cer) as a trusted root and a source entry naming
+this port builds both. We add our self-signed root CA (the builder's rootCA.cer, gen-pki.sh) as a trusted root and a source entry naming
 our app/profile signing certs. Signature verification stays on; the device simply also trusts our developer cert, as
 provisioning a device for development does.
 

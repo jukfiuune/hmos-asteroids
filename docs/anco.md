@@ -101,7 +101,7 @@ On the build PC (`$HARMONY_BUILD`, default ~/harmony-build), from the repo:
 
 1. The BRE-AL80 OTA in `fw/bre-al80/update_full_base.zip` (README.md has its URL and hash), MindTheGapps 16.0.0 arm64
    in `fw/gapps/dl/`, the signing keystore and UDID in `tools/asteroids-signing/` (common/signing/gen-pki.sh; the image
-   trusts `common/signing/asteroids-root.cer`), and a decrypted DroiTong 1.0.10.93 HAP (not distributable; supplied
+   trusts its rootCA.cer), and a decrypted DroiTong 1.0.10.93 HAP (not distributable; supplied
    from outside).
 2. `common/apps/build-anco-preset.sh` (checks the OTA and its output against the 2026-11-16 package; ~1 min)
 3. `common/apps/build-anco-gapps.sh`
