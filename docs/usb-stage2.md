@@ -1,10 +1,11 @@
 # Stage 2 run sheet: asteroids.img with file transfer
 
-State 2026-12-22: steps 0 to 7 ran on the phone and passed, with one finding in step 7 (GPU page faults, gaps L26); 8 to 14 have not
-run. `S2 auto` runs 8 to 14 in one go: it sees the user's file transfer, lock and unlock by itself and renews the timer while it waits.
-Second attempt the same evening: file transfer chosen in the UI at 19:09, the PC saw it, debug link back
-after the change; then every operation was refused although the phone was unlocked: the HDI took the lock service's success code for an
-error. Fixed in the source; no copy, kill or lock step has passed on the phone yet.
+State 2026-12-22: all steps ran on the phone. The image installed is 57f29e4f; its USB service refused every copy (it took the lock service's
+success code for an error), so 8 to 14 passed with the fixed service (from image 9c143627, sha256 066b1855) laid over it
+for one boot: copies both ways with equal checksums on both sides, also after the HDI was killed; file transfer came back by itself
+6 s after the kill; locked: nothing readable; locked in the middle of 1 GB: that file arrived whole, the next was refused. Step 7 had one finding
+(GPU page faults, gaps L26). A reboot brings the refusing service back until 9c143627 or later is written.
+Not checked: copying again after an unlock without choosing file transfer anew.
 The write needed the user's yes. Commands are
 `scripts/usb-stage2.sh <step>` (S2 below), run from the USB branch's worktree on the PC the phone is plugged into. Each ends
 with `STEP PASSED` or `STEP FAILED`; on a failure stop there and report, unless this sheet says otherwise.

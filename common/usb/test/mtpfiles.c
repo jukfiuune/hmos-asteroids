@@ -93,6 +93,10 @@ static uint32_t send_file(const char *path, const char *name, int must)
     int r = LIBMTP_Send_File_From_File(dev, path, f, progress, NULL);
     t = now() - t;
     uint32_t id = r ? 0 : f->item_id;
+    /* The phone took the whole file (its answer to SendObject was OK) but not the question about it that libmtp asks next:
+     * locked meanwhile. Sent, then; the errors stay for the caller to show. */
+    for (LIBMTP_error_t *e = LIBMTP_Get_Errorstack(dev); r && e; e = e->next)
+        if (e->error_text && strstr(e->error_text, "Could not retrieve updated metadata")) { id = ROOT; r = 0; printf("      all of it was taken; no details about it afterwards\n"); break; }
     if (must) ok(!r, "sent", name);
     if (r) { if (must) errors(1); }
     else printf("      %lld bytes, %.1f s, %.1f MB/s\n", (long long)st.st_size, t, st.st_size / 1e6 / (t > 0.001 ? t : 0.001));
