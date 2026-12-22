@@ -224,4 +224,7 @@ never needs and this guide never does.
   the fastboot watch loop running. `./port deploy boot vendor_boot asteroids` from a worktree at 7acd8e2, each read
   back: boot_b `2621a737`, vendor_boot_b `1ab80471`, asteroids_b `d55d7c10` (desktop 35 s). Previous set:
   `m2/keep/pre-d7/`; final: `m2/keep/d7-final/`.
-
+- 2026-12-22, gaps L18, LRZ flush test (approved by the user, through the coordinating session): vendor_boot_b alone, from M1's
+  shell, read back: `35371caf`, which is `1ab80471` with msm_kgsl.ko swapped (a repack with the original module gives
+  `1ab80471` exactly; both modules loaded in QEMU on this kernel first). Desktop 34.5 s. No fewer faults (display.md), so rolled
+  back to `1ab80471`: desktop 33.7 s, boot_b, vendor_boot_b, init_boot_b and dtbo_b whole-partition hashes as before the test.

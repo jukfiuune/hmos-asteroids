@@ -6,6 +6,7 @@
 #   sh kgsl-fault.sh dump     trace, memory lists and fault lines into /data/local/tmp/kgsl-fault/
 #   sh kgsl-fault.sh off      stop tracing
 # Then on the laptop, with that folder's files fetched: scripts/kgsl-fault-owner.py <folder>
+# Only render_service's buffers are traced: the L18 addresses are another process's (the Android app's; display.md).
 T=/sys/kernel/debug/tracing; I=$T/instances/kgslfault; O=/data/local/tmp/kgsl-fault
 EV="kgsl_mem_alloc kgsl_mem_map kgsl_mem_free"
 RS=$(pidof render_service); [ -n "$RS" ] || { echo "no render_service"; exit 1; }

@@ -3,7 +3,8 @@
 
 For each render_service fault: the buffers that covered the address while traced, when they came and went relative to the
 fault. "freed N ms before" is a use after free by our side of the API; no owner at all means an address outside every
-buffer seen (a wrong address or size, or a buffer freed before arming). Kernel log and
+render_service buffer seen (a wrong address or size, a buffer freed before arming, or, as measured for L18, another
+process's address: the trace holds render_service's buffers only). Kernel log and
 trace both use the kernel's local clock. The free event is the request: KGSL unmaps once the GPU work holding it is done."""
 import re
 import sys
@@ -82,6 +83,7 @@ if __name__ == "__main__":
         lost = [x for x in (d / "lost.txt").read_text().splitlines() if not x.endswith(": 0")]
         if lost:
             print("WARNING: the trace lost events:", "; ".join(lost))
+        print("render_service's buffers only; other processes' are not traced (L18: the addresses were the Android app's)")
         print("\n".join(report((d / "mem-on.txt").read_text(), (d / "trace.txt").read_text(),
                                (d / "faults.txt").read_text(), int((d / "pid").read_text()))))
     else:

@@ -178,11 +178,28 @@ Measured 2026-12-22 (three YouTube videos, Home, 30 s; render_service's imports 
 A landscape session goes from 4 full-screen buffers to 7 and back to 4 (it kept the 3 before); Reels swipes and screen
 off/on also end at 4. Recents over a playing video was not reached by the injected swipe and is untested.
 
-**GPU faults (L18).** Arm `scripts/kgsl-fault.sh on` after a boot, before the first Android app. `dump` saves the trace,
-and `scripts/kgsl-fault-owner.py` names the buffer at the faulting address and when it was freed. Measured 2026-12-22 (l6-release
-off, no trace events lost): 32 fault lines at four addresses over five YouTube passes, at app-open and Home times. None of the addresses lay in a
-buffer allocated, imported or freed since arming, so they are not late writes to a buffer freed in that time. Where the
-addresses come from is open. No faults in the first 140 s of 01188e2f (YouTube and Instagram opened once each). Not changed by the L6 fix: on a577f476,
-36 lines in five passes (32 before it), at Home, in RSUniRenderThread's context, never the composer thread's. A/B on fresh render_service
-instances, five short cycles each: 12 lines with the donor's librender_service, 0 with the patch, too few runs to call a difference.
-Tracing from boot still finds no buffer at those addresses.
+**GPU faults (L18).** The addresses belong to the Android app, not to render_service. Measured 2026-12-22 with KGSL's
+memory events traced for every process: all 567 fault lines (24 YouTube/Home cycles over three boots, no trace events lost)
+lie at offset 0x1080 of a live 8192-byte buffer of the container app's RenderThread, and so do all 10 of an older trace. The GPU
+had render_service's page table active (RSUniRenderThread's context), so the kernel names render_service. What the buffer
+holds is unknown. `scripts/kgsl-fault.sh` and `kgsl-fault-owner.py` trace render_service only and can't see this: their "no
+buffer" meant none of render_service's, since arming. An address inside a buffer render_service freed earlier (the
+2026-12-21 finding) proves nothing by itself: processes use the same address ranges. The faults don't come from the L6 fix:
+they occur with the donor's librender_service too.
+
+Tried and rejected, 2026-12-22: ending each GPU submission with an LRZ cache flush, after Linux 180349b8407f ("drm/msm/a6xx:
+Flush LRZ cache before PT switch"; here the GMU firmware switches page tables, so it can't go into the switch). A test
+msm_kgsl with a runtime switch, one boot, five cycles per arm, the video on its plane in all 20:
+
+| arm | flushes | fault lines | GPU ms per cycle | median / p95 of render_service batches over 1 ms |
+|---|---|---|---|---|
+| off | 0 | 124 | 4290 | 4.10 / 9.93 ms |
+| on | 5967 | 183 | 4185 | 3.65 / 10.06 ms |
+| off | 1 | 88 | 4343 | 3.77 / 9.82 ms |
+| on | 6256 | 129 | 4292 | 4.02 / 10.04 ms |
+
+No hangs, but no fewer faults, so the module was taken off again. Also against a late cache write-back: 96 of the 310 distinct
+faults (reports of one address within 3 ms counted once) repeat the previous address in a later render_service batch with no
+other context's batch in between, and data is written back once. A GPU register or pointer left over from the app that
+render_service's driver (Turnip) never resets would fit; that is a guess, not tested. Typically the fault comes about 0.25 ms into
+a render_service batch.
