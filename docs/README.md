@@ -72,7 +72,7 @@ Unfinished or unchecked:
 - Microphone from apps; echo cancellation in calls.
 - Battery drain over hours (unplugged suspend works); a real charger; charging when hot.
 - Auto-brightness, proximity in calls, compass, through the UI.
-- Video: VP9, zero copy, screen recording (RGBA into the encoder).
+- Video: zero copy, screen recording (RGBA into the encoder).
 - Frame pacing: render_service's per-frame work (blurs, row caches), Turnip's pipeline cache, KGSL allocation cost.
 - Boot: the time from the handoff to samgr varies between boots (samgr ready at 15 s on one, 32-35 s on others);
   boot.completed at 28-45 s ([boot.md](boot.md)).

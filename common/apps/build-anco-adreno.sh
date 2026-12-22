@@ -5,7 +5,8 @@
 # (Huawei's allocator service and mapper); here those are Qualcomm's, from Nothing's own Android vendor: Adreno
 # EGL/GLES/Vulkan, the QTI allocator service and the QTI mapper 4.0, with every library they load that the guest's
 # Android 16 system and vendor don't already provide. Kirin's hardware video codecs leave the codec
-# list, its keymaster and sensor HALs go too (each below). Everything else (NPU, camera, TEE, the vendor SELinux files)
+# list, where Qualcomm's decoders (its Codec2 service, also from Nothing's vendor) take their place
+# (platform/qcom/media/anco-codec2); its keymaster and sensor HALs go too (each below). Everything else (NPU, camera, TEE, the vendor SELinux files)
 # stays as BRE-AL80 ships it, the same build as the guest image.
 # Deploy (test hook for now): untar on the phone, chcon each path per labels.txt, bind vendor/ over the host's
 # /vendor/anco_spec/vendor, and pass /dev/kgsl-3d0 and the dma-buf heaps to the guest in the override hostconfig.
@@ -14,7 +15,8 @@
 #
 # Inputs (build PC): fw/bre-al80/vendor_x/anco_spec/vendor (BRE-AL80's) and the guest image extracted at
 # fw/bre-al80/anco_x (both extract-bre-al80.sh), Nothing's vendor at android-b/xv and its VNDK from system_ext_b.
-# Output: fw/anco-adreno/vendor/ (the tree), fw/anco-adreno/labels.txt (path -> SELinux label, applied on the phone;
+# Output: fw/anco-adreno/vendor/ (the tree), fw/anco-adreno/hwcodec-off/ (the layer that leaves the Codec2 service out),
+# fw/anco-adreno/labels.txt (path -> SELinux label, applied on the phone;
 # these are the host's aoco_* types, copied from the Kirin files they replace) and fw/anco-adreno/anco-adreno.tar.
 set -e
 umask 022
@@ -48,7 +50,8 @@ rm -f $W/lib*/hw/keystore_anco.sdfnkos_rgm.so
 
 # Out: Kirin's hardware video codecs (OMX.hisi.*). They rank above Android's software codecs (256 against 512), and there
 # is no such hardware here: an app that takes the first decoder of the list, or asks for a hardware one (YouTube), got no
-# video at all (gaps L22). Without the entries the guest offers c2.android.*. MPEG-2 had only the Kirin decoder.
+# video at all (gaps L22). Without the entries the guest offers c2.android.*, and Qualcomm's decoders once prepare.py
+# (below) has added them. MPEG-2 had only the Kirin decoder.
 python3 -I - $W/etc/media_codecs.xml $W/etc/media_codecs_performance.xml <<'EOF'
 import re, sys
 import xml.etree.ElementTree as ET
@@ -85,6 +88,10 @@ rm -f $W/etc/vintf/manifest/vendor.huawei.hardware.sensors@1.3.xml $W/etc/vintf/
 # All of lib64/egl: libEGL_adreno dlopens egl/eglSubDriverAndroid.so in eglGetDisplay (no display without it).
 ROOTS="$(cd $NV && ls lib64/egl/*.so) lib64/hw/vulkan.adreno.so
 lib64/hw/android.hardware.graphics.mapper@4.0-impl-qti-display.so bin/hw/vendor.qti.hardware.display.allocator-service"
+# And its Codec2 service with what it dlopens (libqcodec2_core.so, which dlopens the V4L2 codecs). libcodec2_hidl@1.x is in
+# the guest's system, out of a vendor process's reach, so it is named here; libcodec2_vndk.so is the guest vendor's own.
+ROOTS="$ROOTS bin/hw/vendor.qti.media.c2@1.0-service lib64/libqcodec2_core.so lib64/libqcodec2_v4l2codec.so
+lib64/libcodec2_hidl@1.0.so lib64/libcodec2_hidl@1.1.so lib64/libcodec2_hidl@1.2.so"
 for f in $ROOTS etc/init/vendor.qti.hardware.display.allocator-service.rc \
          etc/vintf/manifest/android.hardware.graphics.mapper-impl-qti-display.xml \
          etc/vintf/manifest/vendor.qti.hardware.display.allocator-service.xml; do
@@ -149,6 +156,13 @@ if missing:
     print("UNRESOLVED: " + " ".join(sorted(missing)))
 EOF
 
+# The Codec2 service's own files, and the shim its library list names (anco-codec2/c2fence_shim.S).
+C2=$(cd $(dirname "$0")/../../platform/qcom/media/anco-codec2 && pwd)
+$HB/ohos/sdk/native/llvm/bin/clang --target=aarch64-linux-android33 -fuse-ld=lld -shared -nostdlib -Wl,-z,defs \
+    -Wl,-z,global -Wl,-z,max-page-size=4096 -Wl,-soname,libqc2fence_shim.so $C2/c2fence_shim.S $G/vendor/lib64/libcodec2_vndk.so \
+    -Wl,--allow-shlib-undefined -o $W/lib64/libqc2fence_shim.so
+python3 -I $C2/prepare.py $NV $W $O/hwcodec-off
+
 # AOSP's libdmabufheap over the guest vendor's own. Huawei's build hands the caller's ION-style flags to
 # DMA_HEAP_IOCTL_ALLOC as heap_flags (Kirin's kernel takes them); Linux returns EINVAL for any nonzero heap_flags, so
 # every allocation through QTI gralloc failed ("Unable to allocate from DMA-BUF heap: qcom,system: Invalid argument"),
@@ -191,6 +205,8 @@ for full in paths:
             label = l
     if rel == "bin/hw/vendor.qti.hardware.display.allocator-service":
         label = "u:object_r:aoco_hal_graphics_allocator_default_exec:s0"
+    elif rel == "bin/hw/vendor.qti.media.c2@1.0-service":
+        label = "u:object_r:aoco_mediacodec_exec:s0"
     elif rel.endswith(".so") and not os.path.exists(os.path.join(base, rel)):
         label = "u:object_r:aoco_same_process_hal_file:s0"
     print(label, p)
@@ -220,6 +236,9 @@ open(dst, "wb").write(d)
 print("libgui: token probe patched at 0x%x (%08x -> %08x)" % (off, ins, 0x14000000 | imm14))
 EOF
 echo "u:object_r:aoco_system_lib_file:s0 system/lib64/libgui.so" >> $O/labels.txt
+(cd $O && find hwcodec-off) | while read p; do
+    echo "$(awk -v p="vendor${p#hwcodec-off}" '$2 == p { print $1 }' $O/labels.txt) $p"
+done > $O/labels.off && cat $O/labels.off >> $O/labels.txt && rm $O/labels.off
 grep -c . $O/labels.txt
-(cd $O && tar -cf anco-adreno.tar vendor system labels.txt)
+(cd $O && tar -cf anco-adreno.tar vendor hwcodec-off system labels.txt)
 echo "=== $O/anco-adreno.tar ($(du -sh $W | cut -f1)) ==="

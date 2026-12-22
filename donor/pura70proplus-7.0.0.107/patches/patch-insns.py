@@ -112,6 +112,20 @@ PATCHES = {
     "libskia_canvaskit.z.so": [
         (0x61e70c, 0x34000148, 0xd503201f, "addToKey: cbz w8 (xfer processor doesn't read dst) -> nop"),
     ],
+    # Ours (gaps.md O9): VP9 through HCodec. The codec HDI has roles for H.264, HEVC and VVC only; libhcodec turns a
+    # capability of role 3 into "video/vvc" with VVC's profiles. This chip decodes VP9 and has no VVC decoder, so role 3
+    # is VP9 here: its MIME type becomes "video/vp9" (av_codec's and the demuxer's name for it), and its profiles and
+    # levels go through the HEVC tables, whose numbers (profile 0; levels 0..n) are what VP9's enums need. The entry
+    # itself is ours (add-vp9-capability.py); the donor's list has no role 3.
+    "libhcodec.z.so": [
+        (0x29dc6, 0x6376762f, 0x3970762f, '"video/vvc" -> "video/vp9"'),
+        # The table's constructor copies eight of its nine characters and stores the last as an immediate, the 'c' it
+        # also used for "video/avc": the string's address in one instruction instead of two makes room for a '9'.
+        (0x3a78c, 0xf0ffff69, 0x30f7b1a9, "role to MIME table: adrp x9 -> adr x9, the string"),
+        (0x3a790, 0x91370529, 0x5280072a, "role to MIME table: add x9 -> mov w10, '9' (the last character)"),
+        (0x6e4a0, 0x54000740, 0x54000742, "GetCodecProfileLevels: b.eq (role 2) -> b.hs (role 2 and 3): HEVC's tables"),
+        (0x6e680, 0x54000781, 0x1400003c, "GetCodecProfileLevels: b.ne -> b: past VVC's tables"),
+    ],
     # sheng's rs-commit-sync (librender_service_base.z.so.json there), not applied: apps' UI commits are one-way
     # binder calls, and render_service drops a non-system app's commits whose caller pid is 0, which is what Linux
     # binder gives one-way calls. Our kernel now reports one-way senders (common/kernel/binder-oneway-pid.py), so the

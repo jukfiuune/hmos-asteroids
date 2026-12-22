@@ -237,6 +237,18 @@ if [ -n "$g" ]; then
     elif ls "$v"/unsupported-* >/dev/null 2>&1; then bad "anco video: refused $(cat "$v"/unsupported-* | tr "\n" ";") (gaps L22)"
     else ok "anco video: no rejected formats recorded (gaps L22)"; fi
 fi
+# Hardware video decoding (gaps O9, O11): VP9 in the codec list HarmonyOS reads, and the Codec2 service of the Android
+# container with the decoder node; the service missing makes media in the guest wait for it.
+if [ -e /data/asteroids/no-hcodec-vp9 ]; then echo "    video: hardware VP9 off (/data/asteroids/no-hcodec-vp9)"
+elif grep -q "OMX.hisi.video.decoder.vp9" /hmos-root/chip_prod/etc/hdfconfig/hdf_default.hcb 2>/dev/null; then ok "video: VP9 in the hardware codec list (gaps O9)"
+else bad "video: no VP9 in the hardware codec list (gaps O9)"; fi
+if [ -n "$g" ]; then
+    p=$(pgrep -f "vendor.qti.media.c2@1.0-service" | head -1)
+    if [ -e /data/asteroids/no-anco-hwcodec ]; then echo "    anco video decoding: software (/data/asteroids/no-anco-hwcodec)"
+    elif [ -z "$p" ]; then bad "anco video decoding: the Codec2 service is not running, media in the guest may hang; touch /data/asteroids/no-anco-hwcodec and reboot (gaps O11)"
+    elif ! nsenter -t $g -m -- /system/bin/ls /dev/video32 >/dev/null 2>&1; then bad "anco video decoding: no /dev/video32 in the guest (gaps O11)"
+    else ok "anco video decoding: Codec2 service running (pid $p) with /dev/video32 (gaps O11)"; fi
+fi
 # Container sound (gaps L23): anco_audio, started by the job in anco_audio.cfg when the container starts, serves the guest
 # audio HAL sockets in this folder; without it the HAL logs "Check module name:anco_audio failed, ret:-522".
 if [ -n "$g" ]; then

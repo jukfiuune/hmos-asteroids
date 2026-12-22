@@ -7,13 +7,13 @@
 # first buffers are in the sample:  ./port sh 'sh /data/local/tmp/anco-video-check.sh 40' 80
 # For 10 s (or $1) it reports the codecs the guest's log names and the codec warnings, the broker's buffer conversions
 # (uprobe on convert_buffer_handle in our libgralloc_priv, with the QTI format and the result: each guest buffer is
-# converted once, so a playing video shows a few at its start and then none), the frames refreshed into the YV12 copies
+# converted once, so a playing video shows a few at its start and then none; VP9 in hardware goes on, media.md), the frames refreshed into the video copies
 # (successful anco_refresh_copy returns), the guest's surface-delegator dequeue and audio-socket failures, the
 # unsupported-format markers, and render_service's planes. A playing video: about its frame rate in refreshes, no
 # dequeue failures, no markers. Reading a failure:
 #   no codec named, or codec errors               the guest never decoded: not a buffer format
 #   conversions with ret=-1, a marker             a format or layout the converter refuses
-#   codec running, no YV12 conversion or refresh  the video does not reach the broker as YV12 (e.g. the app draws it
+#   codec running, no video conversion or refresh  the video does not reach the broker as YUV (e.g. the app draws it
 #                                                 into its own RGB window), or the player stalled: compare planes
 #   refreshes at the frame rate, nothing seen     past the converter: render_service or the planes
 SECS=${1:-10}
@@ -28,9 +28,9 @@ L=/proc/$P/root/vendor/lib64/passthrough/libgralloc_priv.z.so
 # For a different build supply both offsets from readelf -Ws and -lW.
 T=/sys/kernel/debug/tracing; I=$T/instances/avc; LOG=/data/local/tmp/avc-guest.log
 off=$AVC_OFFSET; refresh=$AVC_REFRESH
-case "$(dd if=$L bs=4 skip=$((0x1344 / 4)) count=$((0x15f0 / 4)) 2>/dev/null | sha256sum | cut -c1-8)" in
-    b863044f) off=0x147c; refresh=0x1f14 ;;
-esac
+text() { dd if=$L bs=4 skip=$(($1 / 4)) count=$(($2 / 4)) 2>/dev/null | sha256sum | cut -c1-8; }
+if [ "$(text 0x1344 0x15f0)" = b863044f ]; then off=0x147c; refresh=0x1f14          # YV12 only (to 02192bda)
+elif [ "$(text 0x1404 0x1864)" = 02087b46 ]; then off=0x153c; refresh=0x21ac; fi    # with the decoder's NV12 and P010
 [ -n "$off" ] && [ -n "$refresh" ] || { echo "libgralloc_priv changed: set AVC_OFFSET and AVC_REFRESH"; exit 1; }
 mkdir $I || exit 1
 cleanup() {
@@ -59,12 +59,12 @@ grep -oE '(c2|OMX)\.[A-Za-z0-9]+\.[A-Za-z0-9.-]+' $LOG | sort | uniq -c | sort -
 echo "== codec warnings and errors"
 grep -E '^[0-9-]+ +[0-9:.]+ +[0-9]+ +[0-9]+ [WEF] ' $LOG | grep -E "$C" | cut -c32-230 | sort | uniq -c | sort -rn | head -20
 frames=$(grep -c "avc_refresh:.*ok=1" $I/trace)
-echo "== conversions in $SECS s (HAL format; 0x32315659 is YV12)"
+echo "== conversions in $SECS s (HAL format; 0x32315659 YV12: software codec; 0x7fa30c04 NV12, 0x36 P010: hardware)"
 grep -o 'avc_in.*' $I/trace | sed 's/^avc_in: ([^)]*) *//' | sort | uniq -c | sort -rn | head -12
 echo "== results"
 grep -o 'ret=-\?[0-9]*' $I/trace | sort | uniq -c
 
-echo "== YV12 copies: $(( frames / SECS )) frames refreshed a second"
+echo "== video copies: $(( frames / SECS )) frames refreshed a second"
 echo "== unsupported formats (markers outlive reboots: check the date)"
 for m in /data/asteroids/anco-video/unsupported-*; do [ -e "$m" ] && echo "$(date -r "$m" '+%F %T') $(cat "$m")"; done
 echo "== guest, this sample"

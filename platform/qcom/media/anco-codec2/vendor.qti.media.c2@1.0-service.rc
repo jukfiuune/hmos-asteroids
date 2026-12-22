@@ -1,0 +1,12 @@
+# asteroids (anco-codec2): Qualcomm's Codec2 service, as in Nothing's vendor but for the writepid line (the container has
+# the host's cpusets; prep.d/65-anco.sh places the guest) and the device node: the decoder alone, open to the service's
+# user. The host's ueventd gives it to camera_host.
+on early-init
+    chmod 0666 /dev/video32
+
+service vendor-qti-media-c2-hal-1-0 /vendor/bin/hw/vendor.qti.media.c2@1.0-service
+    class hal
+    user mediacodec
+    group mediadrm camera drmrpc system
+    capabilities SYS_NICE
+    ioprio rt 4

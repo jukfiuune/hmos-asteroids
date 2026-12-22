@@ -10,6 +10,13 @@ bytes() { od -An -tx1 -j $(($2)) -N $3 "$1" | tr -d ' \n'; }
 
 echo "== container"
 say "guest init" "${G:-none}"
+# A guest that died with a frozen app stayed as a dead init under lxc-start until someone thawed the app (gaps.md Q16);
+# the kernel has freezer-killed-tasks.patch for that since then.
+say "dead guest's frozen apps" "$(grep -q ' wake_frozen_dying$' /proc/kallsyms && echo "released by the kernel" || echo "! kernel without freezer-killed-tasks.patch (gaps.md Q16)")"
+for l in $(pgrep lxc-start); do for c in $(pgrep -P $l); do
+    [ -z "$(tr -d '\0' < /proc/$c/cmdline 2>/dev/null)" ] && [ -d /proc/$c ] && sleep 5 && [ -d /proc/$c ] &&
+        say "dead guest" "! init $c died and still waits for its processes (gaps.md Q16)"
+done; done
 [ -n "$G" ] || exit 0
 say "boot_completed" "$($E /system/bin/getprop sys.boot_completed)"
 say "isulad cgroup" "$(ls -d /proc/1/root/sys/fs/cgroup/unified/isulad/*/ 2>/dev/null | wc -l) container(s)"
