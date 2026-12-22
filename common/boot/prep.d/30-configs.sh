@@ -12,8 +12,13 @@ b bluetooth_service.json system/profile/bluetooth_service.json
 b audio_policy_config.xml vendor/etc/audio/audio_policy_config.xml
 b CameraProfiles.json sys_prod/etc/camera/CameraProfiles.json
 b ril-common.para chip_prod/etc/ril_param/common.para
-# The codec capability list with our VP9 decoder (gaps.md O9); av_codec_service reads it when it starts.
-[ -f $A/etc/hdf_default.hcb ] && b hdf_default.hcb chip_prod/etc/hdfconfig/hdf_default.hcb
+# The donor's driver configuration with our VP9 decoder in its codec list (gaps.md O9). hdf_devmgr reads the same file for
+# every driver host, so there is a way back without a partition write: /data/asteroids/no-hcodec-vp9 keeps the donor's.
+if [ -e /data/asteroids/no-hcodec-vp9 ]; then
+    log "configs: hardware VP9 OFF (/data/asteroids/no-hcodec-vp9): the donor's hdf_default.hcb"
+elif [ -f $A/etc/hdf_default.hcb ]; then
+    b hdf_default.hcb chip_prod/etc/hdfconfig/hdf_default.hcb
+fi
 b security/trusted_root_ca.json system/etc/security/trusted_root_ca.json
 b security/trusted_apps_sources.json system/etc/security/trusted_apps_sources.json
 # Thermal (active, device/asteroids/thermal): ours over every path the thermal service and HDI may read (the

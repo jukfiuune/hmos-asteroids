@@ -238,7 +238,8 @@ if [ -n "$g" ]; then
 fi
 # Hardware video decoding (gaps O9, O11): VP9 in the codec list HarmonyOS reads, and the Codec2 service of the Android
 # container with the decoder node; the service missing makes media in the guest wait for it.
-if grep -q "OMX.hisi.video.decoder.vp9" /hmos-root/chip_prod/etc/hdfconfig/hdf_default.hcb 2>/dev/null; then ok "video: VP9 in the hardware codec list (gaps O9)"
+if [ -e /data/asteroids/no-hcodec-vp9 ]; then echo "    video: hardware VP9 off (/data/asteroids/no-hcodec-vp9)"
+elif grep -q "OMX.hisi.video.decoder.vp9" /hmos-root/chip_prod/etc/hdfconfig/hdf_default.hcb 2>/dev/null; then ok "video: VP9 in the hardware codec list (gaps O9)"
 else bad "video: no VP9 in the hardware codec list (gaps O9)"; fi
 if [ -n "$g" ]; then
     p=$(pgrep -f "vendor.qti.media.c2@1.0-service" | head -1)

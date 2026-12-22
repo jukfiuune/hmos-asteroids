@@ -21,7 +21,7 @@ software, so the camera couldn't record.
 - VP9 (built 2026-12-22, not on the phone yet; gaps O9): HarmonyOS's HCodec has no VP9: its codec roles end at VVC, which
   msm_video cannot decode. `add-vp9-capability.py` adds `OMX.hisi.video.decoder.vp9` with the VVC role to the capability list
   (`hdf_default.hcb`), and three instruction patches in `libhcodec.z.so` (`patch-insns.py`) name that role `video/vp9` and
-  keep it off the VVC profile tables. Profile 0, up to 4096x4096, 6 instances. Software VP9 stays behind it.
+  keep it off the VVC profile tables. `/data/asteroids/no-hcodec-vp9` and a reboot bring the donor's list back. Profile 0, up to 4096x4096, 6 instances. Software VP9 stays behind it.
 - Size changes in mid-stream: the driver hands out the old size's remaining frames, the last one marked, before its output
   queue may be remade; `v4l2dec.c` now waits for that mark. Before, it remade the queue at the event and lost those frames.
   `v4l2dec_host_test.c` runs the wrapper against a model of the driver on the PC, as part of the build.
