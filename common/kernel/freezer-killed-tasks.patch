@@ -1,0 +1,99 @@
+asteroids (gaps.md Q16): killed tasks leave a frozen v1 freezer cgroup, as they do with cgroup2's freezer.
+
+--- a/include/linux/freezer.h
++++ b/include/linux/freezer.h
+@@ -41,6 +41,7 @@
+ 
+ /* Takes and releases task alloc lock using task_lock() */
+ extern void __thaw_task(struct task_struct *t);
++extern void wake_frozen_dying(struct task_struct *p);
+ 
+ extern bool __refrigerator(bool check_kthr_stop);
+ extern int freeze_processes(void);
+@@ -75,6 +76,7 @@
+ static inline bool frozen(struct task_struct *p) { return false; }
+ static inline bool freezing(struct task_struct *p) { return false; }
+ static inline void __thaw_task(struct task_struct *t) {}
++static inline void wake_frozen_dying(struct task_struct *p) {}
+ 
+ static inline bool __refrigerator(bool check_kthr_stop) { return false; }
+ static inline int freeze_processes(void) { return -ENOSYS; }
+--- a/kernel/freezer.c
++++ b/kernel/freezer.c
+@@ -12,6 +12,7 @@
+ #include <linux/freezer.h>
+ #include <linux/oom.h>
+ #include <linux/kthread.h>
++#include <linux/sched/signal.h>
+ 
+ #undef CREATE_TRACE_POINT
+ #include <trace/hooks/cgroup.h>
+@@ -30,6 +31,19 @@
+ /* protects freezing and frozen transitions */
+ static DEFINE_SPINLOCK(freezer_lock);
+ 
++/*
++ * asteroids (gaps.md Q16): a task that is being killed doesn't stay in a frozen v1 freezer cgroup, as cgroup2's
++ * freezer has it. Upstream leaves it frozen with SIGKILL pending until someone thaws the group. The init of a pid
++ * namespace waits in zap_pid_ns_processes() for every process of the namespace, so one frozen app kept a dead
++ * container around, and nothing tells userspace that its init is dying. The group stays FROZEN for the others in it.
++ * Only the cgroup's freeze is lifted: system suspend still freezes such a task.
++ */
++static bool dying(struct task_struct *p)
++{
++	return !(p->flags & PF_KTHREAD) &&
++	       (__fatal_signal_pending(p) || (READ_ONCE(p->signal->flags) & SIGNAL_GROUP_EXIT));
++}
++
+ /**
+  * freezing_slow_path - slow path for testing whether a task needs to be frozen
+  * @p: task to be tested
+@@ -47,7 +61,7 @@
+ 	if (tsk_is_oom_victim(p))
+ 		return false;
+ 
+-	if (pm_nosig_freezing || cgroup_freezing(p))
++	if (pm_nosig_freezing || (cgroup_freezing(p) && !dying(p)))
+ 		return true;
+ 
+ 	if (pm_freezing && !(p->flags & PF_KTHREAD))
+@@ -120,6 +134,10 @@
+ 	if (p != current && task_curr(p))
+ 		return 0;
+ 
++	/* asteroids: killed since freeze_task() looked; wake_frozen_dying() may have come before us. */
++	if (!freezing(p))
++		return 0;
++
+ 	if (!(state & (TASK_FREEZABLE | __TASK_STOPPED | __TASK_TRACED)))
+ 		return 0;
+ 
+@@ -206,6 +224,17 @@
+ 		wake_up_state(p, TASK_FROZEN);
+ }
+ 
++/*
++ * asteroids: called with SIGKILL just made pending for @p, under its siglock, so without freezer_lock (freeze_task()
++ * takes the two the other way round). The refrigerator sets TASK_FROZEN before it looks at freezing(), and
++ * __set_task_frozen() looks again under pi_lock, so either they see the signal or this sees TASK_FROZEN.
++ */
++void wake_frozen_dying(struct task_struct *p)
++{
++	if (static_branch_unlikely(&freezer_active) && !freezing(p))
++		wake_up_state(p, TASK_FROZEN);
++}
++
+ /*
+  * thaw_process - Thaw a frozen process
+  * @p: the process to be thawed
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -788,6 +788,8 @@
+ 	 */
+ 	if (!wake_up_state(t, state | TASK_INTERRUPTIBLE))
+ 		kick_process(t);
++	if (state & TASK_WAKEKILL)
++		wake_frozen_dying(t);
+ }
+ 
+ /*

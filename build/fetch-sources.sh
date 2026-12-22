@@ -79,6 +79,9 @@ kernel() {
     # access_token_id answers foreign ioctls (isatty's TCGETS) with -ENOTTY instead of a log line each (gaps P12).
     p=$REPO/common/kernel/accesstokenid-quiet-foreign-ioctl.patch
     git -C src/kernel apply --check -R $p 2>/dev/null || git -C src/kernel apply $p
+    # A killed process leaves a frozen freezer group, so a dead Android container with frozen apps goes (gaps Q16).
+    p=$REPO/common/kernel/freezer-killed-tasks.patch
+    git -C src/kernel apply --check -R $p 2>/dev/null || git -C src/kernel apply $p
     p=$REPO/platform/qcom/wifi/icnss2-no-dms-mac.patch
     git -C src/kernel-modules apply --check -R $p 2>/dev/null || git -C src/kernel-modules apply $p
     cp $REPO/common/kernel/harmony.config src/kernel/arch/arm64/configs/vendor/harmony.config

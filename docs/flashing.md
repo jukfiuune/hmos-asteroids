@@ -228,3 +228,7 @@ never needs and this guide never does.
   shell, read back: `35371caf`, which is `1ab80471` with msm_kgsl.ko swapped (a repack with the original module gives
   `1ab80471` exactly; both modules loaded in QEMU on this kernel first). Desktop 34.5 s. No fewer faults (display.md), so rolled
   back to `1ab80471`: desktop 33.7 s, boot_b, vendor_boot_b, init_boot_b and dtbo_b whole-partition hashes as before the test.
+- 2026-12-22, gaps Q16 (approved through the coordinating session): boot_b alone, `bb45225d` (the kernel of `2621a737` plus
+  `common/kernel/freezer-killed-tasks.patch`; no exported symbol's CRC moves, so the modules stay), QEMU first, `./port deploy`'s
+  code from M1's shell, read back. Desktop 36 s, health.sh without new lines. Stays installed. The image is in
+  `~/harmony-scratch/q16/`, the previous whole partition (`8d715b39`) with its fastboot command in `rollback/` there.
