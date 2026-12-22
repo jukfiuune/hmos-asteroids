@@ -28,9 +28,9 @@ if [ ! -d $SRC/.git ]; then
     git -C $SRC fetch -q --depth 1 origin ea74a6339917390657db153cb9792f9ccac9f5ae
     git -C $SRC checkout -q FETCH_HEAD
 fi
-if ! git -C $SRC diff --quiet; then :; else
-    git -C $SRC apply $QCOM/gpu/zink/sheng/mesa-gallium-egl.patch
-fi
+# patches/zink-ohos.patch is the whole change to the tree: sheng's patch and the edits below, which find themselves
+# already made. The tree may be older than the patch: bring it to the current one.
+bash $REPO/build/sync-patched-tree.sh $SRC $QCOM/gpu/patches/zink-ohos.patch
 # Emulated TLS (-femulated-tls, as Turnip): the GL dispatch and context are emutls variables in libgallium. It must
 # also export the emutls runtime, or each GLES library links in its own copy, with its own storage, and sees no
 # current context (glGetString crashed). And it must stay preemptible in libgallium (its dynamic list, dri.dyn, binds

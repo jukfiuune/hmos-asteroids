@@ -4,7 +4,7 @@
 # library carries ES 3 too); the GLES checks; the A810's firmware (from Android's vendor); and render_service's HDR
 # switches off as vendor defaults (HDR composition wants 10-bit buffers, RGBA_1010102, our allocator and Turnip don't
 # have; the panel has no HDR).
-SRC="platform/qcom/gpu build/build-hdi-gen.sh device/asteroids/android/extract-firmware.sh device/asteroids/android/firmware.sha256"
+SRC="platform/qcom/gpu build/sync-patched-tree.sh build/build-hdi-gen.sh device/asteroids/android/extract-firmware.sh device/asteroids/android/firmware.sha256"
 build() {
     bash $QCOM/gpu/build-turnip.sh >/dev/null
     bash $QCOM/gpu/zink/build-zink.sh >/dev/null
