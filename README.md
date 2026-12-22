@@ -21,13 +21,19 @@ The kernel changes are here (`common/kernel/`, `build/build-kernel.sh`); hmos-as
 
 | | |
 |---|---|
-| Works | the desktop at 120 Hz, touch, GPU (Vulkan, GLES), Wi-Fi, speakers and microphone, calls (over 2G/3G), SMS, mobile data, auto-rotate, vibration, photos and 1080p video, hardware H.264/HEVC both ways and VP9 decoding, battery, suspend, thermal limits, the PIN, Android apps in Huawei's container, USB file transfer |
-| Partly | Bluetooth (switches on; pairing and audio not tested), location (the engine runs; no fix seen yet), Camera's Pro/Night/Portrait modes |
-| **Untested** | **USB sticks, USB keyboards and mice, USB-C headsets** (written, tested on a PC only), a second SIM, MMS, SIM PIN, **emergency calls** |
+| Works | the desktop at 120 Hz, touch, GPU (Vulkan, GLES), Wi-Fi, speakers and microphone, calls (over 2G/3G), SMS, mobile data, auto-rotate, vibration, photos and 1080p video, hardware H.264/HEVC both ways and VP9 decoding, battery, suspend, thermal limits, the PIN, Android apps in Huawei's container |
+| Partly | USB file transfer (every copy, kill and lock test passed with this build's USB service laid over the image before; not yet switched on in the installed image; copying again after a lock and unlock, without choosing file transfer again, not tested), Bluetooth (switches on; pairing and audio not tested), location (the engine runs; no fix seen yet), Camera's Pro/Night/Portrait modes |
+| **Untested** | **USB sticks, USB keyboards and mice, USB-C headsets** (written, tested on a PC only), a second SIM, MMS, SIM PIN, **emergency calls**; calls, SMS and mobile data on the current images (they worked on earlier ones; there was no SIM in the last tests); real suspend on the current kernel |
 | Doesn't work | fingerprint, NFC, VoLTE, FM radio, analog USB-C headsets, and what needs Huawei's own device credentials: AppGallery's encrypted apps, Weather, Petal Maps, Celia's language packs |
 
 Don't make this your only phone: calls need a 2G/3G network, and emergency calls have never been tested.
 More detail: [docs/README.md](docs/README.md).
+
+Known open faults: GPU page faults in the compositor when Android apps draw (gaps L18), a Wi-Fi service crash seen once (N10), and
+the Android container keeps running in the background because it can't be paused (Q7); all in [docs/gaps.md](docs/gaps.md).
+
+The images tested last on the maintainer's phone are from 2026-12-22 (asteroids.img `b1754840...`). The source is one fix ahead of
+them: usbguard also restarts a serial debug shell that was lost before usbguard started. That ran in QEMU only.
 
 ## Security
 

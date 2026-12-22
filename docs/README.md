@@ -43,7 +43,7 @@ On the phone these merge again: the asteroids partition's `boot/` is the three l
 | Audio | speakers, mic, call audio | [audio.md](audio.md) |
 | Bluetooth | switches on; profiles untested | [bluetooth.md](bluetooth.md) |
 | Wi-Fi | works | [wifi.md](wifi.md) |
-| Modem, telephony | calls, SMS both ways, data; no VoLTE; emergency calls untested | [modem.md](modem.md) |
+| Modem, telephony | calls, SMS both ways, data (no SIM in the tests since 2026-12-22: untested on the images of that day); no VoLTE; emergency calls untested | [modem.md](modem.md) |
 | Location | engine runs, no fix yet | [location.md](location.md) |
 | Sensors, auto-rotate | works | [sensors.md](sensors.md) |
 | Vibration | works (RichTap) | [vibration.md](vibration.md) |
@@ -51,7 +51,7 @@ On the phone these merge again: the asteroids partition's `boot/` is the three l
 | Battery, suspend, freezer, thermal | works; thermal policy since 2026-12-18 | [power.md](power.md) |
 | Lock screen | PIN works; no fingerprint | [lockscreen.md](lockscreen.md) |
 | Video decoding and encoding | H.264 and HEVC in hardware both ways, VP9 decoding | [media.md](media.md) |
-| USB file transfer | passed on the phone 2026-12-22 | [usb.md](usb.md) |
+| USB file transfer | copies, a killed service and the lock gate passed on the phone 2026-12-22 with the service of the installed image (b1754840) laid over the one before; not switched on in b1754840 yet; copying again after an unlock untested | [usb.md](usb.md) |
 | USB sticks, keyboards, headsets | **untested on the phone**, PC tests only | [usb.md](usb.md) |
 | Android apps (Huawei's container) | run, with Google Play if you add it | [anco.md](anco.md) |
 | Patches to checks, signatures and identity | what each does and costs | [patches.md](patches.md) |
