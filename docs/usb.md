@@ -93,6 +93,6 @@ QEMU tests. A silent network shell after a re-enumeration can be the PC's doing:
 a running `harmony_net.sh usb0` takes from NetworkManager. `usb-stage.sh link` gives it back with `nmcli` (no root), and
 the serial shell doesn't depend on it.
 
-Stage 2 is `scripts/usb-stage2.sh`, step by step in [usb-stage2.md](usb-stage2.md). Its way back: `touch /data/asteroids/no-usbguard` and reboot, or the previous asteroids.img. Before stage 3's
-first plug: `usbguard arm 300`, so a debug link that does not return ends in a reboot. Sound in stage 3 only
-with the user's agreement.
+Stage 2 is `scripts/usb-stage2.sh`, step by step in [usb-stage2.md](usb-stage2.md). Its way back: `touch /data/asteroids/no-usbguard` and reboot, or the previous asteroids.img. 
+Stage 3 is `scripts/usb-stage3.sh`, run sheet [usb-stage3.md](usb-stage3.md): a recorder on the phone takes the PC's place while the port is
+taken, with the dead-man timer running. Sound only with the user's agreement.
