@@ -41,6 +41,12 @@ libgallium-25.0.1). `native_gles_check` makes an ES 3 pbuffer context and reads 
   and lets the decoder's usage bit through. `native_eglimage_check` imports RGBA, NV12 and decoder NV12: all OK. Videos
   play in the browser.
 
+## Changing a Mesa patch
+
+`fetch-sources.sh` applies `patches/*.patch` only when it fetches a tree. `build-turnip.sh` and `build-zink.sh` therefore run
+`build/sync-patched-tree.sh` first, which moves an existing tree from any committed version of the patch to the current one (before
+2026-12-22 the build succeeded and shipped the old driver). A tree with other edits stops the build and is left alone.
+
 ## Swapchains (gaps L25, 2026-12-22; tested on the PC and the phone, not in an image yet)
 
 - Turnip: `tu_ohos_import_image` marked its memory as a native-buffer import only after vkAllocateMemory had charged it

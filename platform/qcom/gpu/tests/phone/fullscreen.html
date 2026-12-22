@@ -1,0 +1,8 @@
+<!doctype html><meta name=viewport content="width=device-width"><title>L25 test</title>
+<body style="margin:0;overflow:hidden;font:bold 28px sans-serif;color:#fff"><div id=b style="position:fixed;inset:0;border:12px solid #fff;box-sizing:border-box;padding:40px">L25 TEST PAGE<br><span id=s></span></div>
+<script>let n=0,f=0,t0=Date.now();const c=['#c00','#080','#00c','#a0a'];
+function put(){b.style.background=c[n%4];s.textContent=`resizes ${n} size ${innerWidth}x${innerHeight} frames ${f}`}
+function rep(k){fetch(`/r?k=${k}&n=${n}&w=${innerWidth}&h=${innerHeight}&f=${f}&t=${Date.now()-t0}`).catch(()=>{})}
+addEventListener('resize',()=>{n++;put();rep('resize')});document.addEventListener('visibilitychange',()=>rep(document.visibilityState));
+let last=0;addEventListener("click",()=>{if(Date.now()-last<250)return;last=Date.now();(document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()).catch(e=>rep("err-"+e.name))});
+(function a(){f++;put();requestAnimationFrame(a)})();rep('load');setInterval(()=>rep('tick'),5000)</script>
