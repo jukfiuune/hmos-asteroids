@@ -4,8 +4,9 @@
 # /vendor/anco_spec/vendor carries the guest's native GPU driver (Kirin: libGLES_v200, vulkan.hvgr_v200) and its gralloc
 # (Huawei's allocator service and mapper); here those are Qualcomm's, from Nothing's own Android vendor: Adreno
 # EGL/GLES/Vulkan, the QTI allocator service and the QTI mapper 4.0, with every library they load that the guest's
-# Android 16 system and vendor don't already provide. Everything else (NPU, camera, codecs, sensors, TEE, the vendor
-# SELinux files) stays as BRE-AL80 ships it, the same build as the guest image.
+# Android 16 system and vendor don't already provide. Kirin's hardware video codecs leave the codec
+# list, its keymaster and sensor HALs go too (each below). Everything else (NPU, camera, TEE, the vendor SELinux files)
+# stays as BRE-AL80 ships it, the same build as the guest image.
 # Deploy (test hook for now): untar on the phone, chcon each path per labels.txt, bind vendor/ over the host's
 # /vendor/anco_spec/vendor, and pass /dev/kgsl-3d0 and the dma-buf heaps to the guest in the override hostconfig.
 #

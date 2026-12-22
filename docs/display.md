@@ -124,18 +124,31 @@ about 15 seconds idle they held at 91 (300.2 MiB), with 207468 KiB RSS and 72586
 MemAvailable. The broker cache does not resolve L6 retention. A longer run is needed to tell
 whether these imports plateau.
 
-**YouTube (reported by the user on 76af8c66, not yet measured).** The video does not show. What the converter takes:
-RGBA/RGBX/BGRA_8888, RGB_565 and 8-bit QTI YV12 with even sizes, one layer and no offset. It refuses NV12, NV21,
-YCbCr_420_888, P010, RGBA_1010102 and FP16. It does not check for UBWC or protected memory. Whether YouTube sends one of these, never
-decodes, or draws the video itself is open. Start `anco-video-check.sh 40` first, then open the video:
-its header says how to read the result.
+**YouTube, 2026-12-22 (fixed in 996a219, asteroids 01188e2f).** Black on 76af8c66 while the player's clock ran: the
+guest's codec list put Kirin's `OMX.hisi.*` decoders (rank 256) above `c2.android.*` (512). YouTube opened a hardware
+codec three times, each closed at once, and no video buffer reached the broker. `build-anco-adreno.sh` now takes the 13
+entries out of the two codec lists. MPEG-2 had no other decoder and has none now. Installed image, public video
+aqz-KE-bpKQ: `c2.android.vp9.decoder`, 1280x720 YV12, 60 refreshes/s; an Instagram Reel 59. No refusals.
+The converter takes RGBA/RGBX/BGRA_8888, RGB_565 and 8-bit QTI YV12 with even sizes, one layer and no offset. It refuses
+NV12, NV21, YCbCr_420_888, P010, RGBA_1010102 and FP16, and does not check for UBWC or protected memory. For a video that
+does not show, start `anco-video-check.sh 40` first, then open it: its header says how to read the result.
 
 **Who holds render_service's imports.** `scripts/phone-tools/dmabuf-ledger` lists every display dma-buf by inode with its
 holders. `scripts/anco-mem-compare.py` splits the imports into live converter slots, other broker buffers, buffers held
 elsewhere and buffers only render_service still holds, and says whether each class plateaus over repeated passes.
 Take one ledger per pass at the same point (the same videos, Home, 30 s idle), at least four, five with a warm-up. The 32-swipe
-run above counted totals only: it fits a copy table filling up to its 32 slots as well as copies render_service keeps
-after eviction, and cannot tell them apart.
+run above counted totals only.
+
+Measured 2026-12-22 on 76af8c66 with the codec lists bound (five passes of three YouTube videos, Home, 30 s): no
+plateau. 195.9, 236.0, 276.1, 316.2, 356.2 MiB: four full-screen RGBA buffers (40.1 MiB) more each pass, held by
+render_service only. The converter's pool stayed at 21 slots, 23.2 MiB, and none of its buffers was among the retained.
+CompThread_0 (the GPU Redraw) imports the four within 30 ms, once per opening of the app. A separate logged opening shows the likely
+frame: the NV12 layer arrives under two RGBA layers, mixed composition is refused with `no_client_target` (the frames
+before it were all on planes, so there is no client target to test with), and the whole frame goes CLIENT. Next: give that
+test a stand-in client framebuffer, and measure again; some of the four may be the Redraw's own targets and stay.
 
 **GPU faults (L18).** Arm `scripts/kgsl-fault.sh on` after a boot, before the first Android app. `dump` saves the trace,
-and `scripts/kgsl-fault-owner.py` names the buffer at the faulting address and when it was freed.
+and `scripts/kgsl-fault-owner.py` names the buffer at the faulting address and when it was freed. Measured 2026-12-22 (l6-release
+off, no trace events lost): 32 fault lines at four addresses over five YouTube passes, at app-open and Home times. None of the addresses lay in a
+buffer allocated, imported or freed since arming, so they are not late writes to a buffer freed in that time. Where the
+addresses come from is open. No faults in the first 140 s of 01188e2f (YouTube and Instagram opened once each).

@@ -55,7 +55,7 @@ sleep "$SECS"; echo 0 > $I/tracing_on; wait
 [ -s $LOG ] || echo "WARNING: no guest log in the sample: the codec and guest counts below are blind"
 C='CodecTracker|CCodec|ACodec|MediaCodec|Codec2|C2Soft|OMX|hisi|SurfaceDelegator|dav1d|libgav1|vpx'
 echo "== codecs named by the guest (lines)"
-grep -oE '(c2|OMX)\.[A-Za-z0-9]+\.[A-Za-z0-9._-]+' $LOG | sort | uniq -c | sort -rn | head -12
+grep -oE '(c2|OMX)\.[A-Za-z0-9]+\.[A-Za-z0-9.-]+' $LOG | sort | uniq -c | sort -rn | head -12
 echo "== codec warnings and errors"
 grep -E '^[0-9-]+ +[0-9:.]+ +[0-9]+ +[0-9]+ [WEF] ' $LOG | grep -E "$C" | cut -c32-230 | sort | uniq -c | sort -rn | head -20
 frames=$(grep -c "avc_refresh:.*ok=1" $I/trace)
