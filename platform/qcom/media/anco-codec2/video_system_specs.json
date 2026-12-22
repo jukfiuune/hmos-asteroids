@@ -1,0 +1,26 @@
+// asteroids: settings of Qualcomm's Codec2 service in the Android container (platform/qcom/media/anco-codec2).
+// Read before the library's built-in defaults; the first value of a key wins.
+{
+    "Video": {
+        "Features": {
+            "enc_csc_custom_matrix": false,
+            "enc_csc_enable": false
+        },
+        "Presets": {
+            // Decoded frames linear, 8 and 10 bits (NV12, P010) and not UBWC: HarmonyOS's compositor imports them and
+            // has no UBWC NV12 yet (gaps.md O11). The gralloc property vendor.gralloc.disable_ubwc is not enough, as the
+            // codec asks for the UBWC format by name.
+            "private_dec_linear_color_format": 3,
+            // Frames are handed out when decoded, without a hardware fence for the rest: HarmonyOS's side would not wait
+            // for one.
+            "private_outbuf_fence": 0
+        },
+        // No plugins or filters (Nothing's list names a camera and encoder one).
+        "QC2CodecPlugins": [
+        ],
+        "QC2PreProcessingFilters": [
+        ],
+        "OptionalCodecs": [
+        ]
+    }
+}
