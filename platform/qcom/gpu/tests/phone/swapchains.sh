@@ -11,6 +11,8 @@
 # must not be 0, or the test never met the case; before it, always 0).
 #   swapchains.sh stop             ends both and removes /run/l25 and the trace (the browser tab stays, for the user to close)
 # Needs in /run/l25: this file, fullscreen.html, tok (scripts/phone-tools).
+# For L26 put fullscreen-heavy.html there as fullscreen.html: it keeps the GPU busy for some milliseconds a frame. The light page
+# can't tell a good driver from a bad one by its faults (0 in 940 swapchains with the old one); the heavy page faulted in 9 bursts in 632.
 export PATH=/asteroids/bin
 D=/run/l25; I=/sys/kernel/debug/tracing/instances/l25; B=com.huawei.hmos.browser
 crashes() { ls /hmos-root/data/log/faultlog/faultlogger/ 2>/dev/null | grep "^cppcrash-$B"; }

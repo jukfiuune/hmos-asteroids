@@ -73,7 +73,7 @@ libgallium-25.0.1). `native_gles_check` makes an ES 3 pbuffer context and reads 
   Not covered on the phone: a really refused swapchain (PC only), other apps with their own GL or Vulkan window.
 - In the image 57f29e4f: 238 swapchains, no crash, but one burst of GPU page faults on a freed swapchain image (gaps L26).
 - Window images destroyed while the GPU draws into them (gaps L26). The swapchain layer destroys the presented images of the
-  old swapchain inside vkCreateSwapchainKHR. `IsFencePending` should spare the unfinished ones; it compares
+  old swapchain inside vkCreateSwapchainKHR (all five if none is acquired). `IsFencePending` should spare the unfinished ones; it compares
   `SyncFence::Wait(0)` with -1, but a timeout returns -ETIME (donor binaries: `cmn w0, #1` at 0xa72c of
   libvulkan_swapchain.so; `neg w0, w8` with 62 in libsync_fence). A frame presented to a swapchain already replaced goes
   through the same check. Turnip then unmapped the image at once. Now the buffer of a `VkNativeBufferOHOS` image
@@ -83,6 +83,25 @@ libgallium-25.0.1). `native_gles_check` makes an ES 3 pbuffer context and reads 
 - `run-turnip.sh` covers it: the fake KGSL keeps submissions unfinished, looks for each buffer's address in the submitted
   commands, and counts buffers unmapped while in use (3 of 3 before the fix, 0 after). Not covered: two busy queues in one
   device (the fence variant of the call; our GPU offers one graphics queue).
+- Phone, 2026-12-22, one boot with the fixed driver (009b7be9) against the image's (4063b185), same page and taps, counted from
+  kgsl's trace (the kernel log drops fault lines when there are many):
+
+  | driver | page | swapchains | browser fault bursts (faults) | freed late | destroyed with the frame pending |
+  |---|---|---|---|---|---|
+  | image's | light | 940 | 0 | 0 | not probed |
+  | image's | heavy | 312 + 320 | 3 + 6 (4922 + 10469) | 0 | not probed + 7, 6 of them faulted |
+  | image's | light, heavy tabs open | 104 | 4 (7405) | 0 | 4, all faulted |
+  | fixed | light, heavy tabs open | 942 | 0 | 2283 | 17, none faulted |
+  | fixed | heavy | 642 | 0 | 1722 | 16, none faulted |
+
+  Five live images throughout, no trend in heap_used (110-200 MB with either driver when the heavy tabs are open), no GPU hang or
+  refused deferred free, no crash report. render_service's imports at the desktop's 19 (42.09 MiB) after five YouTube passes and
+  after screen off and on; closing the browser gave back all its GPU memory. render_service itself never needed a late free; its L18 faults
+  stay (80 lines in ten YouTube passes).
+- Window images still freed at once are those whose own device was idle: 3103 with nothing pending, 786 with only other processes' work
+  pending (render_service has its own mapping), 10 whose batch had finished before the trace said so, and 6 with a browser batch submitted
+  14-121 us before, its number not yet visible to the thread that frees. That batch can't use the image: a destroyed image
+  is one already presented, and presenting comes after its own submit has returned. None of the six faulted.
 - faultlogger keeps the newest 10 crash reports per app: provoking crashes pushes older reports out.
 
 ## Memory
