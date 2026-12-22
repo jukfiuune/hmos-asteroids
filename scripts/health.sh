@@ -197,12 +197,12 @@ for x in $l; do case $x in ru|fil) echo " $d " | grep -q " $x " || bad "Celia: $
 echo " $l " | grep -q " fil " || bad "Celia: Bulgarian not enabled (common/apps/celia/seed-celia.sh)"
 c=$(ls /hmos-root/data/log/faultlog/faultlogger/ 2>/dev/null | grep -c inputmethod)
 [ "$c" = 0 ] && ok "no IME crash logs" || bad "IME crash logs: $c in /data/log/faultlog/faultlogger"
-# Email with Gmail allowed (docs/apps.md): whether prep.d/26-email.sh bound the staged copy this boot. Optional: only a
+# Email with Gmail and others allowed (docs/apps.md): whether prep.d/26-email.sh bound the staged copy this boot. Optional: only a
 # staged copy that is not bound counts as a fault.
 b=$(grep "prep: email: " $T/asteroids-boot.log | tail -1 | cut -d" " -f4-)
-if nsenter -t 1 -m -- /asteroids/bin/busybox grep -q " /system/app/AppEmail " /proc/self/mountinfo; then ok "Email: patched (Gmail) HAPs active: $b"
-elif [ -d /data/asteroids/email/AppEmail ] && [ ! -f /data/asteroids/no-email ]; then bad "Email: staged but not bound, Gmail refused: ${b:-no prep line}"
-else echo "    Email: donor HAPs active, Gmail refused: ${b:-no prep line}"; fi
+if nsenter -t 1 -m -- /asteroids/bin/busybox grep -q " /system/app/AppEmail " /proc/self/mountinfo; then ok "Email: patched HAPs active: $b"
+elif [ -d /data/asteroids/email/AppEmail ] && [ ! -f /data/asteroids/no-email ]; then bad "Email: staged but not bound, domains refused: ${b:-no prep line}"
+else echo "    Email: donor HAPs active, domains refused: ${b:-no prep line}"; fi
 grep -q " /camroot " /proc/mounts && bad "the camera test root is up (sh /data/local/tmp/camtest/camx-test.sh stop)" || ok "no test roots left up"
 # The Android container staged on /data (gaps Q1; a wipe loses it, ./port anco-stage puts it back): the preset image,
 # its partition and rvt files, the gapps image, DroiTong installed, and the container prepared this boot. Presence

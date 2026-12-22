@@ -125,19 +125,38 @@ refuses Gmail itself, before any connection: "Unable to log in with this account
   server names. Signing in again (`reLoginCheck`) and syncing don't test it. The one other list with the same domains
   is phone clone's recovery (`HmosCloneRecover.handleHostAuth`, also in ExchangeService.hap), which skips such accounts.
 - The list ships in the HAP; no server or cloud config feeds it.
-- After the check Gmail is an ordinary IMAP/SMTP account with a password: the app's own provider table
-  (providers_product.json) has imap.gmail.com and smtp.gmail.com over SSL, checked against the system's CAs (GTS Root
-  R1 and GlobalSign Root CA are there). OAuth is used for petalmail.com and aliyun.com only. Google wants an app
-  password; the manual settings page keeps its button off while the password has spaces.
-- The patch (`common/apps/email/patch-email.py`): one byte of MailSuffix.json in each HAP, "@gmail.com" -> "#gmail.com",
-  which no address can match. Both readers of `gmailSuffix` are these lists. No bytecode changes, and the app has no
-  AOT code (none in the HAPs, none compiled on the phone). The other five domains stay refused.
+- After the check these are ordinary accounts with a password (login page: IMAP, or POP3 if the IMAP login is refused);
+  the app uses OAuth for petalmail.com and aliyun.com only. Servers from the app's own tables (providers_product.json,
+  then providers.json), checked against the system's CAs. What the servers offered on 2026-12-22, without an account:
+
+  | Domain | Incoming (IMAP; POP3) | Outgoing | With a password |
+  |---|---|---|---|
+  | gmail.com | imap.gmail.com:993; pop.gmail.com:995 | smtp.gmail.com:465 | yes, an app password |
+  | yahoo.com | imap.mail.yahoo.com:993; "pop.mail.yahoo":995 (a typo in the app) | smtp.mail.yahoo.com:465 | likely, an app password: Yahoo documents this for other mail apps (help.yahoo.com SLN15241; not every account may create one), servers match SLN4075, IMAP and SMTP offer password login |
+  | outlook.com, hotmail.com, live.cn, live.com | imap-mail.outlook.com:993; pop3.live.com:995 | smtp-mail.outlook.com:587 | no: Microsoft ended password login for all Outlook accounts on 2024-09-16 and lists OAuth2 only; the IMAP server says LOGINDISABLED, AUTH=XOAUTH2 |
+
+  The app's Microsoft entries would also fail on sending: they mean TLS from the first byte ("ssl", "tls") on 587, which
+  is a STARTTLS port. Exchange (EAS; the app has m.hotmail.com for hotmail.com, live.cn and live.com, nothing for
+  outlook.com or yahoo.com) is no way around it: the app sends a password there too, and Microsoft's end of password
+  login covers it. These accounts need OAuth in the app. The manual settings page keeps its button off while the
+  password has spaces.
+- The patch (`common/apps/email/patch-email.py`): one byte of MailSuffix.json per domain in each HAP, "@gmail.com" ->
+  "#gmail.com", which no address can match; also yahoo.com, outlook.com, hotmail.com and live.cn. Each key's only
+  readers are these two lists. No bytecode changes, and the app has no AOT code (none in the HAPs, none compiled on the
+  phone).
+- live.com stays refused: the app's Exchange entry for it says "trustallcerts" (providers_exchange.json), and
+  `eas_base_task.initHttpClient` then turns the certificate check off, so an Exchange sign-in would send the password to
+  whoever answers. Allowing it safely means fixing that entry too.
 - Install: as Celia Keyboard above (the app is pinned to Huawei's signature in install_list_capability.json, so no
   re-signed update). `sign-email.sh` patches and signs both HAPs, `stage-email.sh` copies them to /data/asteroids/email,
   prep.d/26-email.sh binds them over /system/app/AppEmail each boot, only over the donor HAPs they were made from.
-  `stage-email.sh --bind` binds at once. A wipe loses the staged copy; run it again.
-- Rollback: `stage-email.sh --remove`, or `touch /data/asteroids/no-email` and a reboot; `--unbind` at once.
-- State: built and checked offline; not on the phone yet.
+  `stage-email.sh --bind` binds at once. Staging a new build leaves the running one bound until then and keeps it as
+  AppEmail.prev. A wipe loses the staged copies; run it again.
+- Rollback: `stage-email.sh --previous` for the build before, `stage-email.sh --remove`, or `touch /data/asteroids/no-email` and a reboot; `--unbind` at once.
+- State: the first build (`apps/email/AppEmail`, Gmail only, AppEmail.hap c4566625) is staged and bound on the phone since
+  2026-12-22. The second (`apps/email/domains5`, AppEmail.hap 49561c9d, ExchangeService.hap 546007e6) is built and checked
+  offline, not on the phone yet. Same signing certificate and profile identity in both; the app's identity and data
+  belong to its install record, which a bind doesn't touch.
 
 ## Walls
 
