@@ -98,7 +98,8 @@ device/asteroids/vibrator/extract-firmware.sh # the haptics firmware, from Andro
 
 The builds read the donor's files from the extracted trees (`donor/.../x/`); nothing is mounted and nothing needs
 sudo. Every download is checked against its sha256; `FETCH_CACHE=<dir>` makes `fetch-sources.sh` look there first
-(by file name), for files their servers no longer have.
+(by file name), for files their servers no longer have. The OpenHarmony SDK is unpacked in the temporary directory first (3 GB): where
+`/tmp` is small, set `TMPDIR=<dir on disk>`.
 
 **One file can't be downloaded any more**: `busybox-static-1.37.0-r31.apk`, as Alpine v3.24 built it (sha256
 `965777e0...17bc75`, [build/fetch-cache.txt](build/fetch-cache.txt)). `fetch-sources.sh tools` stops there unless you have
