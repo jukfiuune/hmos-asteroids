@@ -24,6 +24,44 @@ QCA6750 (WPSS remoteproc, qcacld `qca_cld3_qca6750` over icnss2). Scans, connect
   reports the chip's own (its factory address); this qcacld build ignores wlan_mac.bin (WLAN_MAC_ADDR_UPDATE_DISABLE)
   and cnss_utils' debugfs MAC write rejects everything.
 
+## Roaming (2026-12-22, not yet checked on the phone)
+
+qcacld's firmware roams between access points by itself, 4-way handshake included (`key_mgmt_offload`). It reports a roam
+twice: nl80211's `CMD_ROAM`, and Qualcomm's vendor event `KEY_MGMT_ROAM_AUTH` (OUI 0x1374, 51) with whether it
+authenticated, the new KCK and KEK, and the EAPOL-Key replay counter. Upstream's wpa_supplicant reads the vendor event only
+when built with `CONFIG_DRIVER_NL80211_QCA`; Huawei's `libwpa.z.so` isn't. It took every such roam for one with the
+handshake still to come, waited 10 s and disconnected (reason 3, "locally generated"), then connected again about 2 s later:
+Wi-Fi dropping out for a few seconds, at random. In the kernel log: "Roam with ..." and 10 s later `disconnect_sync`.
+
+- Fix: `platform/qcom/wifi/roam-auth/roam_auth.c`, preloaded into wpa_host. It is the missing driver half: it reads the
+  vendor event and puts its contents in the roam event the donor's driver gives its core, whose own code for authorized
+  roams (still in the binary) ends the timeout and takes over the PMK, KCK, KEK and replay counter. So the access point's
+  later group and pairwise rekeys work, and replayed ones are refused.
+- A roam counts as authenticated only if the firmware's event says so, it is from the kernel, belongs to the same roam
+  (interface, BSSID, request and response IEs, within 2 s) and has valid keys and a replay counter (which only FT may
+  lack). Otherwise the supplicant gets what it got before, 10 s timeout included. Either event may come first.
+- How: its constructor loads libwpa and points three of libwpa's import slots at itself (no code is changed). Only the
+  donor build it was made for (build ID checked) is touched. **With another donor: check the offsets of `assoc_info` and
+  the build ID in roam_auth.c**; until then it is off and says so.
+- Log: `/data/local/tmp/wpa-roam-auth.txt` ("roam: on" at each start of wpa_host, one line per roam; no names, addresses or
+  keys). `scripts/health.sh` checks it.
+- Tests, on the PC: `platform/qcom/wifi/roam-auth/test/run.sh` runs the donor's own supplicant under qemu against a
+  simulated kernel and access points (WPA2 and WPA3, both orders, rekeys, replays, and 21 ways an event can be unusable;
+  also that without the fix it does disconnect after 10 s). The events themselves are written after qcacld's source, not
+  recorded from the phone.
+
+To check on the phone:
+
+1. `scripts/health.sh`: "firmware roams". Then Wi-Fi off and on, the hotspot on and off, and a reboot: it connects each time.
+2. Walk between two access points (or bands) of one network, 10 roams or more, with a ping running. For each: "roam:
+   authenticated by the firmware" in the log, and no `disconnect_sync` 10 s after it
+   (`dmesg | grep -E 'Roam with|disconnect_sync|locally-generated'`).
+3. Stay on after a roam for longer than the access point's group rekey interval (often an hour): still connected, ping still
+   answered. This also checks the byte order of the firmware's replay counter, which no PC test can.
+4. The same after a suspend and resume, and on WPA2 and WPA3 networks if both are at hand.
+
+To take it out: remove its line from the preloads in `build/asteroids/services.sh`.
+
 ## Suspend
 
 With no wake-on-WLAN triggers, cfg80211 disconnects at suspend and qcacld's teardown aborts it. `platform/qcom/wifi/wowlan.c`
@@ -51,4 +89,5 @@ connection ([modem.md](modem.md)) as the upstream. Checked with another device a
 ## Open
 
 - Sharing Wi-Fi (STA+AP at once).
-- Wi-Fi Direct, 5/6 GHz behaviour and roaming: untested.
+- Wi-Fi Direct and 5/6 GHz behaviour: untested.
+- Roaming: the fix above, on the phone.

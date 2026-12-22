@@ -434,3 +434,14 @@ if [ -e /data/asteroids/region-apps ]; then echo "    region apps allowed (/data
 elif [ -z "$i" ]; then echo "ok  region apps kept out (none of the nine installed from the region; gaps A11)";
 else echo "!   region apps installed from the region though kept out:$i (gaps A11)"; fi
 ' 30
+# Roams the Wi-Fi firmware authenticates itself (docs/wifi.md, "Roaming"): without the preload in wpa_host, each one ends in
+# a disconnect 10 s later. The log's last start line says whether it took hold.
+python3 scripts/m0net.py sh '
+L=/hmos-root/data/local/tmp/wpa-roam-auth.txt
+s=$(grep -E "roam: on$|, off$" $L 2>/dev/null | tail -1)
+case "$s" in
+    *"roam: on") echo "ok  Wi-Fi: firmware roams handled (authenticated: $(grep -c "roam: authenticated" $L), events not used: $(grep -c "not used" $L))";;
+    "") echo "!   Wi-Fi: no wpa-roam-auth.txt (wpa_host not started, or without its preload)";;
+    *) echo "!   Wi-Fi: firmware roams not handled: ${s#* }";;
+esac
+' 30

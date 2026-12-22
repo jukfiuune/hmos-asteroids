@@ -5,7 +5,8 @@
 # (services): answers Huawei's private CMD_WIFI_CATEGORY ioctl with the HE/EHT capabilities read over nl80211, so the
 # status bar shows Wi-Fi 6/7, and sends the hotspot's country code (country_code_v134.c), which the donor's HAL sends
 # as a command qcacld doesn't know. (The SDK's nl80211.h predates Wi-Fi 7: the kernel's
-# NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY is 9.)
+# NL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY is 9.) And wifi/roam-auth, preloaded into wpa_host (services): tells the donor's
+# wpa_supplicant when the firmware authenticated a roam itself (docs/wifi.md, "Roaming"; tests: roam-auth/test/run.sh).
 SRC="device/asteroids/wifi platform/qcom/wifi donor/pura70proplus-7.0.0.107/patches/runtime_patches.py"
 build() {
     # The runtime patch this carries (country_code_v134.c) against the donor.
@@ -18,4 +19,6 @@ build() {
     $CC -std=gnu11 -DNL80211_BAND_IFTYPE_ATTR_EHT_CAP_PHY=9 -shared -fPIC -Wl,-z,defs $QCOM/wifi/sheng/wifi_category_ioctl_v134.c $QCOM/wifi/sheng/wifi_caps_v134.c \
         $QCOM/wifi/sheng/country_code_v134.c -o out-framework/libsheng_wifi_category.so
     install -m 644 out-framework/libsheng_wifi_category.so $R/system/lib64/
+    $CC -Werror -fvisibility=hidden -Wl,-z,defs $QCOM/wifi/roam-auth/roam_auth.c -o out-framework/libasteroids_wpa_roam_auth.so
+    install -m 644 out-framework/libasteroids_wpa_roam_auth.so $R/system/lib64/
 }

@@ -109,10 +109,12 @@ for svc in cfg["services"]:
     if svc["name"] == "resource_schedule_service":
         svc["caps"] = sorted(set(svc.get("caps", [])) | {"SYS_NICE"})
 json.dump(cfg, open(rss, "w"), indent=4)
-# Preloads: the account-file HMAC and the EL5 fallback (framework), the Wi-Fi category (wifi).
+# Preloads: the account-file HMAC and the EL5 fallback (framework), the Wi-Fi category and the
+# firmware's roams (wifi).
 for cfg_name, service, preload in (("accountmgr.cfg", None, "libsheng_account_hmac.so"),
                                    ("installs.cfg", None, "libsheng_el5_unavailable.so"),
-                                   ("hdf_devhost.cfg", "wifi_host", "libsheng_wifi_category.so")):
+                                   ("hdf_devhost.cfg", "wifi_host", "libsheng_wifi_category.so"),
+                                   ("hdf_devhost.cfg", "wpa_host", "libasteroids_wpa_roam_auth.so")):
     path = sys.argv[1] + "/" + cfg_name
     cfg = json.load(open(path))
     for svc in cfg["services"]:
