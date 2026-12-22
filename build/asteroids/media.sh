@@ -6,9 +6,10 @@ SRC="platform/qcom/media donor/pura70proplus-7.0.0.107/patches/patch-insns.py de
 build() {
     bash $QCOM/media/build-media.sh >/dev/null
     mkdir -p $R/system/bin $R/vendor/firmware $R/etc
-    cat $DONOR/lib64/libhcodec.z.so > out-media/libhcodec.z.so.donor
-    python3 $DONORDIR/patches/patch-insns.py libhcodec.z.so out-media/libhcodec.z.so.donor out-media/libhcodec.z.so >/dev/null
-    install -D -m 644 out-media/libhcodec.z.so $R/system/lib64/libhcodec.z.so
+    mkdir -p out-framework
+    cat $DONOR/lib64/libhcodec.z.so > out-framework/libhcodec.z.so.donor
+    python3 $DONORDIR/patches/patch-insns.py libhcodec.z.so out-framework/libhcodec.z.so.donor out-framework/libhcodec.z.so >/dev/null
+    install -D -m 644 out-framework/libhcodec.z.so $R/system/lib64/libhcodec.z.so
     python3 $QCOM/media/add-vp9-capability.py \
         $HB/donor/pura70proplus-7.0.0.107/x/chip_prod/etc/hdfconfig/hdf_default.hcb $R/etc/hdf_default.hcb
     install -D -m 644 out-media/libOMX_Core.z.so -t $R/vendor/lib64/passthrough/indirect

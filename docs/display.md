@@ -129,8 +129,11 @@ guest's codec list put Kirin's `OMX.hisi.*` decoders (rank 256) above `c2.androi
 codec three times, each closed at once, and no video buffer reached the broker. `build-anco-adreno.sh` now takes the 13
 entries out of the two codec lists. MPEG-2 had no other decoder and has none now. Installed image, public video
 aqz-KE-bpKQ: `c2.android.vp9.decoder`, 1280x720 YV12, 60 refreshes/s; an Instagram Reel 59. No refusals.
-The converter takes RGBA/RGBX/BGRA_8888, RGB_565 and 8-bit QTI YV12 with even sizes, one layer and no offset. It refuses
-NV12, NV21, YCbCr_420_888, P010, RGBA_1010102 and FP16, and does not check for UBWC or protected memory. For a video that
+The converter takes RGBA/RGBX/BGRA_8888, RGB_565 and, with even sizes, one layer and no offset, 8-bit QTI YV12 and
+the hardware decoder's linear Venus NV12 (0x7fa30c04) and P010 (0x36, 0x7fa30c0a; cut to 8 bits, gaps O10). The last two are
+built, not seen on the phone yet; `video_test.cpp` checks the layouts on the PC. They are copied too: the decoder leaves 1080
+rows in 1088 before the chroma, which our NV12 handle cannot say. It refuses other NV12, NV21, YCbCr_420_888, RGBA_1010102, FP16
+and UBWC video, and does not check for UBWC RGB or protected memory. For a video that
 does not show, start `anco-video-check.sh 40` first, then open it: its header says how to read the result.
 
 **Who holds render_service's imports.** `scripts/phone-tools/dmabuf-ledger` lists every display dma-buf by inode with its

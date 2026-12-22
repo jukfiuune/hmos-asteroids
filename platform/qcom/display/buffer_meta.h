@@ -33,10 +33,40 @@ constexpr uint32_t ANCO_SOURCE_MAGIC = 0x32315659;
 constexpr uint32_t ANCO_SOURCE_OFFSET = 4096 - 128;
 struct VideoStats { uint32_t magic, frames; };
 static_assert(sizeof(CropStore) <= ANCO_SOURCE_OFFSET && sizeof(VideoStats) <= 128);
+// Pitches and offsets in bytes. NV12 and P010 have one chroma plane: crOffset == cbOffset is its start.
+enum class AncoLayout { YV12, NV12, P010 };
 struct AncoVideoSource {
     int width, height, pitch;
     uint64_t crOffset, cbOffset, cpitch, sourceSize, copyStride;
+    AncoLayout layout = AncoLayout::YV12;
 };
+
+// The planes of a guest video buffer from its QTI handle (width = pitch in pixels, height = rows, both aligned by
+// gralloc); false if they are not laid out as QTI does it (gr_utils.cpp GetAlignedWidthAndHeight, GetSize):
+//   YV12  pitch aligned to 16, chroma pitch to 16 after halving, planes without padding, size rounded to a page.
+//   NV12  Venus, the video decoder's: pitch aligned to 128, luma rows to 32, chroma after the aligned rows with the
+//         same pitch.
+//   P010  the same with two bytes a sample: pitch aligned to 256 bytes, rows to 32.
+inline bool AncoPlanes(AncoLayout layout, int w, int h, int pitch, int rows, uint64_t size, AncoVideoSource &v)
+{
+    if (w <= 0 || h <= 0 || (w | h | rows) & 1 || pitch < w || rows < h || pitch > 32768 || rows > 32768) return false;
+    v = {};
+    v.width = w; v.height = h; v.sourceSize = size; v.layout = layout;
+    if (layout == AncoLayout::YV12) {
+        if (pitch & 15) return false;
+        v.pitch = pitch;
+        v.cpitch = (uint64_t(pitch) / 2 + 15) & ~15ULL;
+        v.crOffset = uint64_t(pitch) * rows;
+        v.cbOffset = v.crOffset + v.cpitch * (rows / 2);
+        const uint64_t end = v.cbOffset + v.cpitch * (rows / 2);
+        return end <= size && size - end < 4096;  // 960x720: 1,036,800 bytes of planes in 1,040,384
+    }
+    if (pitch & 127 || rows & 31 || rows - h >= 32) return false;
+    v.pitch = layout == AncoLayout::P010 ? pitch * 2 : pitch;
+    v.cpitch = uint64_t(v.pitch);
+    v.crOffset = v.cbOffset = uint64_t(v.pitch) * rows;
+    return v.crOffset + v.cpitch * (h / 2) <= size;
+}
 
 // YV12 (Y, then Cr, then Cb planes) into NV12 (Y, then interleaved Cb Cr) at the copy's pitch.
 inline void RepackYv12(const uint8_t *s, uint8_t *d, const AncoVideoSource &v)
@@ -48,6 +78,34 @@ inline void RepackYv12(const uint8_t *s, uint8_t *d, const AncoVideoSource &v)
         const uint8_t *cr = s + v.crOffset + v.cpitch * y, *cb = s + v.cbOffset + v.cpitch * y;
         uint8_t *o = uv + v.copyStride * y;
         for (int x = 0; x < v.width / 2; ++x) { o[2 * x] = cb[x]; o[2 * x + 1] = cr[x]; }
+    }
+}
+
+// NV12 at the decoder's pitch and rows into NV12 at ours.
+inline void RepackNv12(const uint8_t *s, uint8_t *d, const AncoVideoSource &v)
+{
+    for (int y = 0; y < v.height; ++y)
+        __builtin_memcpy(d + v.copyStride * y, s + uint64_t(v.pitch) * y, uint64_t(v.width));
+    for (int y = 0; y < v.height / 2; ++y)
+        __builtin_memcpy(d + v.copyStride * (v.height + y), s + v.cbOffset + v.cpitch * y, uint64_t(v.width));
+}
+
+// P010 (10 bits in the high end of 16, little-endian) into 8-bit NV12: the high byte of each sample (gaps O10).
+inline void RepackP010(const uint8_t *s, uint8_t *d, const AncoVideoSource &v)
+{
+    for (int y = 0; y < v.height * 3 / 2; ++y) {
+        const uint8_t *in = y < v.height ? s + uint64_t(v.pitch) * y : s + v.cbOffset + v.cpitch * (y - v.height);
+        uint8_t *out = d + v.copyStride * y;
+        for (int x = 0; x < v.width; ++x) out[x] = in[2 * x + 1];
+    }
+}
+
+inline void Repack(const uint8_t *s, uint8_t *d, const AncoVideoSource &v)
+{
+    switch (v.layout) {
+        case AncoLayout::YV12: RepackYv12(s, d, v); break;
+        case AncoLayout::NV12: RepackNv12(s, d, v); break;
+        case AncoLayout::P010: RepackP010(s, d, v); break;
     }
 }
 

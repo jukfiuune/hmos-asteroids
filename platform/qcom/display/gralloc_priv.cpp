@@ -14,6 +14,9 @@
 //     metadata page last, buffer_meta.h), one per guest buffer id, reused while the guest cycles its buffers. The
 //     colour space comes from the guest's QTI metadata (MetaData_t.color) into ATTRKEY_COLORSPACE_INFO, where
 //     Turnip's YCbCr suggestion and render_service read it.
+//   NV12 and P010 as the video decoder writes them (gaps O11: Qualcomm's Codec2 in the container, Venus layout: pitch
+//     aligned to 128 bytes, luma rows to 32): copied the same way, because the rows between luma and chroma have no
+//     place in our NV12 handle (1080 rows sit in 1088). P010 loses its low two bits (gaps O10).
 //   Anything else: refused, with one ACE5_DISPLAY warning per format and reason (fourcc, size, usage) and a marker
 //     /data/asteroids/anco-video/unsupported-<format> that health reports. The old version refused YV12 300 times a
 //     second without a word, which kept L22 hidden from the first commit on.
@@ -56,6 +59,8 @@ constexpr int QTI_MAGIC = 'gmsm';
 // Kirin's handle was new'd at this size and libdelegator may copy it whole: allocate as much, zeroed.
 constexpr size_t OUT_SIZE = 320;
 constexpr int HAL_YV12 = 0x32315659;
+constexpr int HAL_NV12_VENUS = 0x7FA30C04, HAL_P010 = 0x36, HAL_P010_VENUS = 0x7FA30C0A;
+constexpr int QTI_UBWC = 0x08000000;              // PRIV_FLAGS_UBWC_ALIGNED
 constexpr int32_t PIXEL_FMT_YCBCR_420_SP = 24;    // NV12
 constexpr uint32_t HOST_STRIDE_ALIGNMENT = 128;   // buffer_vdi's ACE5_LINEAR_STRIDE_ALIGNMENT (build-vdi.sh)
 
@@ -181,13 +186,13 @@ bool Allocate(Copy &c, uint64_t id, int width, int height)
     c.size = ((pixels + 4095) & ~4095ULL) + 4096;
     int heap = open("/dev/dma_heap/system", O_RDONLY | O_CLOEXEC);
     if (heap < 0) heap = open("/dev/dma_heap/qcom,system", O_RDONLY | O_CLOEXEC);
-    if (heap < 0) { Ace5Log("convert_buffer_handle: YV12 copy: no dma heap (errno %d)", errno); return false; }
+    if (heap < 0) { Ace5Log("convert_buffer_handle: video copy: no dma heap (errno %d)", errno); return false; }
     dma_heap_allocation_data request{};
     request.len = c.size; request.fd_flags = O_RDWR | O_CLOEXEC;
     const int rc = ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &request);
     const int error = errno;
     close(heap);
-    if (rc) { Ace5Log("convert_buffer_handle: YV12 copy: allocation of %llu failed (errno %d)",
+    if (rc) { Ace5Log("convert_buffer_handle: video copy: allocation of %llu failed (errno %d)",
         (unsigned long long)c.size, error); return false; }
     c.fd = int(request.fd);
     c.sourceFd = -1; c.metadataFd = -1;
@@ -206,15 +211,13 @@ void SetColour(Copy &c, const CmColorSpaceInfo &info)
     StoreColour(reinterpret_cast<CropStore *>(c.map + c.size - 4096), info);
 }
 
-int ConvertYv12(const QtiHandle *q, BufferHandle **out)
+int ConvertVideo(const QtiHandle *q, AncoLayout layout, BufferHandle **out)
 {
-    const int w = q->unaligned_width, h = q->unaligned_height, pitch = q->width, rows = q->height;
-    const uint64_t cpitch = ((uint64_t(pitch) / 2) + 15) & ~15ULL;
-    const uint64_t crOffset = uint64_t(pitch) * rows, cbOffset = crOffset + cpitch * (rows / 2);
-    if (pitch > 32768 || rows > 32768 || rows & 1 || (w | h) & 1 || w <= 0 || h <= 0 || pitch < w || rows < h || pitch & 15 || q->offset || q->layer_count > 1 ||
-        cbOffset + cpitch * (rows / 2) > q->size || q->size - (cbOffset + cpitch * (rows / 2)) >= 4096) {
-        // QTI rounds the size up to a page: 960x720 is 1,036,800 bytes of planes in 1,040,384.
-        Reject("YV12 layout not QTI's (pitch, pitch/2 aligned to 16, size to a page)", q);
+    const int w = q->unaligned_width, h = q->unaligned_height;
+    AncoVideoSource rec;
+    if (q->flags & QTI_UBWC) { Reject("compressed (UBWC) video", q); return -1; }
+    if (q->offset || q->layer_count > 1 || !AncoPlanes(layout, w, h, q->width, q->height, q->size, rec)) {
+        Reject("video planes not laid out as QTI's gralloc does", q);
         return -1;
     }
     struct stat st;
@@ -249,7 +252,7 @@ int ConvertYv12(const QtiHandle *q, BufferHandle **out)
     }
     if (!c) {
         if (oldest->map) Drop(*oldest);
-        if (!Allocate(*oldest, q->id, w, h)) { pthread_mutex_unlock(&copiesLock); Reject("YV12 copy allocation", q); return -1; }
+        if (!Allocate(*oldest, q->id, w, h)) { pthread_mutex_unlock(&copiesLock); Reject("video copy allocation", q); return -1; }
         c = oldest;
     }
     c->used = ++copyClock;
@@ -257,19 +260,19 @@ int ConvertYv12(const QtiHandle *q, BufferHandle **out)
     auto *v = reinterpret_cast<VideoStats *>(c->map + c->size - 4096 + ANCO_SOURCE_OFFSET);
     if (c->sourceFd < 0) c->sourceFd = fcntl(q->fd, F_DUPFD_CLOEXEC, 0);
     if (c->metadataFd < 0 && q->fd_metadata >= 0) c->metadataFd = fcntl(q->fd_metadata, F_DUPFD_CLOEXEC, 0);
-    AncoVideoSource rec{w, h, pitch, crOffset, cbOffset, cpitch, q->size, c->stride};
+    rec.copyStride = c->stride;
     void *src = mmap(nullptr, q->size, PROT_READ, MAP_SHARED, q->fd, 0);
     if (src == MAP_FAILED || c->sourceFd < 0 || (q->fd_metadata >= 0 && c->metadataFd < 0)) {
         if (src != MAP_FAILED) munmap(src, q->size);
-        pthread_mutex_unlock(&copiesLock); Reject("YV12 source not mappable", q); return -1;
+        pthread_mutex_unlock(&copiesLock); Reject("video source not mappable", q); return -1;
     }
     const bool reading = !SyncBuf(q->fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
     if (!reading || SyncBuf(c->fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE)) {
         if (reading) SyncBuf(q->fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
         munmap(src, q->size);
-        pthread_mutex_unlock(&copiesLock); Reject("YV12 sync start", q); return -1;
+        pthread_mutex_unlock(&copiesLock); Reject("video sync start", q); return -1;
     }
-    RepackYv12(static_cast<const uint8_t *>(src), c->map, rec);
+    Repack(static_cast<const uint8_t *>(src), c->map, rec);
     c->layout = rec;
     *v = VideoStats{ANCO_SOURCE_MAGIC, 0};
     SetColour(*c, colour);
@@ -277,22 +280,25 @@ int ConvertYv12(const QtiHandle *q, BufferHandle **out)
     const int readEnd = SyncBuf(q->fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
     munmap(src, q->size);
     if (writeEnd || readEnd) {
-        pthread_mutex_unlock(&copiesLock); Reject("YV12 sync end", q); return -1;
+        pthread_mutex_unlock(&copiesLock); Reject("video sync end", q); return -1;
     }
 
     auto *r = static_cast<BufferHandle *>(calloc(1, OUT_SIZE));
     const int fd = r ? fcntl(c->fd, F_DUPFD_CLOEXEC, 0) : -1;
     const uint32_t stride = c->stride; const uint64_t size = c->size;
     pthread_mutex_unlock(&copiesLock);
-    if (!r || fd < 0) { free(r); Reject("YV12 copy fd", q); return -1; }
+    if (!r || fd < 0) { free(r); Reject("video copy fd", q); return -1; }
     r->fd = fd; r->width = w; r->height = h; r->stride = int32_t(stride); r->size = int32_t(size);
     r->format = PIXEL_FMT_YCBCR_420_SP;
     r->usage = Usage(q->usage);
     *out = r;
-    static unsigned logged;
-    if (__atomic_fetch_add(&logged, 1, __ATOMIC_RELAXED) < 4)
-        Ace5Log("convert_buffer_handle: YV12 %dx%d (pitch %d) copied to NV12 pitch %u size %llu; colour primaries %u "
-            "transfer %u matrix %u range %u", w, h, pitch, stride, (unsigned long long)size, colour.primaries,
+    static const char *const NAMES[] = {"YV12", "NV12 (hardware decoder)", "P010 (10-bit hardware decoder)"};
+    static unsigned logged[3], cut;
+    if (layout == AncoLayout::P010 && !__atomic_exchange_n(&cut, 1, __ATOMIC_RELAXED))
+        Ace5Log("convert_buffer_handle WORKAROUND: 10-bit video cut to 8 bits: our display path has no P010 (gaps O10)");
+    if (__atomic_fetch_add(&logged[int(layout)], 1, __ATOMIC_RELAXED) < 4)
+        Ace5Log("convert_buffer_handle: %s %dx%d (pitch %d bytes) copied to NV12 pitch %u size %llu; colour primaries %u "
+            "transfer %u matrix %u range %u", NAMES[int(layout)], w, h, rec.pitch, stride, (unsigned long long)size, colour.primaries,
             colour.transfunc, colour.matrix, colour.range);
     return 0;
 }
@@ -309,10 +315,11 @@ extern "C" __attribute__((visibility("default"))) int convert_buffer_handle(void
     }
     auto *q = reinterpret_cast<const QtiHandle *>(n->data);
     if (q->magic != QTI_MAGIC) { Reject("not a QTI handle", q); return -1; }
-    if (q->format == HAL_YV12) {
+    const bool nv12 = q->format == HAL_NV12_VENUS, p010 = q->format == HAL_P010 || q->format == HAL_P010_VENUS;
+    if (q->format == HAL_YV12 || nv12 || p010) {
         if (n->numFds != 2) { Reject("missing QTI metadata fd", q); return -1; }
         BufferHandle *handle = nullptr;
-        int rc = ConvertYv12(q, &handle);
+        int rc = ConvertVideo(q, nv12 ? AncoLayout::NV12 : p010 ? AncoLayout::P010 : AncoLayout::YV12, &handle);
         *out = handle;
         return rc;
     }
@@ -365,7 +372,7 @@ extern "C" __attribute__((visibility("default"))) int anco_refresh_copy(const Bu
         if (src != MAP_FAILED) {
             if (!SyncBuf(c.sourceFd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ)) {
                 if (!SyncBuf(c.fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE)) {
-                    RepackYv12(static_cast<const uint8_t *>(src), c.map, v);
+                    Repack(static_cast<const uint8_t *>(src), c.map, v);
                     QtiHandle q{};
                     q.fd_metadata = c.metadataFd;
                     q.unaligned_height = c.height;
@@ -382,9 +389,10 @@ extern "C" __attribute__((visibility("default"))) int anco_refresh_copy(const Bu
             c.used = ++copyClock;
             refreshed = 1;
         } else {
-            QtiHandle q{}; q.format = HAL_YV12; q.width = v.pitch;
+            static constexpr int HAL_FORMAT[] = {HAL_YV12, HAL_NV12_VENUS, HAL_P010};
+            QtiHandle q{}; q.format = HAL_FORMAT[int(v.layout)]; q.width = v.pitch;
             q.unaligned_width = c.width; q.unaligned_height = c.height;
-            Reject("YV12 refresh failed", &q);
+            Reject("video refresh failed", &q);
         }
         break;
     }

@@ -6,7 +6,7 @@
 
 The codec HDI reads the list from node codec_config; libhcodec turns each video entry whose role it knows into a
 capability. The new node is a copy of the donor's HEVC decoder entry with VP9's name and this chip's limits. Its role is
-3, VVC in the HDI, which has no VP9 role: patch-insns.py makes libhcodec call role 3 "video/vp9" (gaps.md L33). Every
+3, VVC in the HDI, which has no VP9 role: patch-insns.py makes libhcodec call role 3 "video/vp9" (gaps.md O9). Every
 other byte of the file stays, apart from the sizes of the nodes around it and the header's.
 """
 import struct
