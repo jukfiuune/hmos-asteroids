@@ -83,7 +83,7 @@ index b019710..689088a 100644
    'tu_dynamic_rendering.cc',
    'tu_event.cc',
 diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
-index f9fb8e8..6ff7afb 100644
+index f9fb8e8..85bddf2 100644
 --- a/src/freedreno/vulkan/tu_device.cc
 +++ b/src/freedreno/vulkan/tu_device.cc
 @@ -1,3 +1,5 @@
@@ -276,7 +276,7 @@ index f9fb8e8..6ff7afb 100644
        assert(fd_info->handleType ==
                  VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT ||
               fd_info->handleType ==
-@@ -3793,6 +3895,19 @@ tu_AllocateMemory(VkDevice _device,
+@@ -3793,6 +3895,20 @@ tu_AllocateMemory(VkDevice _device,
        if (result == VK_SUCCESS) {
           /* take ownership and close the fd */
           close(fd_info->fd);
@@ -292,11 +292,12 @@ index f9fb8e8..6ff7afb 100644
 +            mem->ohos_handle =
 +               *reinterpret_cast<const struct Ace5OHBufferHandle *>(native->handle);
 +            mem->ohos_import = true;
++            mem->bo->free_when_idle = true;
 +         }
        }
     } else if (mem->vk.ahardware_buffer) {
  #ifdef VK_USE_PLATFORM_ANDROID_KHR
-@@ -3840,8 +3955,10 @@ tu_AllocateMemory(VkDevice _device,
+@@ -3840,8 +3956,10 @@ tu_AllocateMemory(VkDevice _device,
                                 name);
     }
  
@@ -308,7 +309,7 @@ index f9fb8e8..6ff7afb 100644
        mem->iova = mem->bo->iova;
     }
  
-@@ -3856,6 +3973,15 @@ tu_AllocateMemory(VkDevice _device,
+@@ -3856,6 +3974,15 @@ tu_AllocateMemory(VkDevice _device,
     if (dedicate_info) {
        mem->image = tu_image_from_handle(dedicate_info->image);
     } else {
@@ -324,7 +325,7 @@ index f9fb8e8..6ff7afb 100644
        mem->image = NULL;
     }
  
-@@ -3898,6 +4024,7 @@ tu_AllocateMemory(VkDevice _device,
+@@ -3898,6 +4025,7 @@ tu_AllocateMemory(VkDevice _device,
  
     *pMem = tu_device_memory_to_handle(mem);
  
@@ -332,7 +333,7 @@ index f9fb8e8..6ff7afb 100644
     return VK_SUCCESS;
  }
  
-@@ -3929,7 +4056,7 @@ tu_allocate_lazy_memory(struct tu_device *dev,
+@@ -3929,7 +4057,7 @@ tu_allocate_lazy_memory(struct tu_device *dev,
        mem->lazy_initialized = true;
  
        if (result == VK_SUCCESS) {
@@ -341,7 +342,7 @@ index f9fb8e8..6ff7afb 100644
  
           if (result != VK_SUCCESS) {
              tu_bo_finish(dev, mem->bo);
-@@ -4751,3 +4878,50 @@ tu_SetDebugUtilsObjectNameEXT(
+@@ -4751,3 +4879,50 @@ tu_SetDebugUtilsObjectNameEXT(
  
     return result;
  }
@@ -566,7 +567,7 @@ index 28de982..fbfe336 100644
     uint64_t subsampled_metadata_offset;
     uint64_t total_size;
 diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
-index 270a069..5cd9357 100644
+index 270a069..c6cebb5 100644
 --- a/src/freedreno/vulkan/tu_knl_kgsl.cc
 +++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
 @@ -31,6 +31,14 @@
@@ -584,7 +585,15 @@ index 270a069..5cd9357 100644
  /* ION_HEAP(ION_SYSTEM_HEAP_ID) */
  #define KGSL_ION_SYSTEM_HEAP_MASK (1u << 25)
  
-@@ -408,6 +416,18 @@ kgsl_bo_init_dmabuf(struct tu_device *dev,
+@@ -76,6 +84,7 @@ kgsl_submitqueue_close(struct tu_device *dev, struct tu_queue *queue)
+ }
+ 
+ static void kgsl_bo_finish(struct tu_device *dev, struct tu_bo *bo);
++static bool kgsl_free_after_submits(struct tu_device *dev, uint32_t id);
+ 
+ static VkResult
+ bo_init_new_dmaheap(struct tu_device *dev, struct tu_bo **out_bo, uint64_t size,
+@@ -408,6 +417,18 @@ kgsl_bo_init_dmabuf(struct tu_device *dev,
     };
     int ret;
  
@@ -603,7 +612,7 @@ index 270a069..5cd9357 100644
     req.flags |= kgsl_align_flag(align);
  
     ret = safe_ioctl(dev->physical_device->local_fd,
-@@ -451,6 +471,10 @@ kgsl_bo_init_dmabuf(struct tu_device *dev,
+@@ -451,6 +472,10 @@ kgsl_bo_init_dmabuf(struct tu_device *dev,
         * collisions with 32-bit KGSL handles (which are used for native BOs).
         */
        bo->unique_id = st.st_ino | (1ULL << 63);
@@ -614,7 +623,7 @@ index 270a069..5cd9357 100644
  
     tu_dump_bo_init(dev, bo);
  
-@@ -500,8 +524,16 @@ kgsl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
+@@ -500,8 +525,16 @@ kgsl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
  {
     assert(bo->gem_handle);
  
@@ -632,6 +641,102 @@ index 270a069..5cd9357 100644
  
     tu_debug_bos_del(dev, bo);
     tu_dump_bo_del(dev, bo);
+@@ -519,10 +552,14 @@ kgsl_bo_finish(struct tu_device *dev, struct tu_bo *bo)
+    struct kgsl_gpumem_free_id req = {
+       .id = bo->gem_handle
+    };
++   const bool free_when_idle = bo->free_when_idle;
+ 
+    /* Tell sparse array that entry is free */
+    memset(bo, 0, sizeof(*bo));
+ 
++   if (free_when_idle && kgsl_free_after_submits(dev, req.id))
++      return;
++
+    safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_GPUMEM_FREE_ID, &req);
+ }
+ 
+@@ -1247,6 +1284,80 @@ fail:
+    return result;
+ }
+ 
++/* Has the kernel free an object once everything submitted so far on any queue has retired (gaps L26). False if the GPU
++ * is idle already, or if it had to be waited for here: the caller then frees the object itself.
++ *
++ * HarmonyOS's swapchain layer means to keep a retired swapchain's image while its present fence is pending, but tests
++ * SyncFence::Wait(0) == -1 where a timeout returns -ETIME: it never sees a pending fence and destroys the images of
++ * frames still being drawn. Such an image has been presented, so the work that uses it has been submitted.
++ */
++static bool
++kgsl_free_after_submits(struct tu_device *dev, uint32_t id)
++{
++   struct kgsl_syncobj busy[8];
++   const struct kgsl_syncobj *busy_ptrs[ARRAY_SIZE(busy)];
++   uint32_t count = 0;
++
++   for (unsigned i = 0; i < TU_MAX_QUEUE_FAMILIES; i++) {
++      for (int q = 0; q < dev->queue_count[i]; q++) {
++         struct tu_queue *queue = &dev->queues[i][q];
++         const int fence = p_atomic_read(&queue->fence);
++         if (fence < 0 || kgsl_poll_timestamp(dev, queue->msm_queue_id, fence) == VK_SUCCESS)
++            continue;
++         assert(count < ARRAY_SIZE(busy));
++         busy[count] = (struct kgsl_syncobj) {
++            .state = KGSL_SYNCOBJ_STATE_TS,
++            .queue = queue,
++            .timestamp = (uint32_t) fence,
++         };
++         busy_ptrs[count] = &busy[count];
++         count++;
++      }
++   }
++   if (count == 0)
++      return false;
++
++   int ret = -1, error = 0;
++   struct kgsl_syncobj all;
++   if (kgsl_syncobj_merge(dev, busy_ptrs, count, &all) == VK_SUCCESS) {
++      struct kgsl_gpu_event_timestamp ts = {};
++      struct kgsl_gpu_event_fence fence = {};
++      struct kgsl_gpuobj_free req = {
++         .flags = KGSL_GPUOBJ_FREE_ON_EVENT,
++         .id = id,
++      };
++      if (all.state == KGSL_SYNCOBJ_STATE_TS) {
++         ts.context_id = all.queue->msm_queue_id;
++         ts.timestamp = all.timestamp;
++         req.type = KGSL_GPU_EVENT_TIMESTAMP;
++         req.priv = reinterpret_cast<uintptr_t>(&ts);
++         req.len = sizeof(ts);
++      } else {
++         fence.fd = all.fd;
++         req.type = KGSL_GPU_EVENT_FENCE;
++         req.priv = reinterpret_cast<uintptr_t>(&fence);
++         req.len = sizeof(fence);
++      }
++      ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_GPUOBJ_FREE, &req);
++      error = errno;
++      kgsl_syncobj_destroy(&all);
++   }
++
++   static unsigned frees;
++   const unsigned n = p_atomic_inc_return(&frees);
++   if (ret == 0) {
++      if (n <= 4 || n % 64 == 0)
++         fprintf(stderr, "SHENG_WINDOW_IMAGE_BUSY n=%u id=%u: destroyed with GPU work pending, freed when it's done\n", n, id);
++      return true;
++   }
++
++   fprintf(stderr, "SHENG_WINDOW_IMAGE_BUSY n=%u id=%u: the kernel refused a deferred free (%s), waiting for the GPU\n",
++           n, id, strerror(error));
++   for (uint32_t i = 0; i < count; i++)
++      kgsl_syncobj_wait(dev, &busy[i], UINT64_MAX);
++   return false;
++}
++
+ struct vk_kgsl_syncobj
+ {
+    struct vk_sync vk;
 diff --git a/src/vulkan/registry/vk.xml b/src/vulkan/registry/vk.xml
 index 885e3ed..91ef237 100644
 --- a/src/vulkan/registry/vk.xml
@@ -1189,3 +1294,19 @@ index 0000000..16b4655
 +VkResult tu_ohos_bind_layout(tu_device *,tu_image *,const Ace5OHBufferHandle *,uint64_t modifier);
 +VkResult tu_ohos_import_image(tu_device *,tu_image *,const VkNativeBufferOHOS *,const VkAllocationCallbacks *);
 +#endif
+diff --git a/src/freedreno/vulkan/tu_knl.h b/src/freedreno/vulkan/tu_knl.h
+index 688baed..134495d 100644
+--- a/src/freedreno/vulkan/tu_knl.h
++++ b/src/freedreno/vulkan/tu_knl.h
+@@ -66,6 +66,11 @@ struct tu_bo {
+ 
+    bool dump;
+ 
++   /* A window's image (VkNativeBufferOHOS). HarmonyOS's swapchain layer destroys it while the GPU may still draw into
++    * it (gaps L26), so its memory is unmapped only once all work submitted before has finished.
++    */
++   bool free_when_idle;
++
+    /* Pointer to the vk_object_base associated with the BO
+     * for the purposes of VK_EXT_device_address_binding_report
+     */

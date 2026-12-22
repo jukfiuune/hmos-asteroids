@@ -1,9 +1,10 @@
-// Turnip's heap budget and OpenHarmony window buffers (gaps L25), on the PC: loads the built driver itself under
-// qemu-aarch64 with a fake KGSL. See run.sh.
+// Turnip's heap budget and OpenHarmony window buffers (gaps L25, and L26 below), on the PC: loads the built
+// driver itself under qemu-aarch64 with a fake KGSL. See run-turnip.sh.
 //
 // Every swapchain image was charged to the heap budget and never refunded, so a process that had created some 860
 // full-screen ones (172 swapchains: rotations, resizes, page switches) could allocate nothing more, and the next
-// NULL texture crashed the browser in zink. This makes and destroys 400 swapchains' images as HarmonyOS's swapchain
+// NULL texture crashed the browser in zink. (Before that, L26: a window image destroyed while the GPU draws into it must
+// stay mapped until the drawing is done.) This makes and destroys 400 swapchains' images as HarmonyOS's swapchain
 // layer does (vkCreateImage with VkNativeBufferOHOS) and then allocates ordinary memory.
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -52,6 +53,90 @@ static VkResult allocate(const void *next, uint64_t size, VkDeviceMemory *mem) {
     return F(vkAllocateMemory)(dev, &i, NULL, mem);
 }
 
+static const VkImageCreateInfo plain = {
+    VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_R8G8B8A8_UNORM,
+    .extent = {W, H, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
+    .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+             VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+
+// As the swapchain layer makes one.
+static VkResult window_image(VkImage *image) {
+    struct handle h = window_buffer();
+    const VkSwapchainImageCreateInfoOHOS s = {VK_STRUCTURE_TYPE_SWAPCHAIN_IMAGE_CREATE_INFO_OHOS};
+    const VkNativeBufferOHOS nb = {VK_STRUCTURE_TYPE_NATIVE_BUFFER_OHOS, &s, (struct OHBufferHandle *)&h};
+    VkImageCreateInfo ci = plain;
+    ci.pNext = &nb;
+    const VkResult r = F(vkCreateImage)(dev, &ci, NULL, image);
+    close(h.fd);
+    return r;
+}
+
+// Draws a frame into a window image and presents it as the swapchain layer does, up to handing it to the window.
+static VkQueue queue;
+static VkCommandPool pool;
+static void frame(VkImage image) {
+    const VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool,
+                                            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
+    const VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    const VkSemaphoreCreateInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    const VkClearColorValue red = {.float32 = {1, 0, 0, 1}};
+    const VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkCommandBuffer cb;
+    VkSemaphore done;
+    VkResult r = F(vkAllocateCommandBuffers)(dev, &ai, &cb);
+    if (!r) r = F(vkCreateSemaphore)(dev, &si, NULL, &done);
+    if (!r) r = F(vkBeginCommandBuffer)(cb, &bi);
+    if (r) { printf("no frame: %d\n", r); exit(99); }
+    F(vkCmdClearColorImage)(cb, image, VK_IMAGE_LAYOUT_GENERAL, &red, 1, &all);
+    r = F(vkEndCommandBuffer)(cb);
+    const VkSubmitInfo sub = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb,
+                              .signalSemaphoreCount = 1, .pSignalSemaphores = &done};
+    if (!r) r = F(vkQueueSubmit)(queue, 1, &sub, VK_NULL_HANDLE);
+    int fence = -1;
+    if (!r) r = ((VkResult (*)(VkQueue, uint32_t, const VkSemaphore *, VkImage, int *))
+                 gipa(instance, "vkQueueSignalReleaseImageOHOS"))(queue, 1, &done, image, &fence);
+    if (r) { printf("no frame: %d\n", r); exit(99); }
+    if (fence >= 0) close(fence);
+}
+
+// 0. The swapchain layer destroys a retired swapchain's images while their frames are still being drawn (gaps L26).
+static void busy_images(void) {
+    const VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    VkImage image[5];
+    F(vkGetDeviceQueue)(dev, 0, 0, &queue);
+    if (F(vkCreateCommandPool)(dev, &pi, NULL, &pool)) exit(99);
+    for (int refuse = 0; refuse < 2; refuse++) {
+        printf("%s\n", refuse ? "a kernel that refuses deferred frees:" : "images destroyed while the GPU draws into them:");
+        fake_kgsl_refuse_event_free = refuse;
+        for (int i = 0; i < 5; i++) if (window_image(&image[i])) exit(99);
+        const long uses = fake_kgsl.import_uses, waits = fake_kgsl.waits;
+        fake_kgsl_hold = 1;
+        for (int i = 0; i < 3; i++) frame(image[i]);
+        check(fake_kgsl.import_uses == uses + 3, "three frames are submitted, each naming its image's address");
+        fake_kgsl.freed_in_use = 0;
+        for (int i = 0; i < 5; i++) F(vkDestroyImage)(dev, image[i], NULL);
+        printf("destroyed: %ld unmapped in use, %ld still mapped, %ld waits\n", fake_kgsl.freed_in_use, fake_kgsl.imports,
+               fake_kgsl.waits - waits);
+        check(fake_kgsl.freed_in_use == 0, "no image is unmapped while a submitted frame uses it");
+        if (!refuse) check(fake_kgsl.waits == waits, "and destroying them doesn't wait for the GPU");
+        fake_kgsl_retire();
+        check(fake_kgsl.imports == 0, "all are unmapped once the GPU is done");
+    }
+    fake_kgsl_refuse_event_free = 0;
+    for (int swapchain = 0; swapchain < 100; swapchain++) {   // the GPU always one swapchain behind
+        for (int i = 0; i < 5; i++) if (window_image(&image[i])) exit(99);
+        fake_kgsl_retire();
+        frame(image[swapchain % 5]);
+        for (int i = 0; i < 5; i++) F(vkDestroyImage)(dev, image[i], NULL);
+    }
+    check(fake_kgsl.freed_in_use == 0, "nor in 100 swapchains, each replaced while its last frame is drawn");
+    printf("still mapped before the last frame ends: %ld\n", fake_kgsl.imports);
+    check(fake_kgsl.imports <= 5, "which never pile up");
+    fake_kgsl_retire();
+    fake_kgsl_hold = 0;
+    check(fake_kgsl.imports == 0, "and none is left");
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -76,25 +161,14 @@ int main(int argc, char **argv) {
     F(vkGetPhysicalDeviceMemoryProperties)(gpu, &mp);
     printf("%s, heap %llu bytes\n", props.deviceName, (unsigned long long)mp.memoryHeaps[0].size);
 
+    busy_images();
     const int64_t start = heap_used();
-    const VkImageCreateInfo plain = {
-        VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = VK_FORMAT_R8G8B8A8_UNORM,
-        .extent = {W, H, 1}, .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT,
-        .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                 VK_IMAGE_USAGE_TRANSFER_DST_BIT};
-
     // 1. Swapchains: five images alive at a time.
     int made = 0;
     for (int swapchain = 0; swapchain < 400 && !r; swapchain++) {
         VkImage image[5] = {0};
         for (int i = 0; i < 5; i++) {
-            struct handle h = window_buffer();
-            const VkSwapchainImageCreateInfoOHOS s = {VK_STRUCTURE_TYPE_SWAPCHAIN_IMAGE_CREATE_INFO_OHOS};
-            const VkNativeBufferOHOS nb = {VK_STRUCTURE_TYPE_NATIVE_BUFFER_OHOS, &s, (struct OHBufferHandle *)&h};
-            VkImageCreateInfo ci = plain;
-            ci.pNext = &nb;
-            const VkResult one = F(vkCreateImage)(dev, &ci, NULL, &image[i]);
-            close(h.fd);
+            const VkResult one = window_image(&image[i]);
             if (one) { r = one; image[i] = VK_NULL_HANDLE; break; }
             made++;
         }
