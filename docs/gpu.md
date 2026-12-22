@@ -13,6 +13,7 @@ gmu.bin,zap.mbn}` from the NullDebris blobs.
 - Our fixes, all in port-turnip-ohos.py:
   - OHOS imports are outside the heap budget (render_service keeps cached imports of closed apps; it frees the rest, measured 2026-12-21, gaps L6; after ~1000 frames every
     allocation failed).
+    Swapchain images were charged all the same and never refunded until 2026-12-22 (Swapchains, below).
   - One KGSL mapping per dma-buf (render_service had ~8300 mappings of 4 screen buffers).
   - An import's BO is released once only Turnip and KGSL hold the dma-buf (fdinfo count 2); pinned import memory stays
     at 130-170 MB over 25 app cycles. The orphan scan runs once per BO, at most 4 scans/s (it was a 25-100 ms stall in
@@ -39,6 +40,32 @@ libgallium-25.0.1). `native_gles_check` makes an ES 3 pbuffer context and reads 
   existed (for kernels without dma-buf sync-file ioctls; ours has them). build-zink.sh reports it available on 5.20+
   and lets the decoder's usage bit through. `native_eglimage_check` imports RGBA, NV12 and decoder NV12: all OK. Videos
   play in the browser.
+
+## Swapchains (gaps L25, 2026-12-22; tested on the PC and the phone, not in an image yet)
+
+- Turnip: `tu_ohos_import_image` marked its memory as a native-buffer import only after vkAllocateMemory had charged it
+  to the heap budget; freeing skipped the refund for marked memory. 5 images of 10 MB per swapchain against a budget
+  of 8.97 GB: after about 172 swapchains the process could allocate nothing. The buffer now goes in with the allocation
+  (`VkNativeBufferOHOS` in its pNext) and is never charged; `heap_charged` on each memory object decides the refund.
+- zink/kopper, for a swapchain or image that is really refused: a failed vkCreateSwapchainKHR has still retired the old
+  swapchain, so the next one doesn't name it (`retired`); a frame without an image is lost, logged ("kopper: window ...
+  has no swapchain image: frame lost, trying again at the next one"), and eglSwapBuffers returns EGL_FALSE with
+  EGL_BAD_ALLOC, where it always said EGL_TRUE before; the next frame makes the swapchain again. Old swapchains are no
+  longer leaked when a window has several or closes (the first of these is an upstream bug too).
+- Tests, on the PC under qemu with the built libraries, a fake `/dev/kgsl-3d0` and a fake swapchain layer (no GPU: they
+  count images and frames, not pixels): `platform/qcom/gpu/tests/run-turnip.sh` (budget) and `run-zink.sh` (400 new sizes,
+  400 new windows, refused images, refused memory, lost surface). The libraries before the fix crash in them at the
+  addresses in the browser's reports.
+
+- Phone, 2026-12-22, a local page in the browser that goes in and out of full screen (3 swapchains per round trip), swapchains counted
+  from kgsl's trace (5 imports each). Image's libraries: crash at 186 and at 188 swapchains, 97-99 % of the budget charged
+  by the trace's count, 5 images live, the reports' stack. Fixed libraries, bound for one boot: 571 by full screen, 279 by 100 tabs opened and closed,
+  78 by a video going to landscape full screen and by Home and back; same process, 5-15 images live, no crash, picture right.
+  render_service's imports (L6) flat over five YouTube passes (31, 52.10 MiB each: 42.1 plus SceneBoard's small buffers
+  plus one 8.6 MiB frame of the browser in the background, which the image's libraries keep now and then as well).
+  L18's page faults at their usual rate (42 lines in five passes; 17 in two with the image's libraries).
+  Not covered on the phone: a really refused swapchain (PC only), other apps with their own GL or Vulkan window.
+- faultlogger keeps the newest 10 crash reports per app: provoking crashes pushes older reports out.
 
 ## Memory
 

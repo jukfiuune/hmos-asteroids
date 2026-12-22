@@ -180,6 +180,8 @@ VKAPI_ATTR VkResult VKAPI_CALL sheng_observed_tu_GetNativeBufferPropertiesOHOS(V
 print("prototypes added")
 
 # --- OHOS imports don't count against the heap budget -------------------------------------------------------------
+# Historical (gaps L7), and wrong for swapchain images: they were charged and never refunded (gaps L25). The fix is in
+# patches/turnip-asteroids.patch only.
 # An imported native buffer belongs to the allocator, not to us. render_service re-imports the same few window
 # buffers again and again (it doesn't free the earlier imports), so charging each import to heap.used fills the
 # budget after about a thousand frames and every later allocation fails with VK_ERROR_OUT_OF_DEVICE_MEMORY; the
