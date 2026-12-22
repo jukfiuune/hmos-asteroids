@@ -12,10 +12,11 @@ This repository holds scripts and patches only. Huawei's firmware, Nothing's fir
 it: you download them yourself, and the scripts check each file against the SHA-256 below and extract what they
 need. There are no ready-made images. Two other repositories go with this one:
 
-- **hmos-asteroids-apps**: the on-screen keyboard and the Petrelgram/Harlgram (Telegram) builds.
-- **hmos-asteroids-petrelgram**: Petrelgram with this port's changes, which the apps repository builds.
+- [hmos-asteroids-apps](https://github.com/jukfiuune/hmos-asteroids-apps): the on-screen keyboard and the Petrelgram/Harlgram (Telegram) builds.
+- [hmos-asteroids-petrelgram](https://github.com/jukfiuune/hmos-asteroids-petrelgram): Petrelgram with this port's changes, which the apps repository builds.
 
-The kernel changes are here (`common/kernel/`, `build/build-kernel.sh`); hmos-asteroids-kernel is an old copy of them.
+The kernel changes are here (`common/kernel/`, `build/build-kernel.sh`);
+[hmos-asteroids-kernel](https://github.com/jukfiuune/hmos-asteroids-kernel) is an old, archived copy of them.
 
 ## What works
 
@@ -68,7 +69,7 @@ The port is less secure than the Android or HarmonyOS it is made from, and not f
 On the laptop:
 
 ```bash
-git clone <this repository> harmony && cd harmony
+git clone https://github.com/jukfiuune/hmos-asteroids harmony && cd harmony
 cp port.conf.example port.conf      # BUILD_HOST=user@buildhost (or local), BUILD_ROOT=harmony-build
 ./port sync                          # copies the repo to BUILD_ROOT/repo on the build machine
 ```
