@@ -45,6 +45,22 @@ printf '%s\n' vendor.gralloc.disable_ubwc=1 debug.gralloc.enable_fb_ubwc=0 >> $W
 # provided ro.tee.anco.hwkeymaster.enbale is false (prep.d/65-anco.sh turns off the host parameter it comes from).
 rm -f $W/lib*/hw/keystore_anco.sdfnkos_rgm.so
 
+# Out: Kirin's hardware video codecs (OMX.hisi.*). They rank above Android's software codecs (256 against 512), and there
+# is no such hardware here: an app that takes the first decoder of the list, or asks for a hardware one (YouTube), got no
+# video at all (gaps L22). Without the entries the guest offers c2.android.*. MPEG-2 had only the Kirin decoder.
+python3 -I - $W/etc/media_codecs.xml $W/etc/media_codecs_performance.xml <<'EOF'
+import re, sys
+import xml.etree.ElementTree as ET
+for path in sys.argv[1:]:
+    text = open(path, encoding="utf-8").read()
+    text, n = re.subn(r'[ \t]*<MediaCodec name="OMX\.hisi\.[^"]*"[^>]*(?<!/)>.*?</MediaCodec>[ \t]*\n', "", text, flags=re.S)
+    assert n, path + ": no OMX.hisi codecs: the input changed"
+    left = [c.get("name") for c in ET.fromstring(text.encode()).iter("MediaCodec") if c.get("name").startswith("OMX.hisi")]
+    assert not left, path + ": left " + " ".join(left)
+    open(path, "w", encoding="utf-8").write(text)
+    print("%s: %d Kirin codecs out" % (path, n))
+EOF
+
 # The guest's cgroup root (lxc's cgroup2 mount, its own namespace root) belongs to root; stock Android chowns it when it
 # mounts cgroup2, Huawei's guest skips that mount ("ANCO not need mount cgroup2"). system_server moves webview and app
 # zygote children into their cgroups itself, which takes write access to the root's cgroup.procs: without it, the
