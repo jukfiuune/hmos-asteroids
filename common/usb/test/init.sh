@@ -50,8 +50,9 @@ mkdir -p /run/usbguard; echo "Test phone" > /run/usbguard/model
 both "before usbguard"
 devnum() { cat /sys/bus/usb/devices/*/devnum 2>/dev/null | sort -n | tail -1; }
 N0=$(devnum)
+stage() { sed "s#\$U#usbguard#g; s#/run/usbguard/usbguard run#usbguard run#" /stage/$1 > /tmp/stage; sh /tmp/stage; }
 start() { setsid sh -c 'while true; do usbguard run; sleep 1; done' </dev/null >/dev/null 2>&1 & }
-start
+case $(cat /proc/cmdline) in *t=stage*) sed -i "s/^chmod [^;]*;//" /stage/start; t "stage script: start" stage start;; *) start;; esac
 t "usbguard answers" until_ 50 st
 t "starting usbguard leaves the gadget alone" test "$(devnum)" = "$N0"
 dev() { mtpdev $1 $2 2>>/tmp/dev.log & D=$!; until_ 100 is $1; }
@@ -103,6 +104,11 @@ hostsame)   # the same controller object comes back: the debug network can't bin
     H=/sys/bus/platform/drivers/dummy_udc
     echo dummy_udc.0 > $H/unbind; sleep 3; echo dummy_udc.0 > $H/bind
     t "same controller: debug serial shell" until_ 25 slow serial; grep "DEBUG NETWORK DROPPED" /tmp/boot.log || fail "not logged" ;;
+stage)      # scripts/usb-stage.sh's phone-side commands
+    t "hold" stage hold; t "MTP on" until_ 50 is mtp; both "stage hold"; t "hold over" until_ 250 is debug; both "after it"; usbguard confirm
+    t "hold for kill" stage holdk; t "MTP on" until_ 50 is mtp; stage kill; t "worker killed: debug only" until_ 80 is debug; both "after the kill"
+    t "loop, parent and one worker" test "$(pgrep -f 'usbguard run' | wc -l)" = 3
+    st | grep "armed=[1-9]" && pass "timer survives the worker" || fail "timer survives the worker"; usbguard confirm; st ;;
 unbound)    # something else unbinds the gadget
     echo > $G/UDC; t "unbound by a stranger: bound again" until_ 100 sh -c "grep -q dummy $G/UDC"; both "unbound" ;;
 deadman)

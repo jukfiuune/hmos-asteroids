@@ -87,6 +87,11 @@ Each stage only after the one before. Way back for all of 1-3: a reboot (power k
 | 2. asteroids.img | asteroids partition, reboot | PC cable; someone at the screen | health; file transfer chosen in the UI; copy both ways; locked: nothing listed; HDI killed: debug link stays |
 | 3. Host | nothing more | a FAT/exFAT stick, a keyboard or mouse, a USB-C headset with a chip (or a C-to-A adapter) | stick in Files; keys and pointer; after each: PC cable back in, both shells answer |
 
+Stages 0 and 1 are `scripts/usb-stage.sh look|start|hold|kill|reboot`; its phone-side commands are the `stage` group of the
+QEMU tests. A silent network shell after a re-enumeration can be the PC's doing: the interface is called `usb0` for a moment, which
+a running `harmony_net.sh usb0` takes from NetworkManager. `usb-stage.sh link` gives it back with `nmcli` (no root), and
+the serial shell doesn't depend on it.
+
 Stage 2's way back: `touch /data/asteroids/no-usbguard` and reboot, or the previous asteroids.img. Before stage 3's
 first plug: `usbguard arm 300`, so a debug link that does not return ends in a reboot. Sound in stage 3 only
 with the user's agreement.

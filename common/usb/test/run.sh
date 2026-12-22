@@ -8,12 +8,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 HB=${HARMONY_BUILD:-$HOME/harmony-build}
 IMG=$1 BIN=$2; shift 2
 LIMIT=${LIMIT:-100}      # seconds per machine
-[ $# -gt 0 ] || set -- strings,ptp,unbound audio sizes put hostrole hostsame locked,speed hdideath,workerdeath guarddeath noenum unplug deadman reboot
+[ $# -gt 0 ] || set -- strings,ptp,unbound audio sizes put hostrole hostsame stage locked,speed hdideath,workerdeath guarddeath noenum unplug deadman reboot
 T=$(mktemp -d ${TMPDIR:-/tmp}/usbtest.XXXX); trap 'rm -rf $T' EXIT
 mkdir -p $T/root/{bin,proc,sys,dev,tmp,run}
 cp $HB/tools/busybox/x/bin/busybox.static $T/root/bin/busybox
 cp $BIN/usbguard $BIN/mtpdev $BIN/mtphost $BIN/audiotest $T/root/bin/
 install -m 755 $here/init.sh $T/root/init
+mkdir $T/root/stage; for s in start hold holdk kill; do $here/../../../scripts/usb-stage.sh print $s > $T/root/stage/$s; done
 (cd $T/root && find . | cpio -o -H newc --quiet | gzip > $T/initrd.gz)
 gzip -dc $IMG > $T/Image
 for g; do
