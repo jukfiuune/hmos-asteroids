@@ -389,6 +389,25 @@ static int on_serial(void)
     if (d) closedir(d);
     return hit;
 }
+/* M1's network shell loop is there exactly when it also started a serial one (build/flavor.py takes out both), and no
+ * hangup reaches it. On 2026-12-22 a link lost while the PC enumerated killed the serial loop 2 s before this program started. */
+static int m1_shells(void)
+{
+    DIR *d = opendir("/proc");
+    struct dirent *e;
+    int hit = 0;
+    while (d && !hit && (e = readdir(d))) {
+        if (!isdigit((unsigned char)e->d_name[0])) continue;
+        P(cl, "/proc/%s/cmdline", e->d_name);
+        char c[512];
+        int fd = open(cl, O_RDONLY | O_CLOEXEC);
+        ssize_t n = fd < 0 ? 0 : read(fd, c, sizeof c);
+        if (fd >= 0) close(fd);
+        hit = n > 0 && memmem(c, n, "nc -lk -s fe80::a5:7eff:fe00:1%m1link -p 2323", 45);
+    }
+    if (d) closedir(d);
+    return hit;
+}
 static void serial_shell(void)
 {
     if (!sh->serial || (sh->serial_pid && !kill(sh->serial_pid, 0))) return;
@@ -697,7 +716,7 @@ static void daemon_(void)
     if (sh == MAP_FAILED) exit(1);
     /* Kept in a file for the next instance: by then the loop may be dead. */
     P(mark, "%s/serial", RUN);
-    if (on_serial()) close(open(mark, O_WRONLY | O_CREAT | O_CLOEXEC, 0600));
+    if (on_serial() || m1_shells()) close(open(mark, O_WRONLY | O_CREAT | O_CLOEXEC, 0600));
     sh->serial = !access(mark, F_OK);
     for (;;) {
         if (pipe2(w, O_CLOEXEC | O_NONBLOCK)) exit(1);

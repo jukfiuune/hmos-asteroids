@@ -52,6 +52,8 @@ devnum() { cat /sys/bus/usb/devices/*/devnum 2>/dev/null | sort -n | tail -1; }
 N0=$(devnum)
 stage() { sed "s#\$U#usbguard#g; s#/run/usbguard/usbguard run#usbguard run#" /stage/$1 > /tmp/stage; sh /tmp/stage; }
 start() { setsid sh -c 'while true; do usbguard run; sleep 1; done' </dev/null >/dev/null 2>&1 & }
+# The PC lost the link while enumerating: M1's serial loop is gone before usbguard starts (phone, 2026-12-22).
+grep -q t=hupearly /proc/cmdline && { for p in /proc/[0-9]*; do case "$(tr '\0' ' ' < $p/cmdline 2>/dev/null)$(readlink $p/fd/0)" in *ttyGS0*) kill -9 ${p#/proc/};; esac; done; serial && fail "serial shell still there"; }
 case $(cat /proc/cmdline) in *t=stage*) sed -i "s/^chmod [^;]*;//" /stage/start; t "stage script: start" stage start;; *) start;; esac
 t "usbguard answers" until_ 50 st
 t "starting usbguard leaves the gadget alone" test "$(devnum)" = "$N0"
@@ -62,6 +64,7 @@ back() { t "$1: back to debug only" until_ ${2:-100} is debug; both "$1"; host a
 for T in $(sed -n 's/.*t=\([^ ]*\).*/\1/p' /proc/cmdline | tr , ' '); do
 echo "== $T"
 case $T in
+hupearly) both "loop killed before usbguard started" ;;
 strings)
     dev mtp 40; both "MTP on"; host strings MTP; kill $D; back "HDI gone" ;;
 ptp)
