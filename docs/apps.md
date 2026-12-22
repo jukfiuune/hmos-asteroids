@@ -153,9 +153,9 @@ refuses Gmail itself, before any connection: "Unable to log in with this account
   `stage-email.sh --bind` binds at once. Staging a new build leaves the running one bound until then and keeps it as
   AppEmail.prev. A wipe loses the staged copies; run it again.
 - Rollback: `stage-email.sh --previous` for the build before, `stage-email.sh --remove`, or `touch /data/asteroids/no-email` and a reboot; `--unbind` at once.
-- State: the first build (`apps/email/AppEmail`, Gmail only, AppEmail.hap c4566625) is staged and bound on the phone since
-  2026-12-22. The second (`apps/email/domains5`, AppEmail.hap 49561c9d, ExchangeService.hap 546007e6) is built and checked
-  offline, not on the phone yet. Same signing certificate and profile identity in both; the app's identity and data
+- State: the second build (`apps/email/domains5`, AppEmail.hap 49561c9d, ExchangeService.hap 546007e6) is staged and
+  bound on the phone since 2026-12-22 (asteroids 02192bda, three boots); its logins are not tested. The first (Gmail
+  only, c4566625) was bound before it, and the user's Gmail login worked with that one. Same signing certificate and profile identity in both; the app's identity and data
   belong to its install record, which a bind doesn't touch.
 
 ## Walls
