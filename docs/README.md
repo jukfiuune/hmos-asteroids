@@ -18,7 +18,7 @@ Split by what each part depends on, so a new phone or donor build touches as lit
 | `device/asteroids/` | this phone | `device.conf` (its facts, read by the scripts), panel and refresh configs (`display/`), SocPerf values (`power/`), haptics (`vibrator/`), flashlight (`camera/`), the WLAN ini, the speaker backend, CPU tuning and RichTap services (`boot/`), the Android image checksums |
 | `build/` | | the image builds (`build-asteroids.sh`, `assemble-boot.sh`, `build-kernel.sh`, `build-ext-modules.sh`), `build-etc.sh`, `extract-donor.sh`, `make-services.py`, `env.sh` |
 | `scripts/` | | laptop tools: `port.py` (`./port`), `m0net.py`, `screens.sh`, diagnostics |
-| `history/` | | M0, early M1 logs and experiments, kept for the record |
+| `history/` | | M0 and early experiments, kept for the record |
 
 On the phone these merge again: the asteroids partition's `boot/` is the three layers' `boot/` laid over each other.
 

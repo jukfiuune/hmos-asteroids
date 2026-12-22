@@ -133,7 +133,7 @@ The port is rebuilt from these steps, but not every step has run on a clean mach
 | `build/` | image builds, source fetching, donor unpacking |
 | `scripts/` | laptop tools: `./port`, the USB shell, flashing, diagnostics |
 | `docs/` | one file per subsystem |
-| `history/` | early milestones' logs and experiments |
+| `history/` | early milestones' scripts and experiments |
 
 ## Licence
 

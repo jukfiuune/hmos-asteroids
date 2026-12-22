@@ -9,8 +9,6 @@
 | 2026-11-13 | Third-party apps launch (kernel one-way pid), HUKS, preload and sideloaded apps, keyboard, Telegram, modem with SIM: calls, SMS, call audio; suspend, freezer, CPU governor. |
 | 2026-11-14 | Mobile data, GNSS library, cgroups, SocPerf, vibration (RichTap), chip name, flashlight, lock-screen PIN, donor images in super. |
 
-Logs of the first handoffs: `history/m1-handoff1-console.txt`, `m1/handoff2` to `m1/handoff5`.
-
 ## The original plan, and what changed
 
 The first plan (2026-11-11) was: HarmonyOS on slot `_a` beside Android on `_b`, images as loop files on userdata,
