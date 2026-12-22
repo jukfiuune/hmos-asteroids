@@ -2,9 +2,8 @@
 # Stages Google Play for the Android container on the phone (laptop; HarmonyOS running, reached with ./port; after
 # stage-anco.sh): build-anco-gapps.sh's trees from the build PC as one read-only EROFS image,
 # /data/asteroids/anco/gapps.img, which prep.d/65-anco.sh loop-mounts and binds over the guest's directories each boot.
-# An image, not a directory on /data: the guest's package manager takes files with /data's st_dev for ones it may link
-# into an install session, and then changed our Play services APK in place (gaps.md Q14). On its own file system it
-# copies them, as on a phone whose /system is EROFS.
+# An image, not a directory on /data: the guest's package manager bind-mounts our Play services APK into its install
+# sessions and punched holes into it there (gaps.md Q14). In a read-only file system it can't change it.
 # Labels: a file the guest image also has keeps that image's label, anything new is a guest system file. They are read
 # from /anco_hmos when the container's image is mounted there, else from the staged anco_hmos.part mounted read-only
 # for the purpose, so this needs no reboot of its own; without either it stops. Owners are root, times fixed: the same

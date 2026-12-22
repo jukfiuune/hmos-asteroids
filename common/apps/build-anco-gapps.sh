@@ -45,6 +45,12 @@ cp -a $M/product/etc/default-permissions/*.xml $W/system_ext/etc/default-permiss
 # screen while that property is true (its default).
 cp -a $G/product/etc/build.prop $W/product/etc/build.prop
 echo ro.pms.hide_anco_icon=false >> $W/product/etc/build.prop
+# The guest's services.jar with the check that refused every Play services update changed to AOSP's (gaps.md Q15), and
+# the hash of the file it stands in for, which 65-anco.sh compares before it binds it.
+mkdir -p $W/framework
+python3 -I $(dirname "$0")/patch-guest-services.py $G/framework/services.jar $W/framework/services.jar
+sha256sum < $G/framework/services.jar | cut -d' ' -f1 > $W/framework/services.jar.for
+chmod 644 $W/framework/*
 rm -rf $X
 (cd $O && tar -cf anco-gapps.tar gapps)
 echo "=== $O/anco-gapps.tar ($(du -sh $W | cut -f1)) ==="

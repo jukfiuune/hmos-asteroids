@@ -169,8 +169,8 @@ grep -q '"/dev/binderfs/hwbinder"' $OV || sed -i 's|"Mounts": \[|"Mounts": [\
     {"Type": "bind", "Source": "/dev/binderfs/hwbinder", "Target": "/dev/hwbinder", "SourceMustExist": true},|' $OV
 # Google Play, when staged (common/apps/stage-anco-gapps.sh): its trees over the guest's directories (each replaces a
 # whole directory; the guest's /product and /system_ext live in /system), and /product's build.prop with the Play
-# icons let onto the home screen. They come from a read-only EROFS image, not from a directory on /data: with /data's
-# st_dev the guest's package manager binds our Play services APK into its install sessions and changes it (gaps.md Q14).
+# icons let onto the home screen. They come from a read-only EROFS image, not from a directory on /data: the guest's
+# package manager binds our Play services APK into its install sessions and changed it there (gaps.md Q14).
 GI=$ANCO/gapps.img
 GA=/anco_gapps
 if [ -f $GI ] && ! grep -q "\"$GA/" $OV; then
@@ -182,6 +182,21 @@ if [ -f $GI ] && ! grep -q "\"$GA/" $OV; then
     {\"Type\": \"bind\", \"Source\": \"$GA/$d\", \"Target\": \"/system/$d\", \"SourceMustExist\": true},|" $OV
         done
         log "anco: Google Play bound into the guest"
+        # The guest's services.jar with one call changed, so Play services can update itself (gaps.md Q15,
+        # common/apps/patch-guest-services.py). Only over the very file it was made from: another guest image keeps its
+        # own. Off: touch /data/asteroids/no-anco-services-jar (from M1's shell, which needs no guest), then reboot.
+        SJ=framework/services.jar
+        if [ -e /data/asteroids/no-anco-services-jar ]; then
+            log "anco: services.jar: off (/data/asteroids/no-anco-services-jar), the guest's own"
+        elif [ ! -f $R$GA/$SJ ]; then
+            log "anco: services.jar: none in $GI, the guest's own (Play services can't update)"
+        elif [ "$(sha256sum < $R/anco_hmos/system/$SJ | cut -d' ' -f1)" != "$(cat $R$GA/$SJ.for)" ]; then
+            log "anco: services.jar: the guest's is another build, not replaced (Play services can't update)"
+        else
+            sed -i "s|\"Mounts\": \[|\"Mounts\": [\\
+    {\"Type\": \"bind\", \"Source\": \"$GA/$SJ\", \"Target\": \"/system/$SJ\", \"SourceMustExist\": true},|" $OV
+            log "anco: services.jar with the Play services update fix bound"
+        fi
     else
         log "anco: Google Play not bound: $GI not mounted"
     fi
